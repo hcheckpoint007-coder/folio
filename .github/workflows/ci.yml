@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Nothing here needs to write to the repository, and no job uses a secret.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GRADLE_OPTS: -Dorg.gradle.daemon=false
+
+jobs:
+  wrapper:
+    name: Gradle wrapper is the published one
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+  docs:
+    name: Links in the documentation resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 scripts/check-links.py
+
+  core:
+    name: Core library tests (Linux)
+    needs: wrapper
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: ./gradlew --console=plain :core:test
+
+  android:
+    name: Android build, unit tests and lint
+    needs: wrapper
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - name: Android platform 36 and build tools 35.0.0
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"
+      # The trial flavour has its own application id and library, so it is the one a newcomer builds first.
+      - run: ./gradlew --console=plain -Pfolio.trial=true :app-android:assembleDebug :app-android:testDebugUnitTest :app-android:lintDebug
+      # The ordinary configuration must keep compiling as well. Unsigned: no key ever reaches CI.
+      - run: ./gradlew --console=plain :app-android:assembleRelease :app-android:assembleDebugAndroidTest
+
+  mac:
+    name: Desktop tests and the Mac app (macOS)
+    needs: wrapper
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - name: Text recognition helper the desktop tests look for
+        run: mkdir -p build/native && swiftc -O scripts/Recognize.swift -o build/native/FolioVision
+      - run: ./gradlew --console=plain :core:test :app-desktop:test :app-desktop:installDist
+      - name: Library the Mac app embeds
+        run: |
+          bash scripts/mac.sh --library-only | tee library.txt
+          echo "FOLIO_LIBRARY_HOME=$(sed -n 's/^Library: //p' library.txt)" >> "$GITHUB_ENV"
+      - run: swift build --package-path app-mac
+      - run: swift test --package-path app-mac

@@ -1,0 +1,61 @@
+name: Pen or handwriting problem
+description: Ink that goes missing, lags, lands in the wrong place or cannot be started
+labels: [bug, pen]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Pen problems depend on small details, so the questions are specific. Please reproduce on a made-up note. Do not attach real handwriting.
+  - type: input
+    id: version
+    attributes:
+      label: Folio version
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Tablet or phone, Android version, and pen
+      placeholder: Galaxy Tab S10, Android 16, S Pen · Pixel Tablet, Android 16, USI 2.0 pen
+    validations:
+      required: true
+  - type: dropdown
+    id: tool
+    attributes:
+      label: Tool in use
+      options: [Pen, Fountain pen, Pencil, Highlighter, Eraser, Lasso, Ruler, Pan, Other]
+    validations:
+      required: true
+  - type: dropdown
+    id: palm
+    attributes:
+      label: Was a palm or finger on the screen?
+      options: ["No, pen only", Palm down before the pen, Palm landed during the stroke, A finger was scrolling or pinching, Not sure]
+    validations:
+      required: true
+  - type: input
+    id: zoom
+    attributes:
+      label: Zoom and position
+      description: The zoom percentage if you know it, and whether the page had just been panned or pinched.
+      placeholder: 100%, just flung the page to the right
+  - type: dropdown
+    id: dock
+    attributes:
+      label: Where were the pen controls?
+      options: [Floating shelf, Docked to the left edge, Docked to the right edge, Minimised to a button, A panel was open]
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you did and what the ink did
+      description: How often it happens matters as much as how. "About one stroke in twenty" is useful.
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: Pen check result
+      description: … → Writing and appearance → Pen check counts what reached the page. Paste what it shows. It contains no handwriting or positions.
+      render: text

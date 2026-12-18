@@ -1,0 +1,59 @@
+<resources>
+    <string name="insert_title">Insert</string>
+    <string name="cite_replace_selection">Replace the selected text</string>
+    <string name="cite_search_hint">Search passages, handwriting and documents</string>
+    <string name="cite_falls_back">No observation saved · inserts the citation</string>
+    <string name="cite_insert_item">Insert %1$s: %2$s</string>
+    <string name="cite_view">View</string>
+    <string name="cite_view_description">Open %1$s, page %2$s, beside the draft</string>
+    <string name="cite_recent">Recently used</string>
+    <string name="cite_pinned">Pinned sources</string>
+    <string name="cite_chosen">Added from other projects</string>
+    <string name="cite_project">This project</string>
+    <string name="cite_library">Other projects</string>
+    <string name="cite_more">Show next %1$d · remaining: %2$d</string>
+    <plurals name="cite_results">
+        <item quantity="one">%d result</item>
+        <item quantity="other">%d results</item>
+    </plurals>
+    <string name="cite_private_hidden">%1$s · private items hidden in this shared draft: %2$d</string>
+    <string name="cite_none">No matches. Try another word.</string>
+    <string name="cite_none_project">No matches in this project. Try All projects or another word.</string>
+    <string name="cite_this_project">This project</string>
+    <string name="cite_all_projects">All projects</string>
+    <string name="cite_passages_as">Passages as</string>
+    <string name="cite_add_source">Add a source from another project</string>
+    <string name="cite_no_other_sources">No sources in other projects.</string>
+    <string name="cite_changed">The draft changed. Place the caret again, then insert.</string>
+    <string name="cite_private_blocked">Private source · it cannot be inserted into this shared draft.</string>
+    <string name="review_title">Source review</string>
+    <string name="review_support_note">A valid link and a matching quotation do not show that the passage supports your sentence. Read each passage and any opposing evidence.</string>
+    <string name="review_uncited">Sentences without a citation · check whether they need a source</string>
+    <string name="review_stale">The draft changed. Run the review again.</string>
+    <string name="portable_title">Portable Markdown</string>
+    <string name="portable_note">The draft is not changed. Private sources, local file paths, internal links and PDFs are left out.</string>
+    <string name="portable_export">Export</string>
+    <string name="portable_export_incomplete">Export incomplete copy</string>
+    <string name="bibtex_title">BibTeX references</string>
+    <string name="passages_leave">Leaves this tablet only if you choose a provider on your Mac:</string>
+    <plurals name="review_citations">
+        <item quantity="one">%d citation</item>
+        <item quantity="other">%d citations</item>
+    </plurals>
+    <plurals name="review_opposing">
+        <item quantity="one">%d opposing passage for the same claim</item>
+        <item quantity="other">%d opposing passages for the same claim</item>
+    </plurals>
+    <plurals name="portable_references">
+        <item quantity="one">%d numbered reference from cited sources</item>
+        <item quantity="other">%d numbered references from cited sources</item>
+    </plurals>
+    <plurals name="portable_unresolved">
+        <item quantity="one">%d citation has no reference and will be marked in the text</item>
+        <item quantity="other">%d citations have no reference and will be marked in the text</item>
+    </plurals>
+    <plurals name="bibtex_records">
+        <item quantity="one">%d BibTeX record · generic @misc type</item>
+        <item quantity="other">%d BibTeX records · generic @misc type</item>
+    </plurals>
+</resources>

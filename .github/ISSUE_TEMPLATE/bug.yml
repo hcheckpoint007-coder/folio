@@ -1,0 +1,52 @@
+name: Bug report
+description: Something in Folio does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do not attach real notes, papers, `.folio` archives, API keys or pairing codes. A made-up note that shows the problem is enough.
+        For a security problem, do not open an issue. See SECURITY.md.
+  - type: input
+    id: version
+    attributes:
+      label: Folio version
+      description: Android — … → Settings shows it. Mac — Folio Preview → About. For a source build, the commit.
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Where
+      options: [Android tablet, Android phone, Mac (Folio Preview), Mac (desktop JVM app), Building from source]
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device and OS version
+      placeholder: Galaxy Tab S10, Android 16 · MacBook Air M3, macOS 26.1
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps
+      description: Starting from a new note if you can.
+      placeholder: |
+        1. New note
+        2. …
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics, with anything personal removed
+      description: Build output, a stack trace, or a screenshot of a made-up note. Check for names, file paths and document titles before pasting.
+      render: text

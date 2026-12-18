@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="studio.folio.control">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36" />
+    <application android:theme="@android:style/Theme.Material.Light.NoActionBar" android:label="Frame timing control" android:allowBackup="false">
+        <activity android:name=".Control" android:exported="true"/>
+    </application>
+</manifest>

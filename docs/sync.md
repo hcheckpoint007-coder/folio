@@ -1,0 +1,49 @@
+# Sync between the tablet and the Mac
+
+Folio syncs one Android tablet with one Mac, directly, over the local network. There is no relay, cloud copy or account. This page describes what the code in this repository does.
+
+## Pairing
+
+1. On the Mac, open **Settings → Tablet → New Invitation**. Folio Preview shows the invitation as text with a Copy button.
+2. On the tablet, choose **… → Settings → Pair and sync**, paste the invitation (or choose a QR image of it) within five minutes, and check the fingerprint the Mac shows.
+
+The invitation carries the Mac's address, port, a short code and a one-time secret. It works once and expires after five minutes. During pairing the two exchange a new 256-bit secret, which replaces the invitation. Treat the invitation like a password until it expires.
+
+The tablet keeps the Mac's certificate fingerprint and the shared secret, encrypted with a key held in the Android Keystore, in storage that is excluded from backups. The Mac keeps its side in the Keychain.
+
+One Mac accepts one tablet. To pair another, disconnect the first on the Mac. To unpair, use **Forget this Mac** on the tablet and **Disconnect** on the Mac; each side removes its own credential.
+
+## The connection
+
+- The Mac listens on TCP port 48528 on all its IPv4 interfaces, while an invitation is open and once it is paired. It closes connections from addresses that are not private or loopback.
+- Every connection is TLS 1.3. The tablet accepts only the certificate whose fingerprint it saved at pairing. The Mac accepts only a tablet that presents the shared secret.
+- Folio Preview advertises itself with Bonjour as `_folio._tcp`, under a random name (`Folio-` and six characters) and with no titles or other details. The tablet looks for it with Android's network service discovery and tries the address it saved first. If the Mac's address changes, discovery finds it again; the credential, not the address, identifies it.
+- The protocol has a version (`Folio/3`), and the tablet falls back to the previous one for an older Mac.
+
+## What is exchanged
+
+Each device keeps every edit as an immutable revision. When they connect, each side compares what the other has confirmed and sends only the revisions it is missing, together with any PDFs they need.
+
+After the first exchange the tablet keeps a connection open, and the Mac tells it as soon as something changes, so an edit shows on the other device within two seconds in our tests. The Mac sends a heartbeat every 15 seconds. If a connection fails, the tablet retries with a growing delay, up to five minutes. On Android, sync runs while Folio is open; it does not run in the background.
+
+Not exchanged: notes in a project you keep on one device (the receiving side also refuses them), credentials and keys, the handwriting-recognition index, and device settings such as where the pen controls sit.
+
+## Offline and conflicts
+
+Every edit is written to the device's own database first, with a full sync to disk, before anything is sent. Losing the connection, closing the app or the Mac sleeping loses nothing; the device's status shows how many changes are waiting for the other.
+
+When both sides changed the same note while apart:
+
+- Text merges when each side changed different lines.
+- Ink added on both sides is combined.
+- Anything else, such as both sides editing the same lines or one side removing ink the other moved, keeps both versions. The note shows a conflict, and you choose which to keep. Your choice is recorded as a new revision, so the history keeps both.
+
+## What is not done yet
+
+- More than one tablet per Mac, or more than one Mac per tablet.
+- Sync while Folio is in the background on Android.
+- Sync over the internet. There is code for an encrypted relay through a shared folder, but neither app uses it.
+
+## Tests
+
+Sync is covered by the JVM tests in `core/src/test/kotlin/folio/sync/` and `folio/transport/`: convergence after concurrent edits, killed processes mid-sync and mid-save, a full disk on either side, repeated and out-of-order delivery, project privacy and a live timing test. An end-to-end run of the Mac's engine against the Android app on an emulator is in `scripts/check-live-sync.sh`; it needs a disposable emulator. None of this has been repeated between a physical tablet and a Mac for this preview.

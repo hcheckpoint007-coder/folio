@@ -1,0 +1,7 @@
+<resources>
+    <string name="copy_include_paper">Include paper color and ruling</string>
+    <string name="copy_choose_start">Choose a start page</string>
+    <string name="copy_preview_page">Page %1$d</string>
+    <string name="copy_preview_unavailable">Preview unavailable</string>
+    <string name="copy_page_range">Enter a page from %1$d to %2$d</string>
+</resources>

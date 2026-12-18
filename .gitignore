@@ -1,0 +1,22 @@
+.gradle/
+.kotlin/
+.local/
+build/
+build-trial/
+out/
+*.iml
+.idea/
+.DS_Store
+local.properties
+*.keystore
+*.jks
+*.log
+*.db*
+*.sqlite*
+*.folio
+*.env
+dist/
+.coding-efficiency-local/
+
+# Native Mac app
+app-mac/.build/

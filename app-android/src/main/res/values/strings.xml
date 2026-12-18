@@ -1,0 +1,17 @@
+<resources>
+    <string name="local_only">Local only</string>
+    <string name="keep_here">Keep on this device</string>
+    <string name="pin">Pin in Library</string>
+    <string name="underline">Underline instead of highlight</string>
+    <string name="pen_width">Width · %1$.1f pt</string>
+    <plurals name="word_count">
+        <item quantity="one">%1$d word</item>
+        <item quantity="other">%1$d words</item>
+    </plurals>
+    <string name="zoom">%1$d%%</string>
+    <string name="require_citations">Require citations to selected passages</string>
+    <string name="save_failed">Could not save. Check available space.</string>
+    <string name="pair_first">Pair your Mac in Local sync.</string>
+    <string name="stopped">Stopped</string>
+    <string name="share_error">Cannot prepare selection for sharing.</string>
+</resources>

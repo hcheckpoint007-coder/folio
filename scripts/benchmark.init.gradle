@@ -1,0 +1,14 @@
+// Opt-in only. Build a non-debuggable release variant for a disposable emulator.
+// The private benchmark checkout never uses a release signing identity.
+gradle.beforeProject { project ->
+    if (project.path == ':app-android') {
+        project.pluginManager.withPlugin('com.android.application') {
+            project.androidComponents.finalizeDsl { android ->
+                def release = android.buildTypes.getByName('release')
+                assert !release.debuggable
+                assert release.signingConfig == null
+                release.signingConfig = android.signingConfigs.getByName('debug')
+            }
+        }
+    }
+}

@@ -1,0 +1,2 @@
+# Synthetic test constant, not a credential: a fixed relay secret so the encryption test is deterministic.
+core/src/test/kotlin/folio/sync/RelayTest.kt:generic-api-key:19

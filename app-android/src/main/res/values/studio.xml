@@ -1,0 +1,7 @@
+<resources>
+    <string name="gallery_busy">Searching…</string>
+    <string name="gallery_retry">Library unavailable. Tap Find to retry.</string>
+    <string name="width_units">%1$.1f pt</string>
+    <string name="ink_hex">#%1$06X</string>
+    <string name="channel_value">%1$s  %2$d</string>
+</resources>

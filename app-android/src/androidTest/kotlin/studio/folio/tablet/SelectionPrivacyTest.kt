@@ -1,0 +1,67 @@
+package studio.folio.tablet
+
+import android.graphics.Color
+import android.content.Intent
+import androidx.test.core.app.ActivityScenario
+import androidx.test.platform.app.InstrumentationRegistry
+import folio.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class SelectionPrivacyTest {
+    private val selected=Stroke(transcript="selected",samples=listOf(Sample(30f,90f),Sample(110f,40f,40)))
+    private val other=Stroke(transcript="private",color=Color.RED,samples=listOf(Sample(40f,42f),Sample(105f,88f,40)))
+    private val source=Doc(strokes=listOf(selected,other))
+    @Test fun overlappingInkAndMetadataNeverEnterIsolatedPreview() {
+        val payload=inkPayload(source.strokes.filter { it.id==selected.id })
+        val expected=listOf(selected.copy(transcript="",link="folio://doc/test")).raster()
+        val combined=source.strokes.raster()
+        assertTrue(payload.sameAs(expected))
+        assertFalse(payload.sameAs(combined))
+        assertThrows(IllegalArgumentException::class.java) { inkPayload(listOf(selected,other.copy(page=1))) }
+    }
+    @Test fun generatedOutlinesAppendAsOneUndoableGroupWithoutModifyingInk() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val profile=uid()
+        val intent=Intent(context,DeskFixtureActivity::class.java).putExtra("fixture",profile).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val updated=source.marginAnswer(listOf(selected),"Review tomorrow.\n[link](folio://doc/other)",1024f)
+        val marks=updated.strokes.drop(2)
+        assertEquals(source.strokes,updated.strokes.take(2))
+        assertTrue(marks.first().transcript.startsWith("AI"))
+        assertTrue(marks.all { it.link==null && it.group==marks.first().group && it.outlines.isNotEmpty() })
+        assertFalse(android.graphics.RectF.intersects(marks.extent(),source.strokes.extent()))
+        ActivityScenario.launch<DeskFixtureActivity>(intent).use { run ->
+            var ready=false
+            for(i in 1..120) {
+                run.onActivity { ready=it.status!=null }
+                if(ready) break
+                android.os.SystemClock.sleep(50)
+            }
+            assertTrue(ready)
+            run.onActivity { host ->
+                val original=source.copy(id=host.doc.id)
+                host.edit(original)
+                host.edit(updated.copy(id=host.doc.id))
+                host.undo()
+                assertEquals(original,host.doc)
+                host.undo(true)
+                assertEquals(updated.strokes,host.doc.strokes)
+                assertTrue(host.directAI.choices().isEmpty())
+                host.askSelection(listOf(selected))
+                val dialog=requireNotNull(host.selectionDialog)
+                assertTrue(dialog.isShowing)
+                val texts=mutableListOf<String>()
+                fun fields(view:android.view.View) {
+                    if(view is android.widget.EditText) texts.add(view.text.toString())
+                    if(view is android.view.ViewGroup) for(i in 0 until view.childCount) fields(view.getChildAt(i))
+                }
+                fields(dialog.window!!.decorView)
+                assertTrue(texts.contains(""))
+                assertFalse(texts.contains(selected.transcript))
+                host.render()
+                assertFalse(dialog.isShowing)
+                assertNull(host.selectionDialog)
+            }
+        }
+    }
+}

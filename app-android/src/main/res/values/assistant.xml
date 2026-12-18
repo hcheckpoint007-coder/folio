@@ -1,0 +1,18 @@
+<resources>
+    <string name="review_recent">Review latest stroke</string>
+    <string name="require_cost">Require a guaranteed cost cap (blocks paid APIs)</string>
+    <string name="output_limit">Maximum output tokens · %1$d</string>
+    <string name="output_cap">Output limit</string>
+    <string name="assistant_scope_count">%1$d of 24 excerpts · %2$d of 12,000 characters</string>
+    <string name="assistant_provider">Provider · %1$s</string>
+    <string name="assistant_settings">Request settings</string>
+    <string name="assistant_hide_settings">Hide settings</string>
+    <string name="assistant_copied">Response copied</string>
+    <string name="assistant_model_required">Enter the model name configured on your Mac.</string>
+    <string name="assistant_question_limit">Ask a question of up to 4,000 characters.</string>
+    <string name="assistant_selection_changed">The selection is private or has changed. Select it again.</string>
+    <string name="cost_unknown">Stopped. Provider charges cannot be guaranteed.</string>
+    <string name="pause_review">After a 3.5 second pause, offer to review the latest stroke on this note. At most once per minute this session. Nothing is sent automatically.</string>
+    <string name="check_link">The ink changed or already has a link. Save separately or select it again.</string>
+    <string name="saved_separately">Page changed. Saved as a separate note.</string>
+</resources>

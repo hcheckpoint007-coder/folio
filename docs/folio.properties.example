@@ -1,0 +1,15 @@
+# Public identifiers only. Copy the lines you need into ~/.gradle/gradle.properties and
+# replace every sample. Leave a provider out to keep it disabled in the build.
+# Never put API keys, client secrets, tokens, service account files or signing material here.
+# Claude and a personal Gemini key need nothing here. Enter those keys on the tablet.
+
+# ChatGPT. The public client OpenAI approved, and the HTTPS host you own that serves
+# /.well-known/assetlinks.json for this package and signing certificate.
+#folio.chatgpt.client=oaiapp_REPLACE_WITH_APPROVED_PUBLIC_CLIENT
+#folio.chatgpt.host=login.example.com
+# Only after OpenAI approves chatgpt.tokens.use.direct for this Android client.
+#folio.chatgpt.plan=false
+
+# Google. The Web client used as the ID token audience, and the project that carries quota.
+#folio.google.webClient=REPLACE_WITH_WEB_CLIENT.apps.googleusercontent.com
+#folio.google.project=replace-with-quota-project-id

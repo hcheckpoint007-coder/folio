@@ -1,0 +1,39 @@
+<resources>
+    <item type="id" name="page_zoom_in"/>
+    <item type="id" name="page_zoom_out"/>
+    <item type="id" name="page_fit_page"/>
+    <item type="id" name="page_pan_left"/>
+    <item type="id" name="page_pan_right"/>
+    <item type="id" name="page_pan_up"/>
+    <item type="id" name="page_pan_down"/>
+    <item type="id" name="page_prev_page"/>
+    <item type="id" name="page_next_page"/>
+    <item type="id" name="page_select_ink"/>
+    <item type="id" name="page_read_page"/>
+    <item type="id" name="page_open_links"/>
+    <string name="zoom_control">Zoom %1$d%%. Reset zoom</string>
+    <string name="page_control">Page %1$d of %2$d. Choose page</string>
+    <string name="open_details">Document details. %1$s</string>
+    <string name="page_size">%1$d%% zoom</string>
+    <plurals name="page_selected">
+        <item quantity="one">%1$d stroke selected</item>
+        <item quantity="other">%1$d strokes selected</item>
+    </plurals>
+    <plurals name="stroke_count">
+        <item quantity="one">%1$d ink stroke</item>
+        <item quantity="other">%1$d ink strokes</item>
+    </plurals>
+    <string name="edit_favorite">Edit favorite</string>
+    <string name="pen_favorite">Favorite %1$d. %2$s, %3$s, %4$.1f pt</string>
+    <string name="no_results">No matches. Try a shorter phrase.</string>
+    <string name="first_results">Showing the first 100 results. Refine your search.</string>
+    <plurals name="library_results">
+        <item quantity="one">%1$d result</item>
+        <item quantity="other">%1$d results</item>
+    </plurals>
+    <plurals name="page_total">
+        <item quantity="one">%1$d page</item>
+        <item quantity="other">%1$d pages</item>
+    </plurals>
+    <item name="scribble_targets" type="id" />
+</resources>

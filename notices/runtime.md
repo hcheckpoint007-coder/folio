@@ -1,0 +1,133 @@
+# Resolved production modules
+
+Includes platform selectors, constraints and metadata. License source links point to the declaring POM, including inherited terms.
+
+| Artifact | Platform | License |
+| --- | --- | --- |
+| androidx.activity:activity-ktx:1.9.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/activity/activity-ktx/1.9.0/activity-ktx-1.9.0.pom) |
+| androidx.activity:activity:1.9.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/activity/activity/1.9.0/activity-1.9.0.pom) |
+| androidx.annotation:annotation-experimental:1.4.1 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/annotation/annotation-experimental/1.4.1/annotation-experimental-1.4.1.pom) |
+| androidx.annotation:annotation-jvm:1.9.1 | android, desktop | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/annotation/annotation-jvm/1.9.1/annotation-jvm-1.9.1.pom) |
+| androidx.annotation:annotation:1.9.1 | android, desktop | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/annotation/annotation/1.9.1/annotation-1.9.1.pom) |
+| androidx.appcompat:appcompat-resources:1.6.1 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/appcompat/appcompat-resources/1.6.1/appcompat-resources-1.6.1.pom)
+| androidx.appcompat:appcompat:1.6.1 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/appcompat/appcompat/1.6.1/appcompat-1.6.1.pom)
+| androidx.arch.core:core-common:2.2.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/arch/core/core-common/2.2.0/core-common-2.2.0.pom) |
+| androidx.arch.core:core-runtime:2.2.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/arch/core/core-runtime/2.2.0/core-runtime-2.2.0.pom) |
+| androidx.biometric:biometric:1.1.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/biometric/biometric/1.1.0/biometric-1.1.0.pom) |
+| androidx.browser:browser:1.9.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/browser/browser/1.9.0/browser-1.9.0.pom) |
+| androidx.collection:collection-jvm:1.4.3 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/collection/collection-jvm/1.4.3/collection-jvm-1.4.3.pom) |
+| androidx.collection:collection-ktx:1.4.3 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/collection/collection-ktx/1.4.3/collection-ktx-1.4.3.pom) |
+| androidx.collection:collection:1.4.3 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/collection/collection/1.4.3/collection-1.4.3.pom) |
+| androidx.concurrent:concurrent-futures:1.1.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/concurrent/concurrent-futures/1.1.0/concurrent-futures-1.1.0.pom) |
+| androidx.core:core-ktx:1.17.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/core/core-ktx/1.17.0/core-ktx-1.17.0.pom) |
+| androidx.core:core-viewtree:1.0.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/core/core-viewtree/1.0.0/core-viewtree-1.0.0.pom) |
+| androidx.core:core:1.17.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/core/core/1.17.0/core-1.17.0.pom) |
+| androidx.credentials:credentials-play-services-auth:1.6.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/credentials/credentials-play-services-auth/1.6.0/credentials-play-services-auth-1.6.0.pom) |
+| androidx.credentials:credentials:1.6.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/credentials/credentials/1.6.0/credentials-1.6.0.pom) |
+| androidx.cursoradapter:cursoradapter:1.0.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/cursoradapter/cursoradapter/1.0.0/cursoradapter-1.0.0.pom)
+| androidx.customview:customview:1.0.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/customview/customview/1.0.0/customview-1.0.0.pom) |
+| androidx.drawerlayout:drawerlayout:1.0.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/drawerlayout/drawerlayout/1.0.0/drawerlayout-1.0.0.pom)
+| androidx.emoji2:emoji2-views-helper:1.2.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/emoji2/emoji2-views-helper/1.2.0/emoji2-views-helper-1.2.0.pom)
+| androidx.emoji2:emoji2:1.2.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/emoji2/emoji2/1.2.0/emoji2-1.2.0.pom)
+| androidx.fragment:fragment-ktx:1.5.7 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/fragment/fragment-ktx/1.5.7/fragment-ktx-1.5.7.pom) |
+| androidx.fragment:fragment:1.5.7 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/fragment/fragment/1.5.7/fragment-1.5.7.pom) |
+| androidx.graphics:graphics-core:1.0.4 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/graphics/graphics-core/1.0.4/graphics-core-1.0.4.pom) |
+| androidx.ink:ink-authoring-android:1.0.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/ink/ink-authoring-android/1.0.0/ink-authoring-android-1.0.0.pom) |
+| androidx.ink:ink-authoring:1.0.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/ink/ink-authoring/1.0.0/ink-authoring-1.0.0.pom) |
+| androidx.ink:ink-brush-android:1.0.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/ink/ink-brush-android/1.0.0/ink-brush-android-1.0.0.pom) |
+| androidx.ink:ink-brush:1.0.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/ink/ink-brush/1.0.0/ink-brush-1.0.0.pom) |
+| androidx.ink:ink-geometry-android:1.0.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/ink/ink-geometry-android/1.0.0/ink-geometry-android-1.0.0.pom) |
+| androidx.ink:ink-geometry:1.0.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/ink/ink-geometry/1.0.0/ink-geometry-1.0.0.pom) |
+| androidx.ink:ink-nativeloader-android:1.0.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/ink/ink-nativeloader-android/1.0.0/ink-nativeloader-android-1.0.0.pom) |
+| androidx.ink:ink-nativeloader:1.0.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/ink/ink-nativeloader/1.0.0/ink-nativeloader-1.0.0.pom) |
+| androidx.ink:ink-rendering-android:1.0.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/ink/ink-rendering-android/1.0.0/ink-rendering-android-1.0.0.pom) |
+| androidx.ink:ink-rendering:1.0.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/ink/ink-rendering/1.0.0/ink-rendering-1.0.0.pom) |
+| androidx.ink:ink-strokes-android:1.0.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/ink/ink-strokes-android/1.0.0/ink-strokes-android-1.0.0.pom) |
+| androidx.ink:ink-strokes:1.0.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/ink/ink-strokes/1.0.0/ink-strokes-1.0.0.pom) |
+| androidx.interpolator:interpolator:1.0.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/interpolator/interpolator/1.0.0/interpolator-1.0.0.pom) |
+| androidx.lifecycle:lifecycle-common:2.6.2 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/lifecycle/lifecycle-common/2.6.2/lifecycle-common-2.6.2.pom) |
+| androidx.lifecycle:lifecycle-livedata-core-ktx:2.6.2 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/lifecycle/lifecycle-livedata-core-ktx/2.6.2/lifecycle-livedata-core-ktx-2.6.2.pom) |
+| androidx.lifecycle:lifecycle-livedata-core:2.6.2 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/lifecycle/lifecycle-livedata-core/2.6.2/lifecycle-livedata-core-2.6.2.pom) |
+| androidx.lifecycle:lifecycle-livedata:2.6.2 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/lifecycle/lifecycle-livedata/2.6.2/lifecycle-livedata-2.6.2.pom) |
+| androidx.lifecycle:lifecycle-process:2.6.2 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/lifecycle/lifecycle-process/2.6.2/lifecycle-process-2.6.2.pom)
+| androidx.lifecycle:lifecycle-runtime-ktx:2.6.2 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/lifecycle/lifecycle-runtime-ktx/2.6.2/lifecycle-runtime-ktx-2.6.2.pom) |
+| androidx.lifecycle:lifecycle-runtime:2.6.2 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/lifecycle/lifecycle-runtime/2.6.2/lifecycle-runtime-2.6.2.pom) |
+| androidx.lifecycle:lifecycle-service:2.6.2 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/lifecycle/lifecycle-service/2.6.2/lifecycle-service-2.6.2.pom)
+| androidx.lifecycle:lifecycle-viewmodel-ktx:2.6.2 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/lifecycle/lifecycle-viewmodel-ktx/2.6.2/lifecycle-viewmodel-ktx-2.6.2.pom) |
+| androidx.lifecycle:lifecycle-viewmodel-savedstate:2.6.2 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/lifecycle/lifecycle-viewmodel-savedstate/2.6.2/lifecycle-viewmodel-savedstate-2.6.2.pom) |
+| androidx.lifecycle:lifecycle-viewmodel:2.6.2 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/lifecycle/lifecycle-viewmodel/2.6.2/lifecycle-viewmodel-2.6.2.pom) |
+| androidx.loader:loader:1.1.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/loader/loader/1.1.0/loader-1.1.0.pom) |
+| androidx.profileinstaller:profileinstaller:1.3.1 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/profileinstaller/profileinstaller/1.3.1/profileinstaller-1.3.1.pom) |
+| androidx.resourceinspection:resourceinspection-annotation:1.0.1 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/resourceinspection/resourceinspection-annotation/1.0.1/resourceinspection-annotation-1.0.1.pom)
+| androidx.room:room-common:2.2.5 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/room/room-common/2.2.5/room-common-2.2.5.pom)
+| androidx.room:room-runtime:2.2.5 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/room/room-runtime/2.2.5/room-runtime-2.2.5.pom)
+| androidx.savedstate:savedstate-ktx:1.2.1 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/savedstate/savedstate-ktx/1.2.1/savedstate-ktx-1.2.1.pom) |
+| androidx.savedstate:savedstate:1.2.1 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/savedstate/savedstate/1.2.1/savedstate-1.2.1.pom) |
+| androidx.sqlite:sqlite-android:2.7.1 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/sqlite/sqlite-android/2.7.1/sqlite-android-2.7.1.pom) |
+| androidx.sqlite:sqlite-bundled-android:2.7.1 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/sqlite/sqlite-bundled-android/2.7.1/sqlite-bundled-android-2.7.1.pom) |
+| androidx.sqlite:sqlite-bundled-jvm:2.7.1 | desktop | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/sqlite/sqlite-bundled-jvm/2.7.1/sqlite-bundled-jvm-2.7.1.pom) |
+| androidx.sqlite:sqlite-bundled:2.7.1 | android, desktop | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/sqlite/sqlite-bundled/2.7.1/sqlite-bundled-2.7.1.pom) |
+| androidx.sqlite:sqlite-framework-android:2.7.1 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/sqlite/sqlite-framework-android/2.7.1/sqlite-framework-android-2.7.1.pom)
+| androidx.sqlite:sqlite-framework:2.7.1 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/sqlite/sqlite-framework/2.7.1/sqlite-framework-2.7.1.pom)
+| androidx.sqlite:sqlite-jvm:2.7.1 | desktop | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/sqlite/sqlite-jvm/2.7.1/sqlite-jvm-2.7.1.pom) |
+| androidx.sqlite:sqlite:2.7.1 | android, desktop | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/sqlite/sqlite/2.7.1/sqlite-2.7.1.pom) |
+| androidx.startup:startup-runtime:1.1.1 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/startup/startup-runtime/1.1.1/startup-runtime-1.1.1.pom) |
+| androidx.test.espresso:espresso-idling-resource:3.5.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/test/espresso/espresso-idling-resource/3.5.0/espresso-idling-resource-3.5.0.pom) |
+| androidx.tracing:tracing:1.2.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/tracing/tracing/1.2.0/tracing-1.2.0.pom) |
+| androidx.vectordrawable:vectordrawable-animated:1.1.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/vectordrawable/vectordrawable-animated/1.1.0/vectordrawable-animated-1.1.0.pom)
+| androidx.vectordrawable:vectordrawable:1.1.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/vectordrawable/vectordrawable/1.1.0/vectordrawable-1.1.0.pom)
+| androidx.versionedparcelable:versionedparcelable:1.1.1 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/versionedparcelable/versionedparcelable/1.1.1/versionedparcelable-1.1.1.pom) |
+| androidx.viewpager:viewpager:1.0.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/viewpager/viewpager/1.0.0/viewpager-1.0.0.pom) |
+| androidx.work:work-runtime:2.7.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/androidx/work/work-runtime/2.7.0/work-runtime-2.7.0.pom)
+| com.google.android.datatransport:transport-api:2.2.1 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/com/google/android/datatransport/transport-api/2.2.1/transport-api-2.2.1.pom)
+| com.google.android.datatransport:transport-backend-cct:2.3.3 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/com/google/android/datatransport/transport-backend-cct/2.3.3/transport-backend-cct-2.3.3.pom)
+| com.google.android.datatransport:transport-runtime:2.2.6 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/com/google/android/datatransport/transport-runtime/2.2.6/transport-runtime-2.2.6.pom)
+| com.google.android.gms:play-services-auth-api-phone:18.0.2 | android | [Android Software Development Kit License](https://dl.google.com/dl/android/maven2/com/google/android/gms/play-services-auth-api-phone/18.0.2/play-services-auth-api-phone-18.0.2.pom) |
+| com.google.android.gms:play-services-auth-base:18.0.10 | android | [Android Software Development Kit License](https://dl.google.com/dl/android/maven2/com/google/android/gms/play-services-auth-base/18.0.10/play-services-auth-base-18.0.10.pom) |
+| com.google.android.gms:play-services-auth-blockstore:16.4.0 | android | [Android Software Development Kit License](https://dl.google.com/dl/android/maven2/com/google/android/gms/play-services-auth-blockstore/16.4.0/play-services-auth-blockstore-16.4.0.pom) |
+| com.google.android.gms:play-services-auth:22.0.0 | android | [Android Software Development Kit License](https://dl.google.com/dl/android/maven2/com/google/android/gms/play-services-auth/22.0.0/play-services-auth-22.0.0.pom) |
+| com.google.android.gms:play-services-base:18.5.0 | android | [Android Software Development Kit License](https://dl.google.com/dl/android/maven2/com/google/android/gms/play-services-base/18.5.0/play-services-base-18.5.0.pom)
+| com.google.android.gms:play-services-basement:18.9.0 | android | [Android Software Development Kit License](https://dl.google.com/dl/android/maven2/com/google/android/gms/play-services-basement/18.9.0/play-services-basement-18.9.0.pom) |
+| com.google.android.gms:play-services-fido:21.0.0 | android | [Android Software Development Kit License](https://dl.google.com/dl/android/maven2/com/google/android/gms/play-services-fido/21.0.0/play-services-fido-21.0.0.pom) |
+| com.google.android.gms:play-services-identity-credentials:16.0.0-alpha08 | android | [Android Software Development Kit License](https://dl.google.com/dl/android/maven2/com/google/android/gms/play-services-identity-credentials/16.0.0-alpha08/play-services-identity-credentials-16.0.0-alpha08.pom) |
+| com.google.android.gms:play-services-tasks:18.2.0 | android | [Android Software Development Kit License](https://dl.google.com/dl/android/maven2/com/google/android/gms/play-services-tasks/18.2.0/play-services-tasks-18.2.0.pom)
+| com.google.android.libraries.identity.googleid:googleid:1.1.1 | android | [Android Software Development Kit License](https://dl.google.com/dl/android/maven2/com/google/android/libraries/identity/googleid/googleid/1.1.1/googleid-1.1.1.pom) |
+| com.google.firebase:firebase-annotations:16.0.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/com/google/firebase/firebase-annotations/16.0.0/firebase-annotations-16.0.0.pom)
+| com.google.firebase:firebase-components:16.1.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/com/google/firebase/firebase-components/16.1.0/firebase-components-16.1.0.pom)
+| com.google.firebase:firebase-encoders-json:17.1.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/com/google/firebase/firebase-encoders-json/17.1.0/firebase-encoders-json-17.1.0.pom)
+| com.google.firebase:firebase-encoders:16.1.0 | android | [The Apache Software License, Version 2.0](https://dl.google.com/dl/android/maven2/com/google/firebase/firebase-encoders/16.1.0/firebase-encoders-16.1.0.pom)
+| com.google.guava:listenablefuture:1.0 | android | [The Apache Software License, Version 2.0](https://repo.maven.apache.org/maven2/com/google/guava/guava-parent/26.0-android/guava-parent-26.0-android.pom) |
+| com.google.mlkit:common:18.11.0 | android | [ML Kit Terms of Service](https://dl.google.com/dl/android/maven2/com/google/mlkit/common/18.11.0/common-18.11.0.pom)
+| com.google.mlkit:digital-ink-common:16.0.0 | android | [ML Kit Terms of Service](https://dl.google.com/dl/android/maven2/com/google/mlkit/digital-ink-common/16.0.0/digital-ink-common-16.0.0.pom)
+| com.google.mlkit:digital-ink-recognition:19.0.0 | android | [ML Kit Terms of Service](https://dl.google.com/dl/android/maven2/com/google/mlkit/digital-ink-recognition/19.0.0/digital-ink-recognition-19.0.0.pom)
+| com.google.zxing:core:3.5.3 | android, desktop | [The Apache Software License, Version 2.0](https://repo.maven.apache.org/maven2/com/google/zxing/zxing-parent/3.5.3/zxing-parent-3.5.3.pom) |
+| com.nimbusds:nimbus-jose-jwt:10.11.1 | android | [The Apache Software License, Version 2.0](https://repo.maven.apache.org/maven2/com/nimbusds/nimbus-jose-jwt/10.11.1/nimbus-jose-jwt-10.11.1.pom) |
+| com.squareup.okhttp3:okhttp-tls:4.12.0 | desktop | [The Apache Software License, Version 2.0](https://repo.maven.apache.org/maven2/com/squareup/okhttp3/okhttp-tls/4.12.0/okhttp-tls-4.12.0.pom) |
+| com.squareup.okhttp3:okhttp:4.12.0 | android, desktop | [The Apache Software License, Version 2.0](https://repo.maven.apache.org/maven2/com/squareup/okhttp3/okhttp/4.12.0/okhttp-4.12.0.pom) |
+| com.squareup.okio:okio-jvm:3.6.0 | android, desktop | [The Apache Software License, Version 2.0](https://repo.maven.apache.org/maven2/com/squareup/okio/okio-jvm/3.6.0/okio-jvm-3.6.0.pom) |
+| com.squareup.okio:okio:3.6.0 | android, desktop | [The Apache Software License, Version 2.0](https://repo.maven.apache.org/maven2/com/squareup/okio/okio/3.6.0/okio-3.6.0.pom) |
+| commons-logging:commons-logging:1.4.0 | desktop | [Apache-2.0](https://repo.maven.apache.org/maven2/org/apache/apache/38/apache-38.pom) |
+| javax.inject:javax.inject:1 | android | [The Apache Software License, Version 2.0](https://repo.maven.apache.org/maven2/javax/inject/javax.inject/1/javax.inject-1.pom)
+| net.java.dev.jna:jna:5.17.0 | desktop | [LGPL-2.1-or-later, Apache-2.0](https://repo.maven.apache.org/maven2/net/java/dev/jna/jna/5.17.0/jna-5.17.0.pom) |
+| net.openid:appauth:0.11.1 | android | [The Apache Software License, Version 2.0](https://repo.maven.apache.org/maven2/net/openid/appauth/0.11.1/appauth-0.11.1.pom) |
+| org.apache.pdfbox:fontbox:3.0.8 | desktop | [Apache-2.0](https://repo.maven.apache.org/maven2/org/apache/apache/39/apache-39.pom) |
+| org.apache.pdfbox:pdfbox-io:3.0.8 | desktop | [Apache-2.0](https://repo.maven.apache.org/maven2/org/apache/apache/39/apache-39.pom) |
+| org.apache.pdfbox:pdfbox:3.0.8 | desktop | [Apache-2.0](https://repo.maven.apache.org/maven2/org/apache/apache/39/apache-39.pom) |
+| org.commonmark:commonmark:0.33.0 | desktop | [BSD-2-Clause](https://repo.maven.apache.org/maven2/org/commonmark/commonmark/0.33.0/commonmark-0.33.0.pom) |
+| org.jetbrains.kotlin:kotlin-stdlib-common:2.2.21 | android, desktop | [Apache-2.0](https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib-common/2.2.21/kotlin-stdlib-common-2.2.21.pom) |
+| org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.9.10 | android, desktop | [The Apache License, Version 2.0](https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib-jdk7/1.9.10/kotlin-stdlib-jdk7-1.9.10.pom) |
+| org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.9.10 | android, desktop | [The Apache License, Version 2.0](https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib-jdk8/1.9.10/kotlin-stdlib-jdk8-1.9.10.pom) |
+| org.jetbrains.kotlin:kotlin-stdlib:2.2.21 | android, desktop | [Apache-2.0](https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.2.21/kotlin-stdlib-2.2.21.pom) |
+| org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0 | android | [The Apache Software License, Version 2.0](https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-android/1.9.0/kotlinx-coroutines-android-1.9.0.pom) |
+| org.jetbrains.kotlinx:kotlinx-coroutines-bom:1.9.0 | android | [The Apache Software License, Version 2.0](https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-bom/1.9.0/kotlinx-coroutines-bom-1.9.0.pom) |
+| org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.9.0 | android | [The Apache Software License, Version 2.0](https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.9.0/kotlinx-coroutines-core-jvm-1.9.0.pom) |
+| org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0 | android | [The Apache Software License, Version 2.0](https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-core/1.9.0/kotlinx-coroutines-core-1.9.0.pom) |
+| org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0 | android | [The Apache Software License, Version 2.0](https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-play-services/1.9.0/kotlinx-coroutines-play-services-1.9.0.pom) |
+| org.jetbrains.kotlinx:kotlinx-serialization-bom:1.9.0 | android, desktop | [Apache-2.0](https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/kotlinx-serialization-bom/1.9.0/kotlinx-serialization-bom-1.9.0.pom) |
+| org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.9.0 | android, desktop | [Apache-2.0](https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/kotlinx-serialization-core-jvm/1.9.0/kotlinx-serialization-core-jvm-1.9.0.pom) |
+| org.jetbrains.kotlinx:kotlinx-serialization-core:1.9.0 | android, desktop | [Apache-2.0](https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/kotlinx-serialization-core/1.9.0/kotlinx-serialization-core-1.9.0.pom) |
+| org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:1.9.0 | android, desktop | [Apache-2.0](https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/kotlinx-serialization-json-jvm/1.9.0/kotlinx-serialization-json-jvm-1.9.0.pom) |
+| org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0 | android, desktop | [Apache-2.0](https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/kotlinx-serialization-json/1.9.0/kotlinx-serialization-json-1.9.0.pom) |
+| org.jetbrains:annotations:13.0 | desktop | [The Apache Software License, Version 2.0](https://repo.maven.apache.org/maven2/org/jetbrains/annotations/13.0/annotations-13.0.pom) |
+| org.jetbrains:annotations:23.0.0 | android | [The Apache Software License, Version 2.0](https://repo.maven.apache.org/maven2/org/jetbrains/annotations/23.0.0/annotations-23.0.0.pom) |
+| org.jspecify:jspecify:1.0.0 | android | [The Apache License, Version 2.0](https://repo.maven.apache.org/maven2/org/jspecify/jspecify/1.0.0/jspecify-1.0.0.pom) |

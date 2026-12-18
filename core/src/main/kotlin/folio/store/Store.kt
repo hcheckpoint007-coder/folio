@@ -1,0 +1,640 @@
+package folio
+
+import androidx.sqlite.SQLiteConnection
+import java.io.Closeable
+import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.Collections
+
+/** Keep a page of small search results from evicting the active pen document.
+ * A tiny delta can inherit a very large document, so a payload size check
+ * alone is insufficient to classify it as small.
+ */
+private class RevisionCache {
+    private class Recent(private val limit: Int) : LinkedHashMap<String, Revision>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Revision>?) = size > limit
+    }
+
+    private val small = Recent(128)
+    private val large = Recent(4)
+    fun clear() { small.clear(); large.clear() }
+    operator fun get(id: String) = large[id] ?: small[id]
+    operator fun contains(id: String) = id in large || id in small
+    fun retain(revision: Revision, bytes: Int) {
+        val doc = revision.doc
+        val entries = if (bytes <= 4096 && doc.strokes.isEmpty() && doc.pageText.isEmpty() &&
+            doc.text.length <= 2048) small else large
+        entries[revision.id] = revision
+    }
+}
+
+/** One owner per profile. Call from a worker. Streams remain owned by the caller. */
+private class Tally(val epoch: Long, val row: Long, val count: Int, val sum: ByteArray, val blobs: Set<String>)
+
+/** What a library would sync, in a few bytes, plus the PDFs it holds whole and in part. */
+internal class Brief(val count: Int, val sum: ByteArray, val present: List<String>, val partial: List<String>, val missing: Boolean) {
+    /** Equal on two devices exactly when they hold the same changes. */
+    fun level(): ByteArray = java.nio.ByteBuffer.allocate(36).putInt(count).put(sum).array()
+    fun digest(): ByteArray = java.security.MessageDigest.getInstance("SHA-256").run {
+        update(level())
+        for (hash in present) { update(hash.toByteArray()); update(0) }
+        update(1)
+        for (part in partial) { update(part.toByteArray()); update(0) }
+        digest()
+    }
+}
+
+class Store internal constructor(val root: File, forceFallback: Boolean) : Closeable {
+    constructor(root: File) : this(root, false)
+
+    private val db: SQLiteConnection = database(root)
+    private val privacy = ProjectPrivacy(db)
+    @Volatile internal var privacyEpoch = 0L
+        private set
+    private val cache = RevisionCache()
+    private var syncManifest: Manifest? = null
+    private var tally: Tally? = null
+    private val transfers = Any()
+    val device: String
+    /** The file under backups that holds the database as the previous release left it, if this start upgraded it. */
+    val upgradeBackup: String?
+    private val listeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+    private val pageNames = object : LinkedHashMap<String, List<String>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<String>>?) = size > 512
+    }
+
+    init {
+        try {
+            upgradeBackup = db.keepBeforeUpgrade(root, 3)
+            db.migrate(forceFallback, ::project)
+            privacy.reload()
+            cache.clear()
+            device = db.strings("SELECT value FROM settings WHERE name='device'").single()
+            cleanInterruptedTransfers()
+        } catch (e: Throwable) {
+            db.close()
+            throw e
+        }
+    }
+
+    /** Called after each change made on this device, never for one received from another. Keep it quick. */
+    fun onLocalChange(listener: () -> Unit): Closeable {
+        listeners.add(listener)
+        return Closeable { listeners.remove(listener) }
+    }
+    private fun <T> T.announced(): T = also { for (l in listeners) runCatching { l() } }
+
+    private fun <T> commit(block: () -> T): T {
+        syncManifest = null
+        try {
+            return db.write(block)
+        } catch (failure: Throwable) {
+            syncManifest = null
+            tally = null
+            cache.clear()
+            try { privacy.reload() } catch (reload: Throwable) { failure.addSuppressed(reload) }
+            throw failure
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        syncManifest = null
+        cache.clear()
+        db.close()
+    }
+
+    @Synchronized
+    fun list(includeDeleted: Boolean = false): List<Doc> {
+        val condition = if (includeDeleted) "" else "WHERE deleted=0"
+        return db.strings("SELECT head FROM library $condition ORDER BY pinned DESC,stamp DESC,doc")
+            .map { read(it).doc }
+    }
+
+    @Synchronized
+    fun get(id: String): Doc? = db.strings("SELECT head FROM library WHERE doc=?", id)
+        .singleOrNull()?.let { read(it).doc }
+
+    @Synchronized
+    fun headId(id: String): String? = db.strings("SELECT head FROM library WHERE doc=?", id).singleOrNull()
+
+    /** Every current head of a document. More than one means copies are waiting for a person to choose. */
+    @Synchronized
+    fun headIds(id: String): List<String> = heads(id)
+
+    @Synchronized
+    fun lastModified(id: String): Long = headId(id)?.let { read(it).timestamp } ?: 0L
+
+    @Synchronized
+    fun gallery(options: GalleryFilter = GalleryFilter()): GalleryResult = db.gallery(options)
+
+    /** Never act on a stale result after a sync, restore or change of head. */
+    @Synchronized
+    fun galleryHit(entry: GalleryEntry): Hit? {
+        val head = db.strings("SELECT head FROM library WHERE doc=?", entry.id).singleOrNull() ?: return null
+        if (head != entry.head) return null
+        return read(head).doc.hit(entry.terms)
+    }
+
+    @Synchronized
+    fun firstActive(): Doc? = db.strings("""SELECT head FROM library
+        WHERE deleted=0 ORDER BY pinned DESC,stamp DESC,doc LIMIT 1""").singleOrNull()?.let { read(it).doc }
+
+    @Synchronized
+    fun search(query: String): List<Hit> = db.find(query) { read(it).doc }
+
+    /** One-way, profile-wide protection. Already shared copies remain on their devices. */
+    @Synchronized
+    fun protectProject(project: String) = commit { protect(setOf(project)) }
+
+    @Synchronized
+    fun isProtected(project: String): Boolean = privacy.includes(project)
+
+    private fun protect(projects: Set<String>) {
+        if (projects.all(privacy::includes)) return
+        // Stop a concurrent transfer before scanning what can be a large history.
+        privacyEpoch++
+        if (privacy.protect(projects)) cache.clear()
+    }
+
+    private fun Revision.restricted(): Revision {
+        val visible = privacy.enforce(doc)
+        return if (visible === doc) this else copy(doc = visible)
+    }
+
+    @Synchronized
+    fun rebuildIndex() = commit {
+        db.runSql("DELETE FROM words")
+        db.runSql("DELETE FROM library")
+        db.strings("SELECT DISTINCT doc FROM heads").forEach(::project)
+    }
+
+    @Synchronized
+    fun history(id: String): List<Revision> {
+        val ids = db.strings("SELECT id FROM journal WHERE doc=? ORDER BY rowid DESC", id)
+        return object : AbstractList<Revision>() {
+            // Reuse ancestors reconstructed on the way to the current page. This
+            // avoids replaying the same delta chain for every previous version.
+            private val window = mutableMapOf<String, Revision>()
+            private var cost = 0
+            private fun retain(revision: Revision, encoded: Int) {
+                val size = encoded + revision.doc.strokes.size * 8
+                if (window.size >= MAX_DEPTH + 1 || cost + size > 4 * 1024 * 1024) {
+                    window.clear()
+                    cost = 0
+                }
+                if (size <= 4 * 1024 * 1024) {
+                    window[revision.id] = revision
+                    cost += size
+                }
+            }
+            override val size = ids.size
+            override fun get(index: Int) = synchronized(this@Store) {
+                val id = ids[index]
+                window[id]?.restricted() ?: read(id, retain = ::retain)
+            }
+        }
+    }
+
+    @Synchronized
+    fun conflicts(): List<Revision> = db.strings("""SELECT id FROM heads WHERE doc IN
+        (SELECT doc FROM heads GROUP BY doc HAVING count(*)>1) ORDER BY doc,id""").map(::read)
+
+    private fun heads(id: String) = db.strings("SELECT id FROM heads WHERE doc=? ORDER BY id", id)
+
+    private fun project(id: String, base: Revision? = null) {
+        val current = heads(id).map(::read)
+        // Keep an edit visible when the other branch deleted it. Ties are hash ordered.
+        db.index(current.firstOrNull { !it.doc.deleted } ?: current.first(), base)
+    }
+
+    private fun read(id: String, retain: ((Revision, Int) -> Unit)? = null): Revision {
+        cache[id]?.let { return it }
+        // Look up only IDs while walking back to the checkpoint. Replay forward
+        // so a long draft never needs every intermediate JSON buffer at once.
+        val chain = ArrayDeque<String>()
+        var current = id
+        while (current !in cache) {
+            check(chain.size <= MAX_DEPTH) { "Broken checkpoint chain" }
+            chain.addFirst(current)
+            val parent = db.strings("""SELECT parent FROM journal JOIN edges ON child=id
+                WHERE id=? AND depth>0""", current).singleOrNull() ?: break
+            current = parent
+        }
+        var latest = cache[current]
+        for (next in chain) {
+            val bytes = payload(next)
+            val change = Change.decode(bytes, next)
+            if (change.removed != null) check(change.parents.single() == latest?.id) { "Broken checkpoint link" }
+            val revision = change.expand(next, latest?.doc).restricted()
+            // Replaying many ancestors of one page must not evict the other
+            // pages from a search result. History owns a separate replay window.
+            if (next == id) cache.retain(revision, bytes.size)
+            retain?.invoke(revision, bytes.size)
+            latest = revision
+        }
+        return checkNotNull(latest)
+    }
+
+    fun save(doc: Doc): Revision = synchronized(this) { commit {
+        val parent = db.strings("SELECT head FROM library WHERE doc=?", doc.id).singleOrNull()?.let(::read)
+        saveAgainst(doc, parent)
+    } }.announced()
+
+    /** Save against what the editor actually read, even if another peer has since arrived. */
+    fun save(doc: Doc, base: Doc): Revision = synchronized(this) { saveFrom(doc, base) }.announced()
+    private fun saveFrom(doc: Doc, base: Doc): Revision = commit {
+        require(doc.id == base.id)
+        val visibleBase = privacy.enforce(base)
+        val parent = heads(doc.id).firstNotNullOfOrNull { read(it).takeIf { r -> r.doc == visibleBase } }
+            ?: history(doc.id).firstOrNull { it.doc == visibleBase }
+        saveAgainst(doc, parent)
+    }
+
+    // A notebook that names its pages keeps naming them, even when an editor built the new version
+    // from parts and left the names out.
+    private fun named(doc: Doc, parent: Revision?): Doc {
+        val ids = parent?.doc?.pageIds.orEmpty()
+        if (doc.pageIds.isNotEmpty() || ids.isEmpty() || doc.pdfHash != null) return doc
+        return doc.copy(pageIds = if (doc.pages <= ids.size) ids.take(doc.pages) else ids + List(doc.pages - ids.size) { uid() })
+    }
+
+    /** The names of this document's sheets in order. They stay with a sheet when it moves. */
+    @Synchronized
+    fun pageIds(doc: Doc): List<String> {
+        if (doc.pageIds.isNotEmpty()) return doc.pageIds
+        val visible = privacy.enforce(doc)
+        val revision = heads(doc.id).firstNotNullOfOrNull { read(it).takeIf { r -> r.doc == visible } }
+            ?: history(doc.id).firstOrNull { it.doc == visible }
+        return revision?.let { pageIds(it.id) }?.takeIf { it.size == doc.pages } ?: List(doc.pages) { uid() }
+    }
+
+    /** The names of a stored revision's sheets, so an earlier version is compared sheet by sheet. */
+    @Synchronized
+    fun pageIds(revision: Revision): List<String> = pageIds(revision.id)
+
+    /** Insert, duplicate, move or delete a page so that ink, bookmarks and page text stay with their sheet. */
+    fun changePages(doc: Doc, operation: PageEdit, from: Int, target: Int = from): Doc =
+        doc.changePages(operation, from, target, pageIds(doc))
+
+    // A revision from before page names takes its parent's names while the page count is unchanged.
+    // Otherwise the names start at that revision: nothing says which sheet was added or removed.
+    @Synchronized
+    internal fun pageIds(revision: String): List<String> {
+        val waiting = ArrayList<kotlin.Pair<String, Int>>()
+        var current = revision
+        var result: List<String>
+        while (true) {
+            val known = pageNames[current]
+            if (known != null) { result = known; break }
+            val change = wire.decodeFromString(Change.serializer(), payload(current).decodeToString())
+            if (change.data.pageIds.isNotEmpty()) { result = change.data.pageIds; break }
+            if (change.parents.size == 1) {
+                waiting.add(current to change.data.pages)
+                current = change.parents.single()
+                continue
+            }
+            result = change.parents.map(::pageIds).filter { it.size == change.data.pages }.distinct().singleOrNull()
+                ?: legacyPageIds(current, change.data.pages)
+            break
+        }
+        pageNames[current] = result
+        for ((id, pages) in waiting.asReversed()) if (result.size != pages) result = legacyPageIds(id, pages)
+        pageNames[revision] = result
+        return result
+    }
+
+    private fun saveAgainst(source: Doc, parent: Revision?): Revision {
+        val doc = named(source, parent)
+        val edit = when {
+            parent == null -> Edit.CREATE
+            doc == parent.doc -> Edit.SNAPSHOT
+            parent.doc.deleted != doc.deleted -> if (doc.deleted) Edit.TRASH else Edit.RESTORE
+            else -> Edit.WRITE
+        }
+        val saved = record(doc, listOfNotNull(parent?.id), edit, device, System.currentTimeMillis())
+        val result = reconcile(doc.id) ?: saved
+        project(doc.id, parent)
+        return result
+    }
+
+    fun resolve(doc: Doc, expected: Set<String>? = null): Revision = synchronized(this) { commit {
+        val ids = heads(doc.id)
+        require(ids.isNotEmpty() && (expected == null || expected == ids.toSet())) {
+            "The versions changed. Review them again."
+        }
+        record(doc, ids, Edit.RESOLVE, device, System.currentTimeMillis()).also { project(doc.id) }
+    } }.announced()
+
+    private fun record(doc: Doc, parents: List<String>, edit: Edit, author: String, stamp: Long): Revision {
+        require(parents.size <= 1024)
+        doc.validate()
+        val base = if (parents.size == 1 && depth(parents.single()) < MAX_DEPTH) read(parents.single()).doc else null
+        val bytes = Change.create(Revision("", privacy.enforce(doc), parents, author, stamp), edit, base).encode()
+        val id = bytes.checksum()
+        if (exists(id)) return read(id)
+        return append(id, bytes, Change.decode(bytes, id)).also {
+            // The same transaction that writes a change lists it for every paired device.
+            if (!it.doc.localOnly) db.runSql("INSERT OR IGNORE INTO delivery SELECT peer,? FROM peers", id)
+        }
+    }
+
+    private fun depth(id: String) = db.rows("SELECT depth FROM journal WHERE id=?", id) { getInt(0) }.single()
+
+    private fun append(id: String, bytes: ByteArray, change: Change, staged: Set<String> = emptySet()): Revision {
+        val key = change.data.id
+        val parents = change.parents
+        parents.forEach {
+            require(db.strings("SELECT doc FROM journal WHERE id=?", it).singleOrNull() == key) {
+                "Revision parent missing or from another document"
+            }
+        }
+        val delta = change.removed != null
+        val depth = if (delta) depth(parents.single()) + 1 else 0
+        require(depth <= MAX_DEPTH)
+        val newlyPrivate = privacy.includes(change.data.project) && privacy.includeDocument(key)
+        if (newlyPrivate) cache.clear()
+        val saved = change.expand(id, if (delta) read(parents.single()).doc else null).restricted()
+        val doc = saved.doc
+        if (newlyPrivate || doc.localOnly && db.strings(
+                "SELECT id FROM journal WHERE doc=? AND private=1 LIMIT 1", key
+            ).isEmpty()) privacyEpoch++
+        doc.validate()
+        require(doc.pdfHash == null || doc.pdfHash in staged || blob(doc.pdfHash).isFile) { "Missing PDF attachment" }
+        db.runSql("INSERT INTO journal VALUES(?,?,?,?,?,?,?,?)",
+            id, key, change.stamp, doc.localOnly, doc.pdfHash, depth, bytes, doc.pageIds.isNotEmpty())
+        for (parent in parents) {
+            db.runSql("INSERT INTO edges VALUES(?,?)", id, parent)
+            db.runSql("DELETE FROM heads WHERE id=?", parent)
+        }
+        db.runSql("INSERT INTO heads VALUES(?,?)", key, id)
+        cache.retain(saved, bytes.size)
+        return saved
+    }
+
+    private fun reconcile(key: String): Revision? {
+        val ids = heads(key)
+        if (ids.size != 2) return null
+        val a = read(ids.first())
+        val b = read(ids.last())
+        val merged = if (a.doc == b.doc) a.doc else {
+            // Only a unique nearest common ancestor is safe for an automatic 3-way merge.
+            val ancestors = db.rows("""SELECT e.child,e.parent FROM edges e
+                JOIN journal j ON j.id=e.child WHERE j.doc=?""", key) {
+                getText(0) to getText(1)
+            }.groupBy({ it.first }, { it.second })
+            fun reachable(start: String): Set<String> {
+                val seen = mutableSetOf<String>()
+                val queue = ArrayDeque(listOf(start))
+                while (queue.isNotEmpty()) {
+                    val next = queue.removeLast()
+                    if (seen.add(next)) queue.addAll(ancestors[next].orEmpty())
+                }
+                return seen
+            }
+            val common = reachable(a.id).intersect(reachable(b.id))
+            val older = common.flatMapTo(hashSetOf()) { ancestors[it].orEmpty() }
+            val base = (common - older).singleOrNull() ?: return null
+            val named = a.doc.pageIds.isNotEmpty() || b.doc.pageIds.isNotEmpty()
+            mergeDocs(read(base).doc, a.doc, b.doc, if (named) listOf(base, a.id, b.id).map(::pageIds) else null) ?: return null
+        }
+        return record(merged, ids, Edit.MERGE, "merge", maxOf(a.timestamp, b.timestamp))
+    }
+
+    fun blob(hash: String): File {
+        require(digestPattern.matches(hash)) { "Invalid attachment hash" }
+        return File(File(root, "blobs"), hash)
+    }
+
+    fun putBlob(input: InputStream): String = writeBlob(input)
+
+    @Synchronized
+    fun sample(): Doc = commit {
+        val entries = sampleDocuments(::putBlob)
+        for (doc in entries) {
+            if (get(doc.id) == null) {
+                record(doc, emptyList(), Edit.CREATE, "sample", 1_767_225_600_000L)
+                project(doc.id)
+            }
+        }
+        get(entries.first().id)!!
+    }
+
+    fun exportArchive(output: OutputStream, known: Set<String> = emptySet(), sync: Boolean = false) {
+        writeArchive(output, known, sync)
+    }
+    /** For a device on a release from before page names: notebooks that name their pages stay here. */
+    internal fun exportLegacy(output: OutputStream, known: Set<String>) = writeArchive(output, known, true, legacy = true)
+    /** Exactly the changes in `owed` that `known` does not list, with the PDFs they need. */
+    internal fun exportOwed(output: OutputStream, owed: Owed, known: Set<String>) = writeArchive(output, known, true, only = owed)
+
+    fun importArchive(input: InputStream, sync: Boolean = false): Int = synchronized(transfers) {
+        receiveArchive(input, sync)
+    }
+    internal fun importBackup(input: InputStream, placed: Set<String>): Int = synchronized(transfers) {
+        receiveArchive(input, false, placed)
+    }
+
+    fun inventory(): Set<String> = inventory(false)
+    @Synchronized
+    internal fun inventory(legacy: Boolean): Set<String> {
+        val data = manifest(true, legacy)
+        val partial = partialInventory()
+        if (data.blobs.isEmpty() && partial.isEmpty()) return data.revisions
+        val privateHashes = if (partial.isEmpty()) emptySet() else db.strings("""SELECT DISTINCT pdf FROM journal
+            WHERE pdf IS NOT NULL AND doc IN (SELECT doc FROM journal WHERE private=1)""").toSet()
+        val present = data.blobs.filter { blob(it).isFile }
+        return data.revisions + present + partial.filterNot { it.substringBefore('@') in privateHashes }
+    }
+
+    /** Revisions left on the other device at the last pull due to local-only history. */
+    @Synchronized
+    fun deferredSyncChanges(): Int =
+        db.strings("SELECT value FROM settings WHERE name='deferred'").singleOrNull()?.toInt() ?: 0
+
+    @Synchronized
+    internal fun manifest(sync: Boolean, legacy: Boolean = false): Manifest {
+        if (legacy) {
+            require(sync)
+            val ids = linkedSetOf<String>()
+            val blobs = linkedSetOf<String>()
+            db.prepare("""SELECT id,pdf FROM journal WHERE doc NOT IN
+                (SELECT doc FROM journal WHERE private=1 OR paged=1) ORDER BY rowid""").use { statement ->
+                while (statement.step()) {
+                    ids.add(statement.getText(0))
+                    if (!statement.isNull(1)) blobs.add(statement.getText(1))
+                }
+            }
+            return Manifest(ids, blobs, emptySet(), privacyEpoch)
+        }
+        // This profile has one writer. Cache the immutable set of revision
+        // hashes between commits, never file presence or resume offsets.
+        if (sync) syncManifest?.let { return it }
+        val filter = if (sync) "WHERE doc NOT IN (SELECT doc FROM journal WHERE private=1)" else ""
+        val ids = linkedSetOf<String>()
+        val blobs = linkedSetOf<String>()
+        db.prepare("SELECT id,pdf FROM journal $filter ORDER BY rowid").use { statement ->
+            while (statement.step()) {
+                ids.add(statement.getText(0))
+                if (!statement.isNull(1)) blobs.add(statement.getText(1))
+            }
+        }
+        val data = Manifest(Collections.unmodifiableSet(ids), Collections.unmodifiableSet(blobs),
+            if (sync) emptySet() else privacy.snapshot(), privacyEpoch)
+        if (sync && ids.size + blobs.size <= 16_384) syncManifest = data
+        return data
+    }
+
+    // ---- Paired devices. A change stays listed for a device until that device has confirmed holding it.
+    @Synchronized fun registerPeer(peer: String) = db.write {
+        if (db.strings("SELECT peer FROM peers WHERE peer=?", peer).isEmpty()) {
+            db.runSql("INSERT INTO peers VALUES(?,0,0)", peer)
+            // A device that has just been paired is owed everything written so far. Its first
+            // confirmed exchange clears what it turns out to hold already.
+            db.runSql("""INSERT OR IGNORE INTO delivery SELECT ?, id FROM journal
+                WHERE doc NOT IN (SELECT doc FROM journal WHERE private=1)""", peer)
+        }
+    }
+    @Synchronized fun forgetPeer(peer: String) = db.write {
+        db.runSql("DELETE FROM delivery WHERE peer=?", peer)
+        db.runSql("DELETE FROM peers WHERE peer=?", peer)
+    }
+    /** The changes `peer` has not confirmed, oldest first. A note kept on this device since is left out. */
+    @Synchronized internal fun owed(peer: String): Owed {
+        val epoch = privacyEpoch
+        return Owed(db.rows("""SELECT j.id,j.pdf FROM delivery d JOIN journal j ON j.id=d.revision
+            WHERE d.peer=? AND j.doc NOT IN (SELECT doc FROM journal WHERE private=1) ORDER BY j.rowid""", peer) {
+            getText(0) to if (isNull(1)) null else getText(1)
+        }, epoch)
+    }
+
+    @Synchronized internal fun setting(name: String): String? = db.strings("SELECT value FROM settings WHERE name=?", name).singleOrNull()
+    @Synchronized internal fun setting(name: String, value: String) = db.write { db.runSql("INSERT OR REPLACE INTO settings VALUES (?,?)", name, value) }
+    /** Changes that arrived by a relay. Their PDFs were fetched and placed first; each is checked against its hash. */
+    internal fun importRelay(input: InputStream, placed: Set<String>): Int = synchronized(transfers) { receiveArchive(input, true, placed) }
+
+    /** The summary and the list of what `peer` is owed, as of one moment: a save cannot fall between the two. */
+    @Synchronized internal fun snapshot(peer: String): kotlin.Pair<Brief, Owed> = brief() to owed(peer)
+
+    /** A small marker a paired device keeps between exchanges, such as "compare everything next time". */
+    @Synchronized internal fun flag(name: String): Boolean = db.strings("SELECT value FROM settings WHERE name=?", name).singleOrNull() == "1"
+    @Synchronized internal fun flag(name: String, on: Boolean) {
+        if (flag(name) != on) db.write { db.runSql("INSERT OR REPLACE INTO settings VALUES (?,?)", name, if (on) "1" else "0") }
+    }
+
+    /**
+     * A fixed-size summary of everything this library would sync. It is kept up to date from the changes
+     * added since it was last asked for, so an exchange costs the same in a library of any age.
+     */
+    @Synchronized internal fun brief(): Brief {
+        val top = db.rows("SELECT coalesce(max(rowid),0) FROM journal") { getLong(0) }.single()
+        var t = tally?.takeIf { it.epoch == privacyEpoch && it.row <= top }
+        if (t == null || t.row < top) {
+            var count = t?.count ?: 0
+            val sum = t?.sum?.copyOf() ?: ByteArray(32)
+            val blobs = HashSet(t?.blobs ?: emptySet())
+            db.rows("""SELECT id,pdf FROM journal WHERE rowid>? AND doc NOT IN
+                (SELECT doc FROM journal WHERE private=1)""", t?.row ?: 0L) {
+                // A change is named by the SHA-256 of its bytes, so the names add up to a hash of the set.
+                val id = getText(0)
+                var carry = 0
+                for (i in 31 downTo 0) {
+                    val byte = Character.digit(id[2 * i], 16) * 16 + Character.digit(id[2 * i + 1], 16)
+                    val total = (sum[i].toInt() and 0xff) + byte + carry
+                    sum[i] = total.toByte()
+                    carry = total ushr 8
+                }
+                count++
+                if (!isNull(1)) blobs.add(getText(1))
+            }
+            t = Tally(privacyEpoch, top, count, sum, blobs)
+            tally = t
+        }
+        val present = t.blobs.filter { blob(it).isFile }.sorted()
+        val waiting = partialInventory()
+        val hidden = if (waiting.isEmpty()) emptySet() else db.strings("""SELECT DISTINCT pdf FROM journal
+            WHERE pdf IS NOT NULL AND doc IN (SELECT doc FROM journal WHERE private=1)""").toSet()
+        return Brief(t.count, t.sum, present, waiting.filterNot { it.substringBefore('@') in hidden }.sorted(), present.size != t.blobs.size)
+    }
+
+    /** How many local changes this device has not confirmed, when it last confirmed any, and when it last sent any. */
+    @Synchronized fun peerState(peer: String): PeerState? =
+        db.rows("SELECT confirmed,received,(SELECT count(*) FROM delivery WHERE peer=?1) FROM peers WHERE peer=?1", peer) {
+            PeerState(getInt(2), getLong(0), getLong(1))
+        }.singleOrNull()
+    /** `held` is what the device is known to hold: its own list, or what it confirmed receiving. An older
+     * confirmation cannot clear a newer change, because only the named revisions are cleared. */
+    @Synchronized
+    internal fun confirm(peer: String, held: Set<String>, received: Int, now: Long = System.currentTimeMillis()) = db.write {
+        val waiting = db.strings("SELECT revision FROM delivery WHERE peer=?", peer)
+        if (waiting.isNotEmpty()) {
+            // A note that has since been kept on this device is no longer owed to anyone.
+            val kept = db.strings("SELECT id FROM journal WHERE doc IN (SELECT doc FROM journal WHERE private=1)").toHashSet()
+            for (id in waiting) if (id in held || id in kept) db.runSql("DELETE FROM delivery WHERE peer=? AND revision=?", peer, id)
+        }
+        db.runSql("UPDATE peers SET confirmed=?, received=CASE WHEN ?>0 THEN ? ELSE received END WHERE peer=?", now, received, now, peer)
+    }
+
+    @Synchronized
+    internal fun payload(id: String): ByteArray =
+        db.rows("SELECT payload FROM journal WHERE id=?", id) { getBlob(0) }.single()
+
+    private fun exists(id: String) = db.strings("SELECT id FROM journal WHERE id=?", id).isNotEmpty()
+
+    @Synchronized
+    internal fun applyBundle(
+        records: Map<String, Incoming>, sync: Boolean, staged: Set<String>, policies: Set<String>,
+        installFiles: (Set<String>) -> Unit, load: (String) -> ByteArray
+    ): Int = commit {
+        require(!sync || policies.isEmpty())
+        if (policies.isNotEmpty()) protect(policies)
+        val privateDocs = if (sync) {
+            val ids = db.strings("SELECT DISTINCT doc FROM journal WHERE private=1").toMutableSet()
+            for (incoming in records.values) if (privacy.includes(incoming.project)) ids.add(incoming.doc)
+            ids
+        } else emptySet()
+        val unseen = records.filterKeys { !exists(it) }
+        val pending = unseen.filterValues { it.doc !in privateDocs }
+        // A formerly shared document may be local-only here and still editable there.
+        // Do not acknowledge its revisions or disclose a private ID to the other device.
+        if (sync) db.runSql("INSERT OR REPLACE INTO settings VALUES ('deferred',?)", (unseen.size - pending.size).toString())
+        val edited = linkedSetOf<String>()
+        // Topological replay permits a child to arrive before either of its parents.
+        val waiters = mutableMapOf<String, MutableList<String>>()
+        val missing = mutableMapOf<String, Int>()
+        val ready = ArrayDeque<String>()
+        for ((id, info) in pending) {
+            val dependencies = info.parents.filter { it in pending }
+            if (dependencies.isEmpty()) ready.add(id)
+            else {
+                missing[id] = dependencies.size
+                for (p in dependencies) waiters.getOrPut(p) { arrayListOf() }.add(id)
+            }
+        }
+        var count = 0
+        while (ready.isNotEmpty()) {
+            val id = ready.removeFirst()
+            val bytes = load(id)
+            val change = Change.decode(bytes, id)
+            require(!sync || (!change.data.localOnly && change.data.id !in privateDocs))
+            append(id, bytes, change, staged)
+            // What a person imports from an archive is new to every paired device, like anything they write.
+            if (!sync && !change.data.localOnly) db.runSql("INSERT OR IGNORE INTO delivery SELECT peer,? FROM peers", id)
+            edited.add(change.data.id)
+            count++
+            for (child in waiters[id].orEmpty()) {
+                val total = missing.getValue(child) - 1
+                if (total == 0) ready.add(child) else missing[child] = total
+            }
+        }
+        require(count == pending.size) { "Revision cycle in archive" }
+        // Do not publish a staged file until every imported revision and edge validates.
+        installFiles(privateDocs)
+        for (key in edited) {
+            reconcile(key)
+            project(key)
+        }
+        count
+    }
+}

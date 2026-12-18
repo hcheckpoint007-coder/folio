@@ -1,0 +1,1380 @@
+package studio.folio.tablet
+
+import androidx.core.content.edit
+import androidx.core.graphics.withMatrix
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.DashPathEffect
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.view.MotionEvent
+import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.FrameLayout
+import androidx.ink.authoring.InProgressStrokeId
+import androidx.ink.authoring.InProgressStrokesFinishedListener
+import androidx.ink.authoring.InProgressStrokesView
+import androidx.ink.strokes.Stroke as InkStroke
+import folio.*
+import kotlin.math.*
+
+/** Longer than the gap between strokes in a word, shorter than a pause to think. */
+internal const val WRITING_PAUSE = 320L
+private const val MAX_LIVE = 24
+
+internal class InkPage @JvmOverloads constructor(context: Context, val settings: PenSettings = PenSettings()) : FrameLayout(context) {
+    private val dry = object : View(context) {
+        override fun onDraw(canvas: Canvas) {
+            if (canvas.isHardwareAccelerated) recordings++
+            drawPage(canvas)
+        }
+    }
+    internal var recordings = 0
+        private set
+    // Draws nothing. Invalidating it asks for a frame without repainting any of the page.
+    private val frame = View(context)
+    // Give transient pointer feedback a separate display list. Moving the
+    // cursor or lasso must not rerecord the PDF and every visible stroke.
+    private val preview = object : View(context) {
+        override fun onDraw(canvas: Canvas) = drawPreview(canvas)
+    }
+    private val previewPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val previewPath = Path()
+    // AndroidX owns the live layer, its surface and its children, and picks how to draw them for
+    // the device. The page never hides it, changes it or looks inside it.
+    private val wet = InProgressStrokesView(context)
+    private val pending = HashMap<InProgressStrokeId, String>()
+    private var navigation: (() -> Unit)? = null
+    internal val unsettled get() = pending.size
+
+    // Strokes written in quick succession stay with AndroidX until the next short pause and then
+    // move to the page together. Moving each one at pen-up redrew the page in the middle of a
+    // word. Every stroke is saved at pen-up either way; only where it is drawn changes.
+    // Anything but more writing asks for them at once.
+    //
+    // This is the handoff AndroidX documents. It reports finished strokes and goes on showing
+    // them in its own view until removeFinishedStrokes. The page draws them and removes them
+    // there in the same frame, so a stroke is never missing and never drawn twice.
+    private val handed = LinkedHashSet<InProgressStrokeId>()
+    private var landing = 0
+    private var urgent = false
+    private val pause = Runnable { retire() }
+    private fun settle() {
+        if (pending.isEmpty()) return
+        urgent = true
+        retire()
+    }
+    private fun retire() {
+        removeCallbacks(pause)
+        if (handed.isNotEmpty()) {
+            val ids = handed.toSet()
+            handed.clear()
+            val shown = ids.mapNotNullTo(HashSet()) { pending.remove(it) }
+            showFinished(shown)
+            wet.removeFinishedStrokes(ids)
+            PenTrace.count(PenTrace.Stage.DRY, shown.size)
+            // The move is complete only once the frame that shows it has gone to the display.
+            // Until then the live layer is still working and must not be taken away.
+            landing++
+            val landed = Runnable { if (landing > 0) landing-- }
+            if (isHardwareAccelerated && isAttachedToWindow) {
+                viewTreeObserver.registerFrameCommitCallback(landed)
+                invalidate()
+            } else post(landed)
+        }
+        if (pending.isEmpty()) urgent = false
+        if (pending.isEmpty() && navigation != null) {
+            // Wait for the frame that shows the page's copy before any teardown.
+            val resume = Runnable(::navigate)
+            if (isHardwareAccelerated) {
+                viewTreeObserver.registerFrameCommitCallback(resume)
+                invalidate()
+            } else postOnAnimation(resume)
+        }
+    }
+
+    // Keep the SurfaceView attached until AndroidX has transferred its last
+    // stroke. Only the latest navigation request for this sheet is relevant.
+    fun deferNavigation(action: () -> Unit): Boolean {
+        live?.let { active ->
+            // Discard incomplete input without closing a renderer with a draw
+            // queued. Finish only on the wet layer to obtain its handoff
+            // callback. Never add this segment to the document or undo stack.
+            active.wetId?.let { id ->
+                pending[id] = active.stroke.id
+                active.finishSegment()
+                live = null
+            }
+            PenTrace.lost("left the page during a contact")
+            cancel()
+        }
+        navigation = if (pending.isEmpty()) null else action
+        settle()
+        removeCallbacks(handoffLimit)
+        if (navigation != null) postDelayed(handoffLimit, 1200)
+        return navigation != null
+    }
+    // The strokes are saved already. A handoff that never reports must not swallow the request.
+    private val handoffLimit = Runnable { if (navigation != null) releaseWet() }
+    private fun releaseWet() {
+        removeCallbacks(pause)
+        handed.clear()
+        urgent = false
+        if (pending.isNotEmpty()) {
+            wet.removeFinishedStrokes(pending.keys.toSet())
+            pending.clear()
+            dry.invalidate()
+        }
+        post(::navigate)
+    }
+    private fun navigate() {
+        if (!isAttachedToWindow || pending.isNotEmpty()) return
+        if (inputActive) { postDelayed(::navigate, 120); return }
+        val action = navigation ?: return
+        navigation = null
+        removeCallbacks(handoffLimit)
+        action()
+    }
+    private val cache = DryCache()
+    private val fresh = FreshInk()
+    private val pageBrush = PageBrush()
+    private val links = linkedMapOf<String, Stroke>()
+    private var accessibilityText = ""
+    private var hasTranscript = false
+    private var lastPercent = -1
+    private var lastSelection = -1
+    private var lastCount = -1
+    val writingStroke get() = live != null
+    /** A pen, finger, eraser or ruler gesture is under way. The note must not be replaced under it. */
+    val inputActive get() = pointer >= 0 || guide.pointer >= 0
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val path = Path()
+    private val density = resources.displayMetrics.density
+    private val guide = StraightEdge(density)
+    private val guidePage = RectF()
+    internal val guideCenter get() = guide.center
+    private val showGuide get() = settings.mode == Mode.RULER && !readOnly && !calibration
+    private val transform = Matrix()
+    private val pagePrefs = context.getSharedPreferences("views", Context.MODE_PRIVATE)
+    var onContact: () -> Unit = {}
+    var onWritten: () -> Unit = {}
+    private var wrote = false
+    var onEdit: (Doc) -> Unit = {}
+    var onSelection: (List<Stroke>) -> Unit = {}
+    var onRegion: (Rect) -> Unit = {}
+    var onExcerpt: (Excerpt) -> Unit = {}
+    var onLink: (Stroke) -> Unit = {}
+    var onPage: ((Int) -> Unit)? = null
+    var onLinks: ((List<Stroke>) -> Unit)? = null
+    var onZoom: (Float) -> Unit = {}
+    var onError: (String) -> Unit = {}
+    var readOnly = false
+        set(value) {
+            if (field != value) explained = false
+            field = value
+        }
+    /** Why this page takes no ink, for a pen that tries. Null where reading is the whole purpose. */
+    var lockNote: String? = null
+    /** Returns the host to a writing pen. Offered beside the pan tool's hint when set. */
+    var onWrite: (() -> Unit)? = null
+    /** Makes this page take ink again. Offered beside `lockNote` when set. */
+    var onUnlock: (() -> Unit)? = null
+    var calibration = false
+    var pdf: PdfTiles? = null
+    var afterPaper: (() -> Unit)? = null
+    var selected = emptySet<String>()
+        set(value) {
+            if (field == value) return
+            field = value
+            settle()
+            updatePageState()
+            dry.invalidate()
+        }
+    var flash = emptyList<Rect>()
+        set(value) { field = value; dry.invalidate() }
+    private var doc = Doc()
+    private var number = 0
+    private var pageH = PAGE_HEIGHT
+    private var free = false
+    private var grid = InkIndex()
+    private var zoom = 1f
+    val zoomPercent get() = (zoom / base * 100).roundToInt()
+    private var base = 1f
+    private var tx = 0f
+    private var ty = 0f
+    private var order = 0L
+    private val viewKey get() = "${doc.id}.$number"
+
+    init {
+        addView(dry)
+        addView(preview)
+        preview.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        addView(wet)
+        addView(frame, LayoutParams(1, 1))
+        frame.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        dry.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        wet.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        setWillNotDraw(false)
+        isFocusable = true
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+        contentDescription = "Writing page. Pinch to zoom, drag with two fingers to pan"
+        wet.addFinishedStrokesListener(object : InProgressStrokesFinishedListener {
+            override fun onStrokesFinished(strokes: Map<InProgressStrokeId, InkStroke>) {
+                // Ink from before a paper change has no page to move to.
+                val stray = strokes.keys.filterNotTo(HashSet()) { it in pending }
+                if (stray.isNotEmpty()) wet.removeFinishedStrokes(stray)
+                for (id in strokes.keys) if (id !in stray) handed.add(id)
+                removeCallbacks(pause)
+                if (urgent || pointer < 0 && navigation != null) retire()
+                else if (handed.isNotEmpty()) postDelayed(pause, WRITING_PAUSE)
+            }
+        })
+    }
+
+    // The page leaves pending strokes out while they are on the wet layer. Add just those,
+    // unless something else already needs the page to be recorded again. The wet copy is
+    // hidden with the next frame and Android skips a frame that changes nothing, so a stroke
+    // out of sight and a cancelled one also repaint the page.
+    private fun showFinished(ids: Set<String>) {
+        val night = settings.darkPaper(doc.kind)
+        val finished = doc.strokes.asReversed().asSequence().take(256).filter { it.id in ids }.toList()
+        val local = isHardwareAccelerated && !dry.isDirty && selected.isEmpty() &&
+            finished.isNotEmpty() && finished.size == ids.size && finished.asReversed().all {
+                val box = grid.boundsFor(it)
+                it.page == number && it.link == null && onScreen(box) && fresh.add(it, box, night)
+            }
+        if (local) frame.invalidate() else dry.invalidate()
+    }
+
+    private val screenBox = RectF()
+    private fun onScreen(box: RectF): Boolean {
+        transform.mapRect(screenBox, box)
+        return screenBox.right > 1 && screenBox.bottom > 1 && screenBox.left < width - 1 && screenBox.top < height - 1
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        // Let the first page draw, then prepare the low-latency surface before pen down.
+        if (!readOnly && !calibration) postOnAnimation {
+            if (isAttachedToWindow && !readOnly && live == null) wet.eagerInit()
+        }
+    }
+
+    // Leaving the app right after pen-up can destroy the wet surface before it
+    // reports the handoff. The stroke is already saved, so show the dry copy.
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility != VISIBLE) {
+            // The stream ends without an UP when the window goes away. Leave nothing half drawn.
+            if (inputActive) interrupt("window hidden")
+            // The live surface goes with the window. The strokes are saved, so the page shows them.
+            if (pending.isNotEmpty()) releaseWet()
+            return
+        }
+        if (live != null || pending.isEmpty() && navigation == null) return
+        releaseWet()
+    }
+
+    override fun onDetachedFromWindow() {
+        if (inputActive) { PenTrace.lost("page removed during a contact"); cancel() }
+        cache.clear()
+        navigation = null
+        removeCallbacks(handoffLimit)
+        removeCallbacks(pause)
+        removeCallbacks(hideHint)
+        super.onDetachedFromWindow()
+    }
+
+    override fun onDrawForeground(canvas: Canvas) {
+        super.onDrawForeground(canvas)
+        if (showGuide) guide.draw(canvas, settings.darkPaper(doc.kind))
+        drawHint(canvas)
+        if (!isFocused || isInTouchMode) return
+        paint.color = accent
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = density * 3
+        canvas.drawRect(2 * density, 2 * density, width - 2 * density, height - 2 * density, paint)
+    }
+
+    override fun performClick(): Boolean {
+        if (context is MainActivity && !calibration) {
+            super.performClick()
+            (context as MainActivity).pageMenu(this)
+            return true
+        }
+        val first = links.values.firstOrNull() ?: return super.performClick()
+        super.performClick()
+        onLink(first)
+        return true
+    }
+
+    fun commands(): List<PageAction> = if (calibration) emptyList() else PageAction.entries.filter { command ->
+        when (command) {
+            PageAction.READ -> context is MainActivity &&
+                (hasTranscript || !doc.pageText.getOrNull(number).isNullOrBlank() || doc.text.isNotBlank())
+            PageAction.LINKS -> links.isNotEmpty() && onLinks != null
+            PageAction.SELECT -> !readOnly && grid.size > 0
+            PageAction.NEXT -> onPage != null && number < doc.pages - 1
+            PageAction.PREVIOUS -> onPage != null && number > 0
+            else -> true
+        }
+    }
+
+    fun readableText(): String = buildString {
+        doc.pageText.getOrNull(number)?.let { appendLine(it) }
+        for (s in doc.strokes) if (s.page == number && s.transcript.isNotBlank()) appendLine(s.transcript)
+        if (doc.text.isNotBlank()) append("\nDocument notes\n").append(doc.text)
+    }
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        if (isClickable && context is MainActivity) {
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, "Page actions"))
+        }
+        for (command in commands()) {
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction(command.action, command.caption))
+        }
+    }
+
+    override fun performAccessibilityAction(action: Int, arguments: android.os.Bundle?): Boolean {
+        val command = PageAction.entries.firstOrNull { it.action == action }
+        return if (command != null) execute(command) else super.performAccessibilityAction(action, arguments)
+    }
+
+    fun execute(command: PageAction): Boolean {
+        if (pointer >= 0 || navigation != null || command !in commands()) return false
+        // Ink still on the live layer would not follow the page. Let it land, then act.
+        if (pending.isNotEmpty()) return deferNavigation { execute(command) }
+        when (command) {
+            PageAction.READ -> (context as MainActivity).readPage(this)
+            PageAction.LINKS -> onLinks?.invoke(links.values.toList())
+            PageAction.SELECT -> {
+                val box = visibleBox()
+                val visible = if (free || box.intersect(0f, 0f, PAGE_WIDTH, pageH)) grid.visible(box)
+                    else emptyList()
+                val groups = visible.mapNotNull { it.group }.toSet()
+                val items = if (groups.isEmpty()) visible.toList() else {
+                    val hits = visible.mapTo(hashSetOf()) { it.id }
+                    doc.strokes.filter { it.page == number && (it.id in hits || it.group in groups) }
+                }
+                selected = items.mapTo(linkedSetOf()) { it.id }
+                onSelection(items)
+            }
+            PageAction.NEXT -> onPage?.invoke(number + 1)
+            PageAction.PREVIOUS -> onPage?.invoke(number - 1)
+            PageAction.RESET -> resetView()
+            else -> {
+                when (command) {
+                    PageAction.LEFT -> tx += width * .65f
+                    PageAction.RIGHT -> tx -= width * .65f
+                    PageAction.UP -> ty += height * .65f
+                    PageAction.DOWN -> ty -= height * .65f
+                    else -> {
+                        val factor = if (command == PageAction.ZOOM_IN) 1.25f else .8f
+                        val target = (zoom * factor).coerceIn(base * .03f, base * 10)
+                        tx = width / 2f - (width / 2f - tx) * target / zoom
+                        ty = height / 2f - (height / 2f - ty) * target / zoom
+                        zoom = target
+                    }
+                }
+                updateTransform()
+            }
+        }
+        return true
+    }
+
+    private fun updatePageState() {
+        if (calibration) return
+        val percent = (zoom / base * 100).roundToInt()
+        if (percent == lastPercent && selected.size == lastSelection && grid.size == lastCount) return
+        lastPercent = percent
+        lastSelection = selected.size
+        lastCount = grid.size
+        val state = resources.getString(R.string.page_size, percent) + ", " +
+            if (selected.isEmpty()) resources.getQuantityString(R.plurals.stroke_count, grid.size, grid.size)
+            else resources.getQuantityString(R.plurals.page_selected, selected.size, selected.size)
+        androidx.core.view.ViewCompat.setStateDescription(this, state)
+    }
+
+    // A finished stroke can still be visible on AndroidX Ink's authoring
+    // layer until the handoff callback. Never carry that layer to another
+    // page while it owns pixels or an input stream.
+    fun canChangePaper() = isAttachedToWindow && isLaidOut && !calibration &&
+        pdf == null && afterPaper == null && pending.isEmpty() && landing == 0 && live == null &&
+        pointer < 0 && fingers == 0 && guide.pointer < 0 && !moving
+
+    fun show(value: Doc, page: Int, height: Float = PAGE_HEIGHT, force: Boolean = false) {
+        val reset = force || value.id != doc.id || page != number || height != pageH
+        if (reset) {
+            remember()
+            if (inputActive) PenTrace.lost("note replaced during a contact")
+            cancel()
+            selected = emptySet()
+            flash = emptyList()
+        }
+        val appendedOnly = !reset && value.strokes.size == doc.strokes.size + 1 &&
+            value.strokes.lastOrNull() === appended
+        if (reset || value.strokes !== doc.strokes) {
+            if (appendedOnly) grid.add(value.strokes.last())
+            else if (reset || !updateTail(value.strokes)) {
+                cache.clear()
+                links.clear()
+                grid = InkIndex()
+                for (s in value.strokes) if (s.page == page) {
+                    grid.add(s)
+                    s.link?.let { links.putIfAbsent(it, s) }
+                }
+                accessibilityText = value.strokes.asSequence().filter { it.page == page && it.transcript.isNotBlank() }
+                    .take(24).joinToString(" ") { it.transcript.take(160) }.take(2000)
+                hasTranscript = accessibilityText.isNotEmpty()
+                isClickable = !calibration && (context is MainActivity || links.isNotEmpty())
+                order = value.strokes.maxOfOrNull { it.order } ?: 0
+            }
+            appended = null
+        }
+        val sameLabel = appendedOnly && value.title == doc.title && value.pages == doc.pages &&
+            value.pageText === doc.pageText
+        doc = value
+        number = page
+        free = value.kind == Kind.CANVAS || calibration
+        pageH = height
+        if (!sameLabel) {
+            val description = if (calibration) "Temporary pressure test pad" else buildString {
+                append(value.title).append(", page ").append(page + 1).append(" of ").append(value.pages)
+                if (links.isNotEmpty()) append(". Linked notes available")
+                if (accessibilityText.isNotEmpty()) append(". ").append(accessibilityText)
+                value.pageText.getOrNull(page)?.let { append(". ").append(it.take(3000)) }
+            }
+            if (contentDescription != description) contentDescription = description
+        }
+        updatePageState()
+        if (reset) restore()
+        // A pending stroke is already on the authoring surface. Draw it once,
+        // with the listener's atomic swap, instead of repainting an unchanged page.
+        if (!appendedOnly || value.strokes.last().id !in pending.values) {
+            settle()
+            dry.invalidate()
+        }
+    }
+
+    // Undo/redo keeps the original immutable stroke instances. Never infer an
+    // unchanged prefix from IDs alone (a move can retain every ID).
+    private fun updateTail(next: List<Stroke>): Boolean {
+        val prior = doc.strokes
+        if (abs(prior.size - next.size) != 1) return false
+        val adding = next.size > prior.size
+        val tail = if (adding) next.last() else prior.last()
+        if (tail.page != number || tail.link != null || tail.transcript.isNotBlank()) return false
+        for (i in 0 until min(prior.size, next.size)) if (prior[i] !== next[i]) return false
+        if (adding) {
+            grid.add(tail)
+            order = max(order, tail.order)
+        } else {
+            if (!grid.removeLast(tail)) return false
+            cache.trim()
+        }
+        return true
+    }
+
+    private var appended: Stroke? = null
+    private fun add(s: Stroke) {
+        appended = s
+        wrote = true
+        PenTrace.count(PenTrace.Stage.COMMITTED)
+        onEdit(doc.copy(strokes = doc.strokes + s))
+    }
+
+    private val flushPage get() = doc.kind == Kind.NOTE && !calibration
+    // The centered timestamp has room over the blank first line in landscape.
+    // Shorter lines in portrait would otherwise start under the navigation buttons.
+    private fun origin(w: Int, h: Int) = when {
+        calibration -> 0f
+        flushPage && w < h -> density * 48f
+        flushPage -> 0f
+        else -> density * 16
+    }
+    private val topInset get() = origin(width,height)
+    private var viewportChanged = false
+    fun remember() = remember(width, height)
+
+    private fun remember(w: Int, h: Int) {
+        if (!viewportChanged || calibration || w <= 0 || h <= 0) return
+        viewportChanged = false
+        pagePrefs.edit { putFloat("z$viewKey", zoom / base)
+            .putFloat("x$viewKey", (w / 2f - tx) / zoom)
+            .putFloat("top$viewKey", (origin(w,h) - ty) / zoom) }
+    }
+
+    private fun restore() {
+        if (width <= 0 || height <= 0) return
+        resetView()
+        if (calibration || !pagePrefs.contains("z$viewKey")) return
+        zoom = base * pagePrefs.getFloat("z$viewKey", 1f)
+        tx = width / 2f - pagePrefs.getFloat("x$viewKey", 384f) * zoom
+        ty = topInset - pagePrefs.getFloat("top$viewKey", 0f) * zoom
+        updateTransform()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        // The keyboard or an inset can resize the page mid-stroke: keep the ink written so far.
+        if (inputActive) interrupt("page resized") else cancel()
+        guide.resize(w, h)
+        if (w <= 0 || h <= 0) {
+            remember(oldw, oldh)
+            return
+        }
+        if (oldw <= 0 || oldh <= 0) restore() else {
+            // Match remember/restore even through split drag or a dock change.
+            val x = (oldw / 2f - tx) / zoom
+            val y = (origin(oldw,oldh) - ty) / zoom
+            val relative = zoom / base
+            base = fitScale()
+            zoom = base * relative
+            tx = w / 2f - x * zoom
+            ty = topInset - y * zoom
+            updateTransform()
+        }
+    }
+
+    private fun fitScale(): Float {
+        if (flushPage) return max(1, width) / PAGE_WIDTH
+        val margin = if (width / density < 600) 12 else 44
+        return if (calibration) density else max(1f, min(width - margin * density, height * 1.12f)) / PAGE_WIDTH
+    }
+
+    fun resetView() {
+        base = fitScale()
+        zoom = base
+        ty = topInset
+        tx = if (calibration || flushPage) 0f else (width - PAGE_WIDTH * zoom) / 2f
+        updateTransform()
+    }
+
+    fun visibleBox() = RectF(-tx / zoom, -ty / zoom, (width - tx) / zoom, (height - ty) / zoom)
+    /** Brings the paper back under the pen without changing a zoom that still fits. */
+    fun recenter() {
+        if (free || calibration || width <= 0 || height <= 0) return
+        if (zoom < base) return resetView()
+        val w = PAGE_WIDTH * zoom
+        val h = pageH * zoom
+        tx = if (w <= width) (width - w) / 2f else tx.coerceIn(width - w, 0f)
+        ty = if (h <= height - topInset) topInset else ty.coerceIn(height - h, topInset)
+        updateTransform()
+    }
+    fun focus(box: RectF) {
+        if (width <= 0 || height <= 0) { post { if (isAttachedToWindow) focus(box) }; return }
+        zoom = (.88f * min(width / max(1f, box.width()), height / max(1f, box.height()))).coerceIn(base * .03f, base * 6)
+        tx = width / 2f - zoom * box.centerX()
+        ty = height / 2f - zoom * box.centerY()
+        updateTransform()
+    }
+
+    fun locate(regions: List<Rect>) {
+        if (regions.isEmpty()) return
+        val box = RectF()
+        for (r in regions) box.union(r.pageBox())
+        box.inset(-100f, -180f)
+        focus(box)
+        flash = regions
+        postDelayed({ if (regions === flash) flash = emptyList() }, 1800)
+    }
+
+    private fun updateTransform() {
+        viewportChanged = true
+        // A note is one sheet. Keep it where it can be written on after any pan, pinch, resize or
+        // restored view, with enough slack to pull a line out from under a dock.
+        if (flushPage && width > 0 && height > 0) {
+            tx = NoteViewport.limit(tx, width.toFloat(), PAGE_WIDTH * zoom, 96 * density)
+            ty = NoteViewport.limit(ty, height.toFloat(), pageH * zoom, 112 * density)
+        }
+        transform.setScale(zoom, zoom)
+        transform.postTranslate(tx, ty)
+        settle()
+        if ((zoom / base * 100).roundToInt() != lastPercent) onZoom(zoom / base)
+        updatePageState()
+        dry.invalidate()
+        if (hover != null || track.isNotEmpty()) preview.invalidate()
+    }
+
+    fun redraw() {
+        settle()
+        dry.invalidate()
+    }
+
+    private fun Rect.pageBox() = RectF(left * PAGE_WIDTH, top * pageH, right * PAGE_WIDTH, bottom * pageH)
+
+    private val accent get() = if (settings.darkPaper(doc.kind)) 0xff80b4ff.toInt() else 0xff145bc7.toInt()
+
+    // A step from the paper towards black on light paper and towards white on dark paper.
+    private fun offPaper(paper: Int, amount: Float): Int {
+        val to = if (android.graphics.Color.luminance(paper) > .5f) 0 else 255
+        fun mix(v: Int) = (v + (to - v) * amount).roundToInt()
+        return android.graphics.Color.rgb(mix(android.graphics.Color.red(paper)),
+            mix(android.graphics.Color.green(paper)), mix(android.graphics.Color.blue(paper)))
+    }
+    private fun drawPage(c: Canvas) {
+        val night = settings.night
+        val view = visibleBox()
+        val inkNight = settings.darkPaper(doc.kind)
+        val paper = settings.paperColor(doc.kind)
+        // Paper and what is not paper never look the same, whatever paper colour was chosen:
+        // only the paper takes ink.
+        c.drawColor(if (free) paper else if (flushPage) offPaper(paper, .075f)
+            else if (night) 0xff151617.toInt() else 0xfff2f2f0.toInt())
+        c.save()
+        c.concat(transform)
+        paint.style = Paint.Style.FILL
+        if (!free && !flushPage) {
+            val edge = density / zoom
+            paint.color = 0x0a16181c
+            c.drawRect(-edge * 2, 0f, PAGE_WIDTH + edge * 2, pageH + edge * 3, paint)
+            paint.color = 0x1416181c
+            c.drawRect(-edge * .5f, -edge * .5f, PAGE_WIDTH + edge * .5f, pageH + edge, paint)
+        }
+        if (flushPage) {
+            val edge = density / zoom
+            paint.color = offPaper(paper, .2f)
+            c.drawRect(-edge, -edge, PAGE_WIDTH + edge, pageH + edge, paint)
+        }
+        if (!free) {
+            c.clipRect(0f, 0f, PAGE_WIDTH, pageH)
+            c.drawColor(paper)
+            if (doc.kind == Kind.PDF) pdf?.draw(c, view, zoom)
+        }
+        if (!calibration) settings.drawRuling(c, doc.kind, view, zoom, paint)
+        for (e in doc.excerpts) if (e.page == number && e.hash == doc.pdfHash && e.sourceId == doc.id) {
+            for (r in e.rects) {
+                val rect = r.pageBox()
+                paint.color = 0x58faca2d
+                if (e.style.equals("Underline", true)) {
+                    rect.top = rect.bottom - 2f
+                    paint.color = 0xc8b84c27.toInt()
+                }
+                c.drawRect(rect, paint)
+            }
+        }
+        val viewport = grid.drawingArea(view)
+        val visible = grid.visible(viewport)
+        val first = if (selected.isEmpty()) cache.draw(c, visible, inkNight, pending.values, viewport) else 0
+        for (index in first until visible.size) {
+            val s = visible[index]
+            if (s.id in pending.values) continue
+            if (s.id in selected && moving) {
+                c.save()
+                c.translate(moveX, moveY)
+            }
+            if (c.isHardwareAccelerated && selected.isEmpty() && index - first < RECENT_STROKES) {
+                cache.drawRecent(c, index, s, inkNight)
+            } else trace(c, s, paint, path, inkNight)
+            if (moving && s.id in selected) c.restore()
+        }
+        if (c.isHardwareAccelerated) fresh.attach(c)
+        // One badge per destination. Never include these controls in ink exports.
+        for (s in links.values) {
+            val box = grid.boundsFor(s)
+            if (!RectF.intersects(view, box)) continue
+            val r = 8f * density / zoom
+            val x = box.right
+            val y = box.top
+            paint.style = Paint.Style.FILL
+            paint.color = accent
+            c.drawCircle(x, y, r, paint)
+            paint.color = paper
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 1.3f * density / zoom
+            c.drawLine(x - r * .4f, y + r * .4f, x + r * .4f, y - r * .4f, paint)
+            c.drawLine(x - r * .35f, y - r * .4f, x + r * .4f, y - r * .4f, paint)
+            c.drawLine(x + r * .4f, y + r * .35f, x + r * .4f, y - r * .4f, paint)
+        }
+        paint.style = Paint.Style.FILL
+        paint.color = 0x59145bc7
+        for (r in flash) c.drawRect(r.pageBox(), paint)
+        c.restore()
+        selectionBounds()?.let { drawSelection(c, it) }
+    }
+
+    /** Where the last few marks on this page are on screen, so popups can leave them visible. */
+    fun recentBounds(): RectF? {
+        val box = RectF()
+        doc.strokes.asReversed().asSequence().filter { it.page == number }.take(4).forEach { box.union(it.bounds()) }
+        if (box.isEmpty) return null
+        transform.mapRect(box)
+        return box.takeIf { it.intersect(0f, 0f, width.toFloat(), height.toFloat()) }
+    }
+
+    fun selectionBounds(): RectF? {
+        if (selected.isEmpty()) return null
+        val box = RectF()
+        for (s in doc.strokes) if (s.page == number && s.id in selected) box.union(grid.boundsFor(s))
+        if (box.isEmpty) return null
+        if (moving) box.offset(moveX, moveY)
+        transform.mapRect(box)
+        box.inset(-6 * density, -6 * density)
+        return box
+    }
+
+    private val dash = DashPathEffect(floatArrayOf(5 * density, 4 * density), 0f)
+    private fun drawSelection(c: Canvas, box: RectF) {
+        val radius = 4 * density
+        paint.color = accent
+        paint.strokeWidth = 1.5f * density
+        paint.style = Paint.Style.STROKE
+        paint.pathEffect = dash
+        c.drawRoundRect(box, radius, radius, paint)
+        paint.pathEffect = null
+        paint.style = Paint.Style.FILL
+        fun handle(x: Float, y: Float) {
+            paint.color = settings.paperColor(doc.kind)
+            c.drawCircle(x, y, radius + density * 1.5f, paint)
+            paint.color = accent
+            c.drawCircle(x, y, radius, paint)
+        }
+        handle(box.left, box.top)
+        handle(box.right, box.bottom)
+    }
+
+    private fun drawPreview(c: Canvas) {
+        if (hover == null && track.isEmpty()) return
+        c.withMatrix(transform) { drawToolFeedback(this) }
+    }
+
+    // Keep View density (pixels per dp) separate from Canvas.density (dpi).
+    private fun drawToolFeedback(c: Canvas) {
+        val inkNight = settings.darkPaper(doc.kind)
+        val paint = previewPaint
+        if (!free) c.clipRect(0f, 0f, PAGE_WIDTH, pageH)
+        if (track.isNotEmpty() && live == null) {
+            val start = track.first()
+            val end = track.last()
+            paint.color = accent
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 1.5f * density / zoom
+            paint.strokeCap = Paint.Cap.ROUND
+            when {
+                moving -> Unit
+                gesture == Mode.EXCERPT -> c.drawRect(RectF(start.x, start.y, end.x, end.y).apply { sort() }, paint)
+                gesture == Mode.LASSO || gesture == Mode.CUT || gesture == Mode.ERASE -> {
+                    if (gesture != Mode.LASSO) {
+                        paint.color = 0x809d5442.toInt()
+                        paint.strokeWidth = eraseRadius * 2
+                    }
+                    c.drawPath(previewPath, paint)
+                }
+                else -> {
+                    paint.color = paperInk(preset.color, preset.tool, inkNight)
+                    paint.strokeWidth = preset.width
+                    c.drawLine(start.x, start.y, end.x, end.y, paint)
+                }
+            }
+        }
+        hover?.let {
+            paint.color = accent
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 1.3f * density / zoom
+            c.drawCircle(it.x, it.y, if (hoverErase) eraseRadius else max(4 * density / zoom, settings.preset.width / 2), paint)
+        }
+    }
+
+    private var hover: Point? = null
+    private var ignoreTouchBefore = 0L
+    private var restingHandBefore = 0L
+    private var resting = false
+    private var blockedTouch = false
+    private var hoverErase = false
+    private var live: LiveStroke? = null
+    private val track = ArrayList<Point>()
+    private var pointer = -1
+    private var stylus = false
+    private var pressure = false
+    private var tilt = false
+    private var orientation = false
+    private var gesture = Mode.WRITE
+    private var contactMode = Mode.WRITE
+    private var barrelMode: Mode? = null
+    private var gamma = settings.gamma
+    private var preset = settings.preset
+    private var startTime = 0L
+    private var lastMs = 0L
+    private var moving = false
+    private var moveX = 0f
+    private var moveY = 0f
+    private val eraseRadius get() = 12 * density / zoom
+
+    private fun MotionEvent.isPen(i: Int) =
+        getToolType(i) == MotionEvent.TOOL_TYPE_STYLUS || getToolType(i) == MotionEvent.TOOL_TYPE_ERASER
+
+    private fun MotionEvent.erasing(i: Int) = getToolType(i) == MotionEvent.TOOL_TYPE_ERASER ||
+        (settings.barrel && isButtonPressed(MotionEvent.BUTTON_STYLUS_PRIMARY))
+
+    override fun onHoverEvent(event: MotionEvent): Boolean {
+        if (!event.isPen(0)) return super.onHoverEvent(event)
+        val prior = hover
+        val wasErasing = hoverErase
+        hover = if (event.actionMasked == MotionEvent.ACTION_HOVER_EXIT || pointer >= 0) null
+            else Point((event.x - tx) / zoom, (event.y - ty) / zoom)
+        hoverErase = event.erasing(0) || settings.mode == Mode.CUT || settings.mode == Mode.ERASE
+        if (hover != prior || wasErasing != hoverErase) preview.invalidate()
+        return true
+    }
+
+    // A pen that lands where nothing can be written gets one quiet line saying why, with the way
+    // back when there is one. Nothing is ever drawn at the edge in place of the missed stroke.
+    private var hint: String? = null
+    private var hintAction: (() -> Unit)? = null
+    private var hintAt = -10_000L
+    private var explained = false
+    private val hintBox = RectF()
+    private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val hideHint = Runnable { if (hint != null) { hint = null; hintAction = null; invalidate() } }
+    internal val hintShown get() = hint
+    internal val hintTarget get() = RectF(hintBox)
+    /** Where the host's top controls end, in this view's coordinates. Hints are placed below it. */
+    var chromeBottom: () -> Float = { 0f }
+    private fun hint(now: Long, text: String, label: String? = null, action: (() -> Unit)? = null) {
+        if (calibration || now - hintAt < 3000) return
+        hintAt = now
+        hint = if (label != null && action != null) "$text  ·  $label" else text
+        hintAction = action
+        removeCallbacks(hideHint)
+        postDelayed(hideHint, 3200)
+        announceForAccessibility(if (label != null && action != null) "$text. $label is available." else text)
+        placeHint()
+        invalidate()
+    }
+    // The whole pill is the target, and the target is never smaller than a fingertip.
+    private fun placeHint(): Float {
+        val text = hint ?: return 0f
+        hintPaint.style = Paint.Style.FILL
+        hintPaint.textSize = 14 * density * resources.configuration.fontScale.coerceIn(1f, 1.6f)
+        hintPaint.typeface = android.graphics.Typeface.DEFAULT_BOLD
+        val tall = max(40 * density, hintPaint.textSize * 2.2f)
+        val wide = min(width - 24 * density, hintPaint.measureText(text) + 32 * density)
+        // Below the window's own controls, which float over the page.
+        val top = max(topInset, chromeBottom()) + 12 * density
+        val left = (width - wide) / 2f
+        val more = max(0f, 48 * density - tall) / 2
+        hintBox.set(left, top - more, left + wide, top + tall + more)
+        return more
+    }
+    private fun drawHint(canvas: Canvas) {
+        val text = hint ?: return
+        val more = placeHint()
+        val dark = settings.darkPaper(doc.kind)
+        val pad = 16 * density
+        val top = hintBox.top + more
+        val tall = hintBox.height() - more * 2
+        hintPaint.color = if (dark) 0xf2f3f3f1.toInt() else 0xf01f2023.toInt()
+        canvas.drawRoundRect(hintBox.left, top, hintBox.right, top + tall, tall / 2, tall / 2, hintPaint)
+        hintPaint.color = if (dark) 0xff1f2023.toInt() else 0xffffffff.toInt()
+        val shown = android.text.TextUtils.ellipsize(text, android.text.TextPaint(hintPaint), hintBox.width() - pad * 2,
+            android.text.TextUtils.TruncateAt.END).toString()
+        canvas.drawText(shown, hintBox.left + pad, top + tall / 2 - (hintPaint.ascent() + hintPaint.descent()) / 2, hintPaint)
+    }
+    // A hand that came down before the pen may have dragged the page. Put it back where it was.
+    private var held: FloatArray? = null
+    private var solo = true
+    private fun revertPan() {
+        val was = held ?: return
+        held = null
+        if (!solo || tx == was[0] && ty == was[1] && zoom == was[2]) return
+        tx = was[0]; ty = was[1]; zoom = was[2]
+        PenTrace.note("pan by a resting hand undone")
+        updateTransform()
+    }
+    private fun state() = "tool=${settings.mode} editable=${!readOnly} focus=${hasWindowFocus()} " +
+        "owner=${if (pointer >= 0) (if (stylus) "pen" else "touch") else if (guide.pointer >= 0) "ruler" else "none"} " +
+        "blocked=$blockedTouch held=${pending.size}"
+    /**
+     * The window is going away, or the page is being replaced, while a contact may be under way.
+     * A pen stroke keeps what has been written so far, exactly as a contact whose end never
+     * arrived does; anything else ends with its reason recorded. Nothing is dropped silently.
+     */
+    fun interrupt(reason: String) {
+        // Only ink is kept. A half-finished erase, lasso or passage gesture ends, with its reason recorded.
+        if (pointer >= 0 && stylus && live != null) {
+            PenTrace.note("$reason: kept the stroke written so far")
+            live?.finishSegment()
+            finishGesture()
+            cancel()
+            return
+        }
+        if (inputActive) PenTrace.lost(reason)
+        cancel()
+    }
+
+    /**
+     * The page is about to be replaced by a rebuild. Returns the pen stroke written so far, finished
+     * but not saved, for the host to add to the note as it is after the rebuild; never saves it
+     * against this page's older copy of the note. Anything else ends with its reason recorded.
+     */
+    fun takeStroke(reason: String): Stroke? {
+        val active = live
+        if (pointer >= 0 && stylus && active != null) {
+            live = null
+            pointer = -1
+            active.finishSegment()
+            val stroke = active.finished()
+            PenTrace.note("$reason: kept the stroke written so far")
+            PenTrace.count(PenTrace.Stage.COMMITTED)
+            cancel()
+            return stroke
+        }
+        if (inputActive) PenTrace.lost(reason)
+        cancel()
+        return null
+    }
+
+    fun cancel() {
+        // Strokes already finished must still reach the page after the next pause.
+        if (handed.isNotEmpty()) { removeCallbacks(pause); postDelayed(pause, WRITING_PAUSE) }
+        if (android.os.Build.VERSION.SDK_INT >= 30) requestUnbufferedDispatch(0)
+        fingers = 0
+        wrote = false
+        if (guide.pointer >= 0) {
+            guide.release(cancel = true)
+            invalidate()
+        }
+        blockedTouch = true
+        if (moving) dry.invalidate()
+        if (track.isNotEmpty() || hover != null) preview.invalidate()
+        hover = null
+        live?.cancel()
+        live = null
+        pointer = -1
+        track.clear()
+        moving = false
+        previewPath.rewind()
+    }
+
+    private fun contactTool(e: MotionEvent, i: Int): Mode = when {
+        e.getToolType(i) == MotionEvent.TOOL_TYPE_ERASER -> Mode.ERASE
+        e.isButtonPressed(MotionEvent.BUTTON_STYLUS_PRIMARY) -> barrelMode ?: contactMode
+        else -> contactMode
+    }
+
+    private fun begin(e: MotionEvent, i: Int, continuing: Boolean = false) {
+        require(e.getX(i).isFinite() && e.getY(i).isFinite())
+        val x = (e.getX(i) - tx) / zoom
+        val y = (e.getY(i) - ty) / zoom
+        // Switching tools in the margin continues the same contact, so keep its ink.
+        if (!free && !continuing && (x !in 0f..PAGE_WIDTH || y !in 0f..pageH)) {
+            blockedTouch = true
+            PenTrace.lost("outside the page")
+            hint(e.eventTime, "Outside the page", "Recenter") { recenter() }
+            return
+        }
+        explained = false
+        if (e.isPen(i)) PenTrace.count(PenTrace.Stage.ACCEPTED)
+        removeCallbacks(pause)
+        pointer = e.getPointerId(i)
+        startTime = e.eventTime
+        lastMs = 0
+        stylus = e.isPen(i)
+        if (stylus) ignoreTouchBefore = startTime + 120
+        if (!continuing) {
+            preset = settings.preset
+            gamma = settings.gamma
+            contactMode = settings.mode
+            barrelMode = when {
+                !stylus || !settings.barrel -> null
+                settings.partialBarrel -> Mode.CUT
+                else -> Mode.ERASE
+            }
+        }
+        gesture = contactTool(e, i)
+        // Not ink, and not lost: the pen check lists these so every contact is accounted for.
+        if (stylus && gesture != Mode.WRITE) PenTrace.lost(when (gesture) {
+            Mode.ERASE -> "used the eraser"; Mode.CUT -> "used the partial eraser"; Mode.LASSO -> "used the lasso"
+            Mode.EXCERPT -> "selected a passage"; else -> "used another tool"
+        })
+        val device = e.device
+        pressure = stylus && (device?.getMotionRange(MotionEvent.AXIS_PRESSURE) != null || e.getPressure(i) > 0)
+        tilt = stylus && (device?.getMotionRange(MotionEvent.AXIS_TILT) != null || e.getAxisValue(MotionEvent.AXIS_TILT, i) != 0f)
+        orientation = stylus && (device?.getMotionRange(MotionEvent.AXIS_ORIENTATION) != null || e.getOrientation(i) != 0f)
+        if (gesture == Mode.LASSO && selected.isNotEmpty()) {
+            moving = selectionBounds()?.apply { inset(-16 * density, -16 * density) }
+                ?.contains(e.getX(i), e.getY(i)) == true
+        }
+        if (gesture == Mode.WRITE && preset.tool != Tool.HIGHLIGHTER) {
+            val dpi = resources.displayMetrics.xdpi.takeIf { it.isFinite() && it > 1f } ?: density * 160
+            val cm = 2.54f * zoom / dpi
+            live = LiveStroke(wet, stroke(), Matrix(transform), stylus, gamma, cm,
+                pageBrush.get(preset, settings.darkPaper(doc.kind)))
+        }
+        consume(e, i, false, continuing)
+        // Given to the live layer, or to the preview for tools that have no live ink.
+        if (stylus && !continuing && pointer >= 0 && (live == null || live?.wetId != null)) PenTrace.count(PenTrace.Stage.WET)
+    }
+
+    private fun stroke() = Stroke(
+        tool = preset.tool, color = preset.color, page = number, order = ++order, width = preset.width
+    )
+
+    private fun consume(event: MotionEvent, i: Int, finish: Boolean, currentOnly: Boolean = false) {
+        for (h in (if (currentOnly) event.historySize else 0)..event.historySize) {
+            val current = h == event.historySize
+            // Historical events precede the new button state. Do not bridge
+            // across a tool switch or change the user's persistent selection.
+            if (current && !finish && stylus && contactMode == Mode.WRITE && contactTool(event, i) != gesture) {
+                live?.finishSegment()
+                finishGesture()
+                begin(event, i, continuing = true)
+                return
+            }
+            fun axis(axis: Int): Float {
+                val raw = if (current) event.getAxisValue(axis, i) else event.getHistoricalAxisValue(axis, i, h)
+                if (axis == MotionEvent.AXIS_X || axis == MotionEvent.AXIS_Y) require(raw.isFinite())
+                return if (raw.isFinite()) raw else 0f
+            }
+            val screenX = axis(MotionEvent.AXIS_X)
+            val screenY = axis(MotionEvent.AXIS_Y)
+            val projected = if (gesture == Mode.RULER) {
+                if (!free) guidePage.set(tx, ty, tx + PAGE_WIDTH * zoom, ty + pageH * zoom)
+                guide.project(screenX, screenY, if (free) null else guidePage) ?: continue
+            } else null
+            var x = ((projected?.x ?: screenX) - tx) / zoom
+            var y = ((projected?.y ?: screenY) - ty) / zoom
+            if (!free) {
+                x = x.coerceIn(0f, PAGE_WIDTH)
+                y = y.coerceIn(0f, pageH)
+            }
+            val time = if (current) event.eventTime else event.getHistoricalEventTime(h)
+            lastMs = max(lastMs, time - startTime)
+            if (live != null) {
+                live!!.add(Sample(x, y, lastMs,
+                    if (pressure) axis(MotionEvent.AXIS_PRESSURE).coerceIn(0f, 1f) else null,
+                    if (tilt) axis(MotionEvent.AXIS_TILT) else null,
+                    if (orientation) axis(MotionEvent.AXIS_ORIENTATION) else null
+                ), current && finish)
+            } else {
+                if (gesture == Mode.CUT || gesture == Mode.ERASE || gesture == Mode.LASSO) {
+                    if (track.isEmpty()) previewPath.moveTo(x,y)
+                    previewPath.lineTo(x,y)
+                }
+                track += Point(x, y)
+                moveX = x - track.first().x
+                moveY = y - track.first().y
+            }
+        }
+        live?.flush()
+        if (!finish) {
+            if (live == null) (if (moving) dry else preview).invalidate()
+            return
+        }
+        if (stylus) {
+            ignoreTouchBefore = event.eventTime + 120
+            restingHandBefore = event.eventTime + 1500
+        }
+        finishGesture()
+        if (wrote) {
+            wrote = false
+            onWritten()
+        }
+    }
+
+    private fun finishGesture() {
+        val active = live
+        // Clear first: handing the stroke on can rebuild the page, which must not find it still open.
+        live = null
+        pointer = -1
+        if (active != null) {
+            pending[requireNotNull(active.wetId)] = active.stroke.id
+            add(active.finished())
+            // A highlighter belongs under the writing, and a long run would make the live layer slow.
+            if (active.stroke.tool == Tool.HIGHLIGHTER || pending.size >= MAX_LIVE) settle()
+        } else completeGesture()
+        live = null
+        track.clear()
+        previewPath.rewind()
+        pointer = -1
+        if (moving) dry.invalidate()
+        moving = false
+        if (active == null) preview.invalidate()
+    }
+
+    private fun completeGesture() {
+        if (track.isEmpty()) return
+        val start = track.first()
+        val end = track.last()
+        val bounds = RectF(start.x, start.y, start.x, start.y)
+        for (p in track) bounds.union(p.x, p.y)
+        when (gesture) {
+            Mode.EXCERPT -> {
+                if (bounds.width() < 2 || bounds.height() < 2) return
+                onRegion(Rect(bounds.left / PAGE_WIDTH, bounds.top / pageH, bounds.right / PAGE_WIDTH, bounds.bottom / pageH))
+            }
+            Mode.LASSO -> {
+                if (moving) {
+                    if (moveX == 0f && moveY == 0f) return
+                    onEdit(doc.copy(strokes = doc.strokes.map {
+                        if (it.id in selected) it.copy(dx = it.dx + moveX, dy = it.dy + moveY) else it
+                    }))
+                } else {
+                    bounds.inset(-10f, -10f)
+                    val hits = grid.visible(bounds).filter { it.intersects(track) }
+                    val groups = hits.mapNotNull { it.group }.toSet()
+                    val ids = hits.map { it.id }.toSet()
+                    val all = doc.strokes.filter { it.page == number && (it.id in ids || it.group in groups) }
+                    selected = all.map { it.id }.toSet()
+                    onSelection(all)
+                }
+            }
+            Mode.ERASE, Mode.CUT -> {
+                bounds.inset(-eraseRadius, -eraseRadius)
+                val near = grid.visible(bounds).associateBy { it.id }
+                val edit = doc.strokes.flatMap {
+                    if (it.id in near) it.cut(track, eraseRadius, gesture == Mode.CUT) else listOf(it)
+                }
+                if (edit != doc.strokes) onEdit(doc.copy(strokes = edit))
+            }
+            else -> add(stroke().copy(samples = listOf(Sample(start.x, start.y), Sample(end.x, end.y, lastMs)).distinct()))
+        }
+    }
+
+    private var fingers = 0
+    private var firstId = -1
+    private var lastId = -1
+    private var canTap = false
+    private var centerX = 0f
+    private var centerY = 0f
+    private var span = 0f
+    private var touchX = 0f
+    private var touchY = 0f
+
+    private fun pan(e: MotionEvent) {
+        val count = min(e.pointerCount, 2)
+        val first = e.getPointerId(0)
+        val last = e.getPointerId(count - 1)
+        val x = (e.getX(0) + e.getX(count - 1)) / 2
+        val y = (e.getY(0) + e.getY(count - 1)) / 2
+        val distance = hypot(e.getX(0) - e.getX(count - 1), e.getY(0) - e.getY(count - 1))
+        require(x.isFinite() && y.isFinite() && distance.isFinite())
+        // A hand settling between strokes drifts a little. Scrolling travels further.
+        val settling = resting && count == 1 && hypot(x - touchX, y - touchY) < 24 * density
+        if (!settling) resting = false
+        if (!settling && e.actionMasked == MotionEvent.ACTION_MOVE && fingers == count && first == firstId && last == lastId &&
+            pending.isEmpty() && !calibration) {
+            val target = if (span <= 2 || distance <= 2) zoom else (zoom * distance / span).coerceIn(base * .03f, base * 10)
+            tx = x - (centerX - tx) * target / zoom
+            ty = y - (centerY - ty) * target / zoom
+            zoom = target
+            updateTransform()
+        }
+        fingers = count
+        firstId = first
+        lastId = last
+        centerX = x
+        centerY = y
+        span = distance
+    }
+
+    private fun linkAt(x: Float, y: Float): Stroke? = links.values.firstOrNull { s ->
+        val b = grid.boundsFor(s)
+        hypot(x - (b.right * zoom + tx), y - (b.top * zoom + ty)) < 24 * density
+    }
+
+    /**
+     * A pen contact handed over from the focus strip, already mapped into this view. While one is under
+     * way the page ignores its own touches (a palm or finger beside the strip), which would otherwise
+     * end the forwarded stroke.
+     */
+    fun dispatchForwarded(e: MotionEvent): Boolean {
+        val action = e.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) forwarding = true
+        inForward = true
+        try { return dispatchTouchEvent(e) } finally {
+            inForward = false
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) forwarding = false
+        }
+    }
+    private var forwarding = false
+    private var inForward = false
+    private var ignoringOwn = false
+
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        if (!inForward) {
+            if (forwarding) ignoringOwn = true
+            if (ignoringOwn) {
+                if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) ignoringOwn = false
+                return true
+            }
+        }
+        val i = e.actionIndex
+        val id = e.getPointerId(i)
+        val action = e.actionMasked
+        val pen = e.isPen(i)
+        if (PenTrace.on) {
+            PenTrace.pointer("page", e, state())
+            if (pen && (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN))
+                PenTrace.count(PenTrace.Stage.CANVAS)
+        }
+        if (action == MotionEvent.ACTION_CANCEL) {
+            if (inputActive) PenTrace.lost("stream cancelled by the system")
+            revertPan()
+            cancel()
+            return true
+        }
+        if (action == MotionEvent.ACTION_DOWN) {
+            // Only a finger or a mouse uses the pill. A pen that lands on it writes, as everywhere on the paper.
+            if (hint != null && !pen && hintBox.contains(e.x, e.y)) {
+                val act = hintAction
+                hideHint.run()
+                cancel()
+                act?.invoke()
+                return true
+            }
+            cancel()
+            solo = true
+            held = if (pen) null else floatArrayOf(tx, ty, zoom)
+            onContact()
+            blockedTouch = false
+            canTap = true
+            touchX = e.x
+            touchY = e.y
+            resting = !pen && e.eventTime < restingHandBefore
+            parent?.requestDisallowInterceptTouchEvent(true)
+        }
+        try {
+            when (action) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                    if (e.pointerCount > 1) canTap = false
+                    if (!pen && e.pointerCount > 1) solo = false
+                    if (pointer >= 0 && stylus) {
+                        // A palm or a finger never takes a stroke from the pen. A pen contact while
+                        // the tracked one is gone means its end was never delivered: keep that ink
+                        // and start the new stroke once.
+                        val old = e.findPointerIndex(pointer)
+                        if (!pen || old >= 0 && old != i) return true
+                        PenTrace.note("a new pen contact replaced one that never ended")
+                        live?.finishSegment()
+                        finishGesture()
+                    }
+                    val touch = e.getToolType(i) == MotionEvent.TOOL_TYPE_FINGER
+                    if (!pen && (blockedTouch || touch && (e.eventTime < ignoreTouchBefore || e.getTouchMajor(i) > 52f * density))) {
+                        cancel()
+                        return true
+                    }
+                    // Holding the ruler with one hand while drawing keeps it where it was moved.
+                    if (pen && guide.pointer >= 0) {
+                        guide.release(cancel = false)
+                        invalidate()
+                    }
+                    if (pointer >= 0 || guide.pointer >= 0) cancel()
+                    blockedTouch = false
+                    if (touch && e.pointerCount == 1 && showGuide && guide.begin(id, e.x, e.y)) {
+                        canTap = false
+                        return true
+                    }
+                    if (touch && e.pointerCount == 1 && linkAt(e.x, e.y) != null) {
+                        pan(e)
+                        return true
+                    }
+                    val mode = settings.mode
+                    val fingerDraws = settings.finger || mode == Mode.EXCERPT || mode == Mode.LASSO
+                    if (!readOnly && mode != Mode.PAN &&
+                        (pen || e.pointerCount == 1 && (touch && fingerDraws || e.getToolType(i) == MotionEvent.TOOL_TYPE_MOUSE))) {
+                        if (pen) {
+                            revertPan()
+                            // requestUnbufferedDispatch(event) honours only ACTION_DOWN and MOVE. A pen that lands
+                            // after a resting palm arrives as POINTER_DOWN, so ask by source instead.
+                            if (action == MotionEvent.ACTION_POINTER_DOWN && android.os.Build.VERSION.SDK_INT >= 30)
+                                requestUnbufferedDispatch(android.view.InputDevice.SOURCE_CLASS_POINTER)
+                            else requestUnbufferedDispatch(e)
+                        }
+                        begin(e, i)
+                        if (live == null) settle()
+                    } else {
+                        // The pen moves the page here by design. Say so once, with the way back.
+                        if (pen && !explained) {
+                            if (readOnly) lockNote?.let {
+                                explained = true
+                                PenTrace.lost("page takes no ink")
+                                hint(e.eventTime, it, "Turn on", onUnlock)
+                            } else if (mode == Mode.PAN) {
+                                explained = true
+                                PenTrace.lost("pan tool")
+                                hint(e.eventTime, "Pan tool is on", "Write", onWrite)
+                            }
+                        }
+                        settle()
+                        pan(e)
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (blockedTouch) return true
+                    if (guide.pointer >= 0) {
+                        val index = e.findPointerIndex(guide.pointer)
+                        if (index < 0 || e.getToolType(index) != MotionEvent.TOOL_TYPE_FINGER ||
+                            e.getTouchMajor(index) > 52f * density) cancel()
+                        else {
+                            guide.move(e.getX(index), e.getY(index), width, height)
+                            invalidate()
+                        }
+                    } else if (pointer < 0) {
+                        if ((0 until e.pointerCount).any { e.getToolType(it) == MotionEvent.TOOL_TYPE_FINGER &&
+                                e.getTouchMajor(it) > 52f * density }) { revertPan(); cancel() }
+                        else pan(e)
+                    } else {
+                        val index = e.findPointerIndex(pointer)
+                        if (index == -1 || e.isPen(index) != stylus) { PenTrace.lost("tracked pointer vanished"); cancel() }
+                        else if (!stylus && e.getTouchMajor(index) > 52f * density) cancel()
+                        else consume(e, index, false)
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                    if (blockedTouch) return true
+                    if (id == guide.pointer) {
+                        if (e.flags and MotionEvent.FLAG_CANCELED != 0 || e.getToolType(i) != MotionEvent.TOOL_TYPE_FINGER ||
+                            e.getTouchMajor(i) > 52f * density) cancel()
+                        else {
+                            guide.move(e.getX(i), e.getY(i), width, height)
+                            guide.release(cancel = false)
+                            invalidate()
+                        }
+                    } else if (id == pointer) {
+                        if (e.flags and MotionEvent.FLAG_CANCELED != 0 || pen != stylus ||
+                            !pen && e.getTouchMajor(i) > 52f * density) {
+                            PenTrace.lost(if (e.flags and MotionEvent.FLAG_CANCELED != 0) "pointer cancelled by the system" else "contact changed kind")
+                            cancel()
+                        } else consume(e, i, true)
+                        if (stylus) blockedTouch = true
+                    } else if (pointer >= 0 && action == MotionEvent.ACTION_UP) {
+                        // The last pointer left and the tracked one was never reported up.
+                        // Keep what was drawn instead of leaving a stroke open for ever.
+                        PenTrace.note("stream ended without the tracked pointer")
+                        live?.finishSegment()
+                        finishGesture()
+                        blockedTouch = true
+                    } else if (action == MotionEvent.ACTION_UP && canTap && fingers == 1 &&
+                        e.flags and MotionEvent.FLAG_CANCELED == 0 &&
+                        hypot(e.x - touchX, e.y - touchY) < 6 * density) {
+                        val linked = linkAt(e.x, e.y)
+                        if (linked != null) {
+                            fingers = 0
+                            onLink(linked)
+                            return true
+                        }
+                        doc.excerpts.lastOrNull { excerpt ->
+                            excerpt.hash == doc.pdfHash && excerpt.sourceId == doc.id && excerpt.page == number &&
+                                excerpt.rects.any { it.pageBox().contains((e.x - tx) / zoom, (e.y - ty) / zoom) }
+                        }?.let(onExcerpt)
+                    }
+                    if (!pen && e.flags and MotionEvent.FLAG_CANCELED != 0) revertPan()
+                    else if (action == MotionEvent.ACTION_UP) held = null
+                    fingers = 0
+                    if (pointer < 0) remember()
+                }
+            }
+        } catch (_: IllegalArgumentException) {
+            cancel()
+            onError("Invalid input sample. Please repeat that stroke.")
+        }
+        return true
+    }
+}

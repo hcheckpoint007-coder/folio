@@ -1,0 +1,7 @@
+gradlew.bat text eol=crlf
+gradlew text eol=lf
+*.sh text eol=lf
+
+# Preserve the byte-for-byte upstream license and attribution text.
+notices/pdfbox-LICENSE.txt -whitespace
+notices/pdfbox-3.0.8-NOTICE.txt -whitespace

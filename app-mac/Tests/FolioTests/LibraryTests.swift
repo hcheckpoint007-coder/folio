@@ -1,0 +1,88 @@
+import XCTest
+@testable import Folio
+
+/// The real library process with disposable folders. Needs FOLIO_LIBRARY_HOME from `scripts/mac.sh --library-only`.
+@MainActor final class LibraryTests: XCTestCase {
+    private var folder: URL!
+    override func setUp() async throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["FOLIO_LIBRARY_HOME"] == nil, "No library process was built")
+        folder = FileManager.default.temporaryDirectory.appending(path: "folio-mac-\(UUID().uuidString)", directoryHint: .isDirectory)
+    }
+    override func tearDown() async throws { if let folder { try? FileManager.default.removeItem(at: folder) } }
+    private func opened(_ name: String = "library") async throws -> Library { let l = Library(profile: folder.appending(path: name)); await l.open(); XCTAssertEqual(l.state, .ready); return l }
+    private final class Editor: TextSource { var liveText: String; init(_ t: String) { liveText = t }; func replaceText(_ text: String) { liveText = text } }
+
+    func testWritingIsThereAfterReopening() async throws {
+        let l = try await opened(); let d = try await l.create(title: "Attention and memory", in: .project("Cognitive Science")); let s = try await l.session(d.id)
+        let e = Editor(""); s.attach(e)
+        for i in 1...40 { e.liveText += "word\(i) "; s.typed(in: e) }
+        let text = e.liveText; let closed = await l.close(); XCTAssertTrue(closed)
+        let again = try await opened(); let back: NoteDocument = try await again.call("open", ["id": .string(d.id)])
+        XCTAssertEqual(back.text, text); XCTAssertEqual(back.title, "Attention and memory"); XCTAssertEqual(again.conflictCount, 0); _ = await again.close()
+    }
+    func testTypingDuringSavesNeverLosesOrDuplicates() async throws {
+        let l = try await opened(); let d = try await l.create(title: "Fast", in: .all); let s = try await l.session(d.id); let e = Editor(""); s.attach(e)
+        for i in 1...60 { e.liveText += "\(i),"; s.typed(in: e); if i % 7 == 0 { Task { await s.flush() } }; if i == 30 { try await l.change([d.id], ["pinned": true], add: ["reading-queue"]) }; try await Task.sleep(for: .milliseconds(4)) }
+        let ok = await s.flush(); XCTAssertTrue(ok); XCTAssertEqual(s.document.text, e.liveText); XCTAssertTrue(s.document.pinned); XCTAssertEqual(l.conflictCount, 0); _ = await l.close()
+    }
+    func testAKilledLibraryComesBackWithTheUnsavedText() async throws {
+        let l = try await opened(); let d = try await l.create(title: "Crash", text: "saved", in: .all); let s = try await l.session(d.id); let e = Editor("saved"); s.attach(e)
+        e.liveText = "saved and typed"; s.typed(in: e); kill(l.helper!.processIdentifier, SIGKILL)
+        for _ in 0..<200 { try await Task.sleep(for: .milliseconds(50)); if l.state == .ready, l.helper != nil, s.document.text == "saved and typed" { break } }
+        let ok = await s.flush(); XCTAssertTrue(ok); let back: NoteDocument = try await l.call("open", ["id": .string(d.id)]); XCTAssertEqual(back.text, "saved and typed"); _ = await l.close()
+    }
+    func testANoteLeftOpenStillSavesAfterLongWorkInAnother() async throws {
+        let l = try await opened(); let a = try await l.create(title: "Left open", text: "start", in: .all); let b = try await l.create(title: "Busy", in: .all)
+        let idle = try await l.session(a.id); let ea = Editor("start"); idle.attach(ea)
+        let busy = try await l.session(b.id); let eb = Editor(""); busy.attach(eb)
+        for _ in 1...320 { eb.liveText += "x"; busy.typed(in: eb); let ok = await busy.flush(); XCTAssertTrue(ok) }
+        ea.liveText = "start and later"; idle.typed(in: ea)
+        let ok = await idle.flush(); XCTAssertTrue(ok); XCTAssertEqual(idle.save, .saved)
+        let back: NoteDocument = try await l.call("open", ["id": .string(a.id)]); XCTAssertEqual(back.text, "start and later"); XCTAssertEqual(l.conflictCount, 0); _ = await l.close()
+    }
+    func testTypedTextStaysWhenAnotherVersionArrivesFirst() async throws {
+        for round in 0..<6 {
+            let l = try await opened("conflict\(round)"); let d = try await l.create(title: "Shared", text: "line one", in: .all)
+            let s = try await l.session(d.id); let e = Editor("line one"); s.attach(e)
+            // Another device saves from the same starting text while this editor is being typed in.
+            e.liveText = "line one typed on the Mac"; s.typed(in: e)
+            let _: NoteDocument = try await l.call("edit", ["id": .string(d.id), "token": .string(d.token), "patch": ["text": "line one from the tablet"]])
+            let ok = await s.flush(); XCTAssertTrue(ok)
+            // The library reports each change, and open notes look again. That must not swap in the other version.
+            try await Task.sleep(for: .milliseconds(150)); await s.refresh()
+            XCTAssertEqual(e.liveText, "line one typed on the Mac"); XCTAssertEqual(s.document.text, "line one typed on the Mac"); XCTAssertEqual(s.document.conflict, true)
+            // Typing goes on from the same text, and both versions stay available to choose between.
+            e.liveText += " and more"; s.typed(in: e)
+            let again = await s.flush(); XCTAssertTrue(again); XCTAssertEqual(e.liveText, "line one typed on the Mac and more")
+            try await Task.sleep(for: .milliseconds(150)); await s.refresh(); XCTAssertEqual(e.liveText, "line one typed on the Mac and more")
+            struct Kept: Decodable { struct Item: Decodable { struct V: Decodable { let text: String }; let versions: [V] }; let items: [Item] }
+            let kept: Kept = try await l.call("conflicts")
+            XCTAssertEqual(Set(kept.items.first?.versions.map(\.text) ?? []), ["line one from the tablet", "line one typed on the Mac and more"]); _ = await l.close()
+        }
+    }
+    func testANoteThatMovedUnderneathKeepsTheTypedTextAsItsOwnNote() async throws {
+        let l = try await opened(); let d = try await l.create(title: "Moved", text: "base", in: .all); let s = try await l.session(d.id); let e = Editor("base"); s.attach(e)
+        e.liveText = "base typed here"
+        // The library restarts while the note was changed elsewhere: the editor's text has no place to continue from.
+        let _: NoteDocument = try await l.call("edit", ["id": .string(d.id), "token": .string(d.token), "patch": ["text": "base changed elsewhere"]])
+        await s.reconnect()
+        XCTAssertEqual(e.liveText, "base changed elsewhere"); XCTAssertEqual(s.save, .saved)
+        let recovered = l.items.first { $0.title.hasPrefix("Recovered") }; XCTAssertNotNil(recovered)
+        if let recovered { let r: NoteDocument = try await l.call("open", ["id": .string(recovered.id)]); XCTAssertEqual(r.text, "base typed here") }
+        _ = await l.close()
+    }
+    func testASecondOwnerIsRefusedAndTheFirstKeepsWorking() async throws {
+        let l = try await opened(); let other = Library(profile: l.profile); await other.open()
+        guard case .failed(let e) = other.state else { return XCTFail("Two owners") }; XCTAssertEqual(e.code, "locked"); _ = try await l.create(title: "Still fine", in: .all); _ = await l.close()
+    }
+    func testArchiveMovesALibraryToAnotherFolder() async throws {
+        let l = try await opened(); await l.reload(try await l.call("sample", timeout: 120)); let before = Set(l.items.map(\.title)); let file = folder.appending(path: "all.folio")
+        let _: Nothing = try await l.call("export", ["kind": "archive", "path": .string(file.path)]); _ = await l.close()
+        let other = try await opened("other"); let _: Nothing = try await other.call("import", ["path": .string(file.path)]); let now: LibrarySnapshot = try await other.call("library"); XCTAssertEqual(Set(now.items.map(\.title)), before); _ = await other.close()
+    }
+    func testOpeningIsQuick() async throws {
+        var times: [Double] = []
+        for _ in 0..<5 { let l = try await opened(); times.append(l.openedIn * 1000); _ = await l.close() }
+        print("LIBRARY OPEN ms: \(times.map { Int($0) })")
+    }
+}
