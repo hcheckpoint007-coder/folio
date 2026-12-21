@@ -66,10 +66,15 @@ enum Recency {
 
     private func build() -> [Row] {
         if !searching.isEmpty { return hits.compactMap { h in library[h.id].map { Row.hit(h, $0) } } }
-        let scope = workspace.scope, items = library.notes(in: scope)
+        let scope = workspace.scope
+        // The Inbox lists what arrived, newest first, under the day it arrived.
+        let inbox = scope.project?.caseInsensitiveCompare("Inbox") == .orderedSame
+        func arrived(_ n: NoteItem) -> Date { n.added.map { Date(timeIntervalSince1970: $0 / 1000) } ?? n.date }
+        let items = !inbox ? library.notes(in: scope) : library.notes(in: scope).sorted {
+            $0.pinned != $1.pinned ? $0.pinned : arrived($0) > arrived($1) }
         var out: [Row] = [], last = ""
         for n in items {
-            let group = n.pinned && scope != .trash ? "Pinned" : Recency.title(n.date)
+            let group = n.pinned && scope != .trash ? "Pinned" : Recency.title(inbox ? arrived(n) : n.date)
             if group != last { out.append(.group(group)); last = group }
             out.append(.note(n))
         }
@@ -138,7 +143,10 @@ enum Recency {
             try? await Task.sleep(for: .milliseconds(90))
             guard !Task.isCancelled, let self else { return }
             for s in [workspace.session, workspace.secondSession].compactMap({ $0 }) { await s.flush() }
-            guard let found: SearchHits = try? await library.call("search", ["q": .string(q)]), !Task.isCancelled else { return }
+            var params: [String: JSON] = ["q": .string(q)]
+            if ScanReader.enabled { params["recognizer"] = .string(ScanReader.recognizer) }
+            if InkReader.enabled { params["ink"] = .string(InkReader.recognizer) }
+            guard let found: SearchHits = try? await library.call("search", .object(params)), !Task.isCancelled else { return }
             hits = found.hits; reload(); workspace.resultsMoved()
         }
     }
@@ -164,7 +172,7 @@ enum Recency {
     private func fill(_ cell: NoteCell, _ row: Row) {
         switch row {
         case .note(let n): cell.show(n, snippet: n.snippet, project: workspace.scope.project == nil, trashed: workspace.scope == .trash)
-        case .hit(let h, let n): cell.show(n, snippet: h.snippet, project: true, trashed: false, page: h.page, query: searching)
+        case .hit(let h, let n): cell.show(n, snippet: h.shownSnippet, project: true, trashed: false, page: h.page, query: searching)
         case .group: break
         }
     }
@@ -172,7 +180,7 @@ enum Recency {
         guard !applying else { return }
         let ids = table.selectedRowIndexes.compactMap { rows[$0].id }
         var target: Destination?
-        if ids.count == 1, case .hit(let h, _)? = table.selectedRowIndexes.first.map({ rows[$0] }), let page = h.page { target = Destination(id: h.id, title: h.title, kind: h.kind, page: page, excerpt: nil, stroke: nil) }
+        if ids.count == 1, case .hit(let h, _)? = table.selectedRowIndexes.first.map({ rows[$0] }) { target = h.destination }
         workspace.select(ids, at: target)
     }
     func picked(_ ids: [String]) { workspace.select(ids, at: nil) }

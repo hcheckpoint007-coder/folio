@@ -243,7 +243,7 @@ struct ConflictSheet: View {
                 if i > 0 { Divider() }
                 VStack(spacing: 0) { VersionPreview(v: v); Divider(); HStack { Text(v.device).font(.caption).foregroundStyle(.secondary).lineLimit(1); Spacer(); Button("Keep This One") { keep(v, item) }.disabled(working) }.padding(12) }
             } } } else { ContentUnavailableView("Nothing Left to Review", systemImage: "checkmark.circle") }
-        } buttons: { if let problem { Text(problem).foregroundStyle(.red).lineLimit(2) } else if left.count > 1 { Text("\(left.count) notes to review").foregroundStyle(.secondary) }; Spacer(); if left.count > 1 { Button("Skip") { at = (at + 1) % left.count } }; Button(left.isEmpty ? "Done" : "Later", action: done).keyboardShortcut(left.isEmpty ? .defaultAction : .cancelAction) }
+        } buttons: { if let problem { Text(problem).foregroundStyle(.folioDanger).lineLimit(2) } else if left.count > 1 { Text("\(left.count) notes to review").foregroundStyle(.secondary) }; Spacer(); if left.count > 1 { Button("Skip") { at = (at + 1) % left.count } }; Button(left.isEmpty ? "Done" : "Later", action: done).keyboardShortcut(left.isEmpty ? .defaultAction : .cancelAction) }
     }
     private func keep(_ v: Version, _ item: Conflict) { working = true; Task { problem = await resolve(item.id, v.revision, item.versions.map(\.revision)); if problem == nil { settled.insert(item.id); at = 0 }; working = false } }
 }

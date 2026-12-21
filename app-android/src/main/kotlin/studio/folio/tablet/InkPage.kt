@@ -18,11 +18,21 @@ import androidx.ink.authoring.InProgressStrokesFinishedListener
 import androidx.ink.authoring.InProgressStrokesView
 import androidx.ink.strokes.Stroke as InkStroke
 import folio.*
+import android.graphics.PointF
+import folio.design.Token
+import folio.motion.Role
+import folio.motion.Springs
 import kotlin.math.*
 
 /** Longer than the gap between strokes in a word, shorter than a pause to think. */
 internal const val WRITING_PAUSE = 320L
 private const val MAX_LIVE = 24
+
+/** How far the paper can be pulled away from the top, so that its first line comes out from under the header on any screen. */
+private const val TOP_ROOM = 132
+
+/** Blank paper kept below the writing: more than a screen of it, whichever way the tablet is held. */
+private const val BLANK = 1600f
 
 internal class InkPage @JvmOverloads constructor(context: Context, val settings: PenSettings = PenSettings()) : FrameLayout(context) {
     private val dry = object : View(context) {
@@ -46,12 +56,19 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
         strokeJoin = Paint.Join.ROUND
     }
     private val previewPath = Path()
+    private val eraser = EraserFx({ paperInk(it.color, it.tool, settings.darkPaper(doc.kind)) }) { preview.postInvalidateOnAnimation() }
+    // Before the live layer exists. See InkGeometry.
+    private val geometry = InkGeometry.start()
     // AndroidX owns the live layer, its surface and its children, and picks how to draw them for
     // the device. The page never hides it, changes it or looks inside it.
     private val wet = InProgressStrokesView(context)
     private val pending = HashMap<InProgressStrokeId, String>()
     private var navigation: (() -> Unit)? = null
     internal val unsettled get() = pending.size
+    /** From the first point of a stroke until the frame that shows it on the page has been displayed. That long the live layer draws, and nobody may resize it or take it away. */
+    internal val handing get() = pending.isNotEmpty() || landing > 0 || live != null
+    /** Asks for what is still on the live layer now, and not after the usual pause. */
+    internal fun hurry() { if (pointer < 0 && live == null) settle() }
 
     // Strokes written in quick succession stay with AndroidX until the next short pause and then
     // move to the page together. Moving each one at pen-up redrew the page in the middle of a
@@ -63,9 +80,21 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
     // there in the same frame, so a stroke is never missing and never drawn twice.
     private val handed = LinkedHashSet<InProgressStrokeId>()
     private var landing = 0
+    private var lifted = 0L
+    // Strokes the page shows that the live layer has not yet been told to drop, and whether it
+    // was left holding a stroke that never ended. Both wait for the window to come back.
+    private val stale = HashSet<InProgressStrokeId>()
+    private var abandoned = false
     private var urgent = false
-    private val pause = Runnable { retire() }
+    // One hand-over for a burst of writing. See LiveHold.
+    private val hold = LiveHold(wet)
+    private fun holdOpen(tool: Tool) = !urgent && navigation == null && tool != Tool.HIGHLIGHTER && pending.size < MAX_LIVE - 1
+    private val pause = Runnable {
+        // A pen that is down again re-arms this when it lifts.
+        if (!hold.held) retire() else if (pointer < 0) settle()
+    }
     private fun settle() {
+        hold.end()
         if (pending.isEmpty()) return
         urgent = true
         retire()
@@ -82,10 +111,13 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
             // The move is complete only once the frame that shows it has gone to the display.
             // Until then the live layer is still working and must not be taken away.
             landing++
-            val landed = Runnable { if (landing > 0) landing-- }
+            var counted = false
+            val landed = Runnable { if (!counted) { counted = true; if (landing > 0) landing-- } }
             if (isHardwareAccelerated && isAttachedToWindow) {
                 viewTreeObserver.registerFrameCommitCallback(landed)
                 invalidate()
+                // A window that stops drawing never commits that frame. Do not wait for it for ever.
+                postDelayed(landed, 250)
             } else post(landed)
         }
         if (pending.isEmpty()) urgent = false
@@ -126,10 +158,12 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
         removeCallbacks(pause)
         handed.clear()
         urgent = false
+        landing = 0
+        hold.end()
         if (pending.isNotEmpty()) {
             wet.removeFinishedStrokes(pending.keys.toSet())
             pending.clear()
-            dry.invalidate()
+            look()
         }
         post(::navigate)
     }
@@ -145,6 +179,18 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
     private val fresh = FreshInk()
     private val pageBrush = PageBrush()
     private val links = linkedMapOf<String, Stroke>()
+    /** Passages cited by handwriting on this page, in the order their marks stand: a footnote number each. */
+    private val notes = linkedMapOf<String, Int>()
+    /** What each affected mark would say while something is being tried. Drawn beside the ink, never over it. */
+    var callouts = emptyList<Callout>()
+    /** What confirmed lines come to, in the margin of this page. */
+    var results = emptyList<SumMark>()
+        set(v) { val said = field.map { it.said } != v.map { it.said }; field = v; if (said) describe() }
+    /** The same while a value is only being tried: these stand in for the results and are gone with the trial. */
+    var trials = emptyList<SumMark>()
+    /** The note the results belong to. */
+    var resultsOf = ""
+    var onResult: (String) -> Unit = {}
     private var accessibilityText = ""
     private var hasTranscript = false
     private var lastPercent = -1
@@ -194,13 +240,20 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
             field = value
             settle()
             updatePageState()
-            dry.invalidate()
+            look()
         }
+    /** Places an AI check pointed to, each with its colour. Drawn over the page while the bar that explains them is open. */
+    var marks = emptyList<Pair<Rect, Int>>()
+        set(value) { field = value; look() }
     var flash = emptyList<Rect>()
-        set(value) { field = value; dry.invalidate() }
+        set(value) { field = value; look() }
     private var doc = Doc()
     private var number = 0
     private var pageH = PAGE_HEIGHT
+    /** How far down the writing on this page goes, so that there is always blank paper under it. */
+    private var inkEnd = 0f
+    internal val paperHeight get() = pageH
+    internal fun holds(id: String, page: Int) = doc.id == id && number == page
     private var free = false
     private var grid = InkIndex()
     private var zoom = 1f
@@ -232,7 +285,12 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
                 for (id in strokes.keys) if (id !in stray) handed.add(id)
                 removeCallbacks(pause)
                 if (urgent || pointer < 0 && navigation != null) retire()
-                else if (handed.isNotEmpty()) postDelayed(pause, WRITING_PAUSE)
+                else if (handed.isNotEmpty()) {
+                    // The pause is counted from the pen leaving the glass, not from this report,
+                    // which follows it by a few frames.
+                    val wait = WRITING_PAUSE - (android.os.SystemClock.uptimeMillis() - lifted)
+                    if (pointer >= 0) postDelayed(pause, WRITING_PAUSE) else if (wait <= 0) retire() else postDelayed(pause, wait)
+                }
             }
         })
     }
@@ -249,7 +307,7 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
                 val box = grid.boundsFor(it)
                 it.page == number && it.link == null && onScreen(box) && fresh.add(it, box, night)
             }
-        if (local) frame.invalidate() else dry.invalidate()
+        if (local) frame.invalidate() else look()
     }
 
     private val screenBox = RectF()
@@ -258,11 +316,96 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
         return screenBox.right > 1 && screenBox.bottom > 1 && screenBox.left < width - 1 && screenBox.top < height - 1
     }
 
+    // Android takes the live layer's surface when the screen that shows it goes away, and AndroidX
+    // then closes its renderer at once, whatever its own thread is doing. If that thread is in the
+    // middle of something (the end of a stroke, a hand-over, the clearing that follows one by half
+    // a second) the two collide in native code and the app closes. Nothing public lets the page
+    // wait for that thread. What the page can do is give it no new work once the screen is
+    // leaving: from the pause on it shows every stroke itself, starts no hand-over and asks
+    // nothing of the live layer until the screen is back. Every stroke is in the note already.
+    private val host = object : android.app.Application.ActivityLifecycleCallbacks {
+        override fun onActivityPaused(activity: android.app.Activity) { if (activity === context) leaveLiveLayer("screen paused") }
+        override fun onActivityResumed(activity: android.app.Activity) { if (activity === context) returnLiveLayer() }
+        override fun onActivityStopped(activity: android.app.Activity) { if (activity === context) leaveLiveLayer("screen stopped") }
+        override fun onActivityCreated(activity: android.app.Activity, state: android.os.Bundle?) = Unit
+        override fun onActivityStarted(activity: android.app.Activity) = Unit
+        override fun onActivitySaveInstanceState(activity: android.app.Activity, state: android.os.Bundle) = Unit
+        override fun onActivityDestroyed(activity: android.app.Activity) = Unit
+    }
+    /** The app is leaving the screen. Same as the activity callback, safe to call twice. */
+    fun leave(why: String) = leaveLiveLayer(why)
+    /**
+     * AndroidX Ink 1.0.0 closes the live layer's renderers as soon as its surface is destroyed, without
+     * waiting for a draw it may still have queued: one is issued 500 ms after every hand-over. A surface
+     * destroyed in that half second crashes the app (SIGSEGV in DrawFrameTask, or "pthread_mutex_lock
+     * called on a destroyed mutex" in CanvasInProgres). On Android 14 and later the platform can keep a
+     * SurfaceView's surface while the window is only hidden. This sets that public lifecycle on the
+     * SurfaceView the live layer contains; it changes nothing else there, and without one it does nothing.
+     * MEASURED, 18 Dec 2026, Android 16 emulator, software rendering, 8 runs each: going home straight
+     * after a hand-over crashed 8 of 8 without it and 5 of 8 with it; leaving the screen 7 of 8 and 4 of 8.
+     * It does not stop the crash: the window's own renderer teardown still races the queued draw.
+     */
+    private var liveSurfaceKept = false
+    private fun keepLiveSurface() {
+        if (liveSurfaceKept || android.os.Build.VERSION.SDK_INT < 34) return
+        fun visit(v: View) {
+            if (v is android.view.SurfaceView) {
+                v.setSurfaceLifecycle(android.view.SurfaceView.SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT)
+                liveSurfaceKept = true
+            } else if (v is android.view.ViewGroup) for (i in 0 until v.childCount) visit(v.getChildAt(i))
+        }
+        visit(wet)
+    }
+
+    private fun leaveLiveLayer(why: String) {
+        if (inputActive) {
+            val active = live
+            if (pointer >= 0 && stylus && active != null) {
+                // Keep what the pen wrote, built from its own samples: the live layer is going away and
+                // must not be called. Its unfinished copy is cancelled when the screen is back.
+                if (active.wetId != null) abandoned = true
+                live = null
+                pointer = -1
+                val stroke = active.finished()
+                PenTrace.note("$why: kept the stroke written so far")
+                cancel()
+                add(stroke)
+            } else {
+                // The stream ends without an UP. Leave nothing half drawn.
+                PenTrace.lost(why)
+                if (live?.wetId != null) abandoned = true
+                live = null
+                cancel()
+            }
+        }
+        if (hold.held) { abandoned = true; hold.forget() }
+        removeCallbacks(pause)
+        if (pending.isNotEmpty()) {
+            // The live layer drops its copies when the screen is back.
+            stale += pending.keys
+            pending.clear()
+            handed.clear()
+            look()
+            post(::navigate)
+        }
+        urgent = false
+        landing = 0
+    }
+    private fun returnLiveLayer() {
+        if (abandoned) { abandoned = false; wet.cancelUnfinishedStrokes() }
+        if (stale.isNotEmpty()) {
+            val ids = stale.toSet()
+            stale.clear()
+            wet.removeFinishedStrokes(ids)
+        }
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        (context.applicationContext as? android.app.Application)?.registerActivityLifecycleCallbacks(host)
         // Let the first page draw, then prepare the low-latency surface before pen down.
         if (!readOnly && !calibration) postOnAnimation {
-            if (isAttachedToWindow && !readOnly && live == null) wet.eagerInit()
+            if (isAttachedToWindow && !readOnly && live == null) { wet.eagerInit(); keepLiveSurface() }
         }
     }
 
@@ -271,23 +414,30 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
         if (visibility != VISIBLE) {
-            // The stream ends without an UP when the window goes away. Leave nothing half drawn.
-            if (inputActive) interrupt("window hidden")
-            // The live surface goes with the window. The strokes are saved, so the page shows them.
-            if (pending.isNotEmpty()) releaseWet()
+            leaveLiveLayer("window hidden")
             return
         }
+        // A window can come back without a resume.
+        returnLiveLayer()
         if (live != null || pending.isEmpty() && navigation == null) return
         releaseWet()
     }
 
     override fun onDetachedFromWindow() {
-        if (inputActive) { PenTrace.lost("page removed during a contact"); cancel() }
+        (context.applicationContext as? android.app.Application)?.unregisterActivityLifecycleCallbacks(host)
+        // The live layer left the window before this view and has closed. Do not call into it.
+        if (inputActive) { PenTrace.lost("page removed during a contact"); live = null; cancel() }
+        stale.clear()
+        hold.forget()
+        abandoned = false
         cache.clear()
         navigation = null
         removeCallbacks(handoffLimit)
         removeCallbacks(pause)
         removeCallbacks(hideHint)
+        // Nothing is left to take a hint down later, so it does not come back with the view.
+        hint = null
+        hintAction = null
         super.onDetachedFromWindow()
     }
 
@@ -319,6 +469,7 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
             PageAction.READ -> context is MainActivity &&
                 (hasTranscript || !doc.pageText.getOrNull(number).isNullOrBlank() || doc.text.isNotBlank())
             PageAction.LINKS -> links.isNotEmpty() && onLinks != null
+            PageAction.SUMS -> results.isNotEmpty() && resultsOf == doc.id
             PageAction.SELECT -> !readOnly && grid.size > 0
             PageAction.NEXT -> onPage != null && number < doc.pages - 1
             PageAction.PREVIOUS -> onPage != null && number > 0
@@ -354,6 +505,7 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
         when (command) {
             PageAction.READ -> (context as MainActivity).readPage(this)
             PageAction.LINKS -> onLinks?.invoke(links.values.toList())
+            PageAction.SUMS -> onResult("")
             PageAction.SELECT -> {
                 val box = visibleBox()
                 val visible = if (free || box.intersect(0f, 0f, PAGE_WIDTH, pageH)) grid.visible(box)
@@ -410,12 +562,16 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
         pointer < 0 && fingers == 0 && guide.pointer < 0 && !moving
 
     fun show(value: Doc, page: Int, height: Float = PAGE_HEIGHT, force: Boolean = false) {
-        val reset = force || value.id != doc.id || page != number || height != pageH
+        // A handwritten note has no bottom edge to run into: its paper grows with the writing. A note that was divided
+        // into pages keeps them, each as long as what is on it.
+        val grows = value.kind == Kind.NOTE && value.pdfHash == null && !calibration
+        val reset = force || value.id != doc.id || page != number || !grows && height != pageH
         if (reset) {
             remember()
             if (inputActive) PenTrace.lost("note replaced during a contact")
             cancel()
             selected = emptySet()
+            stay(); lent = null; slackX = 0f; slackY = 0f; if (value.id != doc.id || page != number) askedBox = null
             flash = emptyList()
         }
         val appendedOnly = !reset && value.strokes.size == doc.strokes.size + 1 &&
@@ -428,8 +584,10 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
                 grid = InkIndex()
                 for (s in value.strokes) if (s.page == page) {
                     grid.add(s)
-                    s.link?.let { links.putIfAbsent(it, s) }
+                    s.link?.let { url -> links.putIfAbsent(if (url.startsWith("folio://excerpt/")) url + "#" + s.group.orEmpty() else url, s) }
                 }
+                notes.clear()
+                links.values.filter { it.link!!.startsWith("folio://excerpt/") }.sortedBy { it.bounds().top }.forEach { notes.putIfAbsent(it.link!!, notes.size + 1) }
                 accessibilityText = value.strokes.asSequence().filter { it.page == page && it.transcript.isNotBlank() }
                     .take(24).joinToString(" ") { it.transcript.take(160) }.take(2000)
                 hasTranscript = accessibilityText.isNotEmpty()
@@ -443,15 +601,15 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
         doc = value
         number = page
         free = value.kind == Kind.CANVAS || calibration
-        pageH = height
+        if (grows) {
+            fun end(s: Stroke) = if (s.page == page) s.bounds().bottom else 0f
+            inkEnd = if (appendedOnly) max(inkEnd, end(value.strokes.last())) else value.strokes.maxOfOrNull(::end) ?: 0f
+            val length = if (value.pages == 1) max(inkEnd, PAGE_HEIGHT - BLANK / 2) + BLANK else max(PAGE_HEIGHT, inkEnd + 48f)
+            // Undo takes the ink back and not the paper: nothing on screen may jump.
+            pageH = if (reset) length else max(pageH, length)
+        } else pageH = height
         if (!sameLabel) {
-            val description = if (calibration) "Temporary pressure test pad" else buildString {
-                append(value.title).append(", page ").append(page + 1).append(" of ").append(value.pages)
-                if (links.isNotEmpty()) append(". Linked notes available")
-                if (accessibilityText.isNotEmpty()) append(". ").append(accessibilityText)
-                value.pageText.getOrNull(page)?.let { append(". ").append(it.take(3000)) }
-            }
-            if (contentDescription != description) contentDescription = description
+            describe()
         }
         updatePageState()
         if (reset) restore()
@@ -459,7 +617,7 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
         // with the listener's atomic swap, instead of repainting an unchanged page.
         if (!appendedOnly || value.strokes.last().id !in pending.values) {
             settle()
-            dry.invalidate()
+            look()
         }
     }
 
@@ -495,7 +653,9 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
     // Shorter lines in portrait would otherwise start under the navigation buttons.
     private fun origin(w: Int, h: Int) = when {
         calibration -> 0f
-        flushPage && w < h -> density * 48f
+        // On a phone, in a narrow window and upright the paper begins below the header. Where there is width it runs to the edge and the header floats over it.
+        flushPage && w < density * 550 -> density * 124f
+        flushPage && (w < h || w < density * 770) -> density * 78f
         flushPage -> 0f
         else -> density * 16
     }
@@ -505,10 +665,10 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
 
     private fun remember(w: Int, h: Int) {
         if (!viewportChanged || calibration || w <= 0 || h <= 0) return
-        viewportChanged = false
+        viewportChanged = false; val at = own()
         pagePrefs.edit { putFloat("z$viewKey", zoom / base)
-            .putFloat("x$viewKey", (w / 2f - tx) / zoom)
-            .putFloat("top$viewKey", (origin(w,h) - ty) / zoom) }
+            .putFloat("x$viewKey", (w / 2f - at.x) / zoom)
+            .putFloat("top$viewKey", (origin(w,h) - at.y) / zoom) }
     }
 
     private fun restore() {
@@ -521,10 +681,20 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
         updateTransform()
     }
 
+    private val relay = Runnable { if (handing) keepForNow() else requestLayout() }
+    private fun keepForNow() { removeCallbacks(relay); postDelayed(relay, 40) }
+    /** Whoever makes the page another size: while strokes are being handed over the live layer keeps the size it has. It gets the new one right after. */
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        if (!handing || !wet.isLaidOut || wet.width == 0 || wet.width == r - l && wet.height == b - t) { super.onLayout(changed, l, t, r, b); return }
+        for (i in 0 until childCount) { val v = getChildAt(i); if (v !== wet) v.layout(0, 0, v.measuredWidth, v.measuredHeight) }
+        keepForNow(); hurry()
+    }
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         // The keyboard or an inset can resize the page mid-stroke: keep the ink written so far.
         if (inputActive) interrupt("page resized") else cancel()
         guide.resize(w, h)
+        // Where the reader has the page counts, not where it went for a while to make room.
+        own().let { stay(); lent = null; tx = it.x; ty = it.y }
         if (w <= 0 || h <= 0) {
             remember(oldw, oldh)
             return
@@ -540,6 +710,8 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
             ty = topInset - y * zoom
             updateTransform()
         }
+        // A page that was made again, or has another size, still has the sheet lying over it.
+        cover?.let { room(it, now = true) }
     }
 
     private fun fitScale(): Float {
@@ -567,6 +739,82 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
         ty = if (h <= height - topInset) topInset else ty.coerceIn(height - h, topInset)
         updateTransform()
     }
+    /** Moves the page just far enough to see [all], or at least [least], above what covers the bottom of it. The size stays. */
+    fun bring(all: RectF, least: RectF, covered: Int) {
+        val pad = 12f * density; val free = height - covered - pad; if (free <= pad * 2 || width <= 0) return
+        val want = if (all.height() * zoom <= free - pad) all else least
+        val top = want.top * zoom + ty; val bottom = want.bottom * zoom + ty; val left = want.left * zoom + tx; val right = want.right * zoom + tx
+        val dy = if (bottom > free) maxOf(free - bottom, pad - top) else if (top < pad) pad - top else 0f
+        val wide = width - coverX
+        val dx = if (right > wide - pad) maxOf(wide - pad - right, pad - left) else if (left < 0f) pad - left else 0f
+        if ((dx != 0f || dy != 0f) && !inputActive) glideTo(tx + dx, ty + dy)
+    }
+
+    /** The ink that is being asked about has a thin line beside it. The same line stands beside it where the sheet quotes it. */
+    private var askedBox: RectF? = null
+    private val asked = Moving(this, Role.FADE, .01) { look() }
+    /** What lies over the page, as it was last said. A page that has no size yet takes it up as soon as it has one. */
+    private class Cover(val right: Int, val bottom: Int, val keep: RectF?) { fun same(o: Cover?) = o != null && right == o.right && bottom == o.bottom && keep == o.keep }
+    private var cover: Cover? = null
+    /** Whoever shows the page through itself, such as the glass of the shelf, has to be drawn again together with it. */
+    var over: (() -> Unit)? = null
+    private fun look() { dry.invalidate(); over?.invoke() }
+    private var coverX = 0f
+    private var coverY = 0f
+    /** How much further than usual the paper hangs off, because it was there when the sheet left. It only ever gets less, so the paper never jumps back. */
+    private var slackX = 0f
+    private var slackY = 0f
+    /** Where the page was before it made room, and where it went. It goes back only if nobody has moved it since. */
+    private var lent: Pair<PointF, PointF>? = null
+    private val glide = Springs(2, Role.WORKSPACE)
+    private val glider = Motion.Mover { seconds ->
+        glide.step(seconds); val more = !glide.settled(.3); if (!more) glide.finish()
+        tx = glide.at[0].toFloat(); ty = glide.at[1].toFloat(); updateTransform(byGlide = true); if (!more) arrived(); more
+    }
+    private var uncover = false
+    private val gliding get() = !glide.settled(.3)
+    /** The place the reader gave the page, also while it makes room or is on its way back. */
+    private fun own(): PointF { val l = lent; return if (l != null && (gliding || abs(l.second.x - tx) < 1f && abs(l.second.y - ty) < 1f)) l.first else if (gliding) PointF(glide.goal[0].toFloat(), glide.goal[1].toFloat()) else PointF(tx, ty) }
+    /** Nothing lies over the page any more. The paper stays exactly where it is at [x], [y]. */
+    private fun release(x: Float, y: Float) {
+        uncover = false; coverX = 0f; coverY = 0f; lent = null; if (!flushPage || width <= 0 || height <= 0) return
+        slackX = max(0f, NoteViewport.lowest(width.toFloat(), PAGE_WIDTH * zoom, 96 * density) - x); slackY = max(0f, NoteViewport.lowest(height.toFloat(), pageH * zoom, TOP_ROOM * density) - y)
+    }
+    private fun arrived() { if (uncover) release(tx, ty) }
+    private fun glideTo(x: Float, y: Float, now: Boolean = false) {
+        if (!gliding) glide.jump(tx.toDouble(), ty.toDouble()); glide.aim(x.toDouble(), y.toDouble())
+        if (now || Motion.still || !isAttachedToWindow) { Motion.stop(glider); glide.finish(); tx = x; ty = y; updateTransform(byGlide = true); arrived() } else Motion.run(glider)
+    }
+    /** The page stays where it is seen now, because the pen or a finger is down or because someone else moves it from here on. */
+    private fun stay() { if (!gliding) return; Motion.stop(glider); val x = glide.at[0]; val y = glide.at[1]; glide.jump(x, y); lent = null; if (uncover) release(x.toFloat(), y.toFloat()) }
+    /**
+     * Something lies over this much of the right side and of the bottom. The page keeps its size and its place under it. Only when [keep], the ink it is
+     * about, would be hidden does the page move, and then just far enough. With nothing over it any more it goes back, unless someone moved it. While the
+     * pen is down the page does not move at all, and it does not catch up on that later: by then it has been written on where it is.
+     */
+    fun under(right: Int, bottom: Int, keep: RectF?) { val c = Cover(right, bottom, keep); if (c.same(cover)) return; cover = c; if (width > 0 && height > 0) room(c, false) }
+    private fun room(c: Cover, now: Boolean) {
+        val keep = c.keep; val some = c.right > 0 || c.bottom > 0
+        if (keep != null && some) { if (askedBox != keep) { askedBox = keep; if (now) asked.jump(1.0) else asked.jump(0.0) }; asked.to(1.0) } else if (askedBox != null) asked.to(0.0) { askedBox = null }
+        if (!some) {
+            if (coverX == 0f && coverY == 0f) return
+            if (inputActive) { release(tx, ty); return }
+            uncover = true; val back = lent?.takeIf { gliding || abs(it.second.x - tx) < 1f && abs(it.second.y - ty) < 1f }?.first
+            val x = back?.x ?: if (flushPage) NoteViewport.limit(tx, width.toFloat(), PAGE_WIDTH * zoom, 96 * density) else tx
+            val y = back?.y ?: if (flushPage) NoteViewport.limit(ty, height.toFloat(), pageH * zoom, TOP_ROOM * density) else ty
+            glideTo(x, y, now); return
+        }
+        uncover = false; coverX = c.right.toFloat(); coverY = c.bottom.toFloat(); if (keep == null || keep.isEmpty || inputActive) return
+        val x0 = if (gliding) glide.goal[0].toFloat() else tx; val y0 = if (gliding) glide.goal[1].toFloat() else ty
+        val pad = 16f * density; val w = width - coverX; val h = height - coverY; val l = (keep.left - 14f) * zoom + x0; val r = keep.right * zoom + x0; val t = keep.top * zoom + y0; val b = keep.bottom * zoom + y0
+        val dx = if (r > w - pad) maxOf(w - pad - r, pad - l).coerceAtMost(0f) else 0f
+        val dy = if (b > h - pad) maxOf(h - pad - b, topInset + pad - t).coerceAtMost(0f) else 0f
+        if (dx == 0f && dy == 0f) return
+        // A note's paper cannot go further than its edge allows. What is remembered is where it will really be.
+        val x = if (flushPage) NoteViewport.limit(x0 + dx, width.toFloat(), PAGE_WIDTH * zoom, 96 * density, coverX) else x0 + dx; val y = if (flushPage) NoteViewport.limit(y0 + dy, height.toFloat(), pageH * zoom, TOP_ROOM * density, coverY) else y0 + dy
+        val from = lent?.first ?: PointF(x0, y0); lent = from to PointF(x, y); glideTo(x, y, now)
+    }
+
     fun focus(box: RectF) {
         if (width <= 0 || height <= 0) { post { if (isAttachedToWindow) focus(box) }; return }
         zoom = (.88f * min(width / max(1f, box.width()), height / max(1f, box.height()))).coerceIn(base * .03f, base * 6)
@@ -585,31 +833,35 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
         postDelayed({ if (regions === flash) flash = emptyList() }, 1800)
     }
 
-    private fun updateTransform() {
+    private fun updateTransform(byGlide: Boolean = false) {
+        // Whoever else moves the page, a finger, a zoom or another page, has the last word.
+        if (!byGlide && gliding) stay()
         viewportChanged = true
         // A note is one sheet. Keep it where it can be written on after any pan, pinch, resize or
         // restored view, with enough slack to pull a line out from under a dock.
         if (flushPage && width > 0 && height > 0) {
-            tx = NoteViewport.limit(tx, width.toFloat(), PAGE_WIDTH * zoom, 96 * density)
-            ty = NoteViewport.limit(ty, height.toFloat(), pageH * zoom, 112 * density)
+            tx = NoteViewport.limit(tx, width.toFloat(), PAGE_WIDTH * zoom, 96 * density, max(coverX, slackX))
+            ty = NoteViewport.limit(ty, height.toFloat(), pageH * zoom, TOP_ROOM * density, max(coverY, slackY))
+            slackX = if (coverX > 0f) 0f else min(slackX, max(0f, NoteViewport.lowest(width.toFloat(), PAGE_WIDTH * zoom, 96 * density) - tx))
+            slackY = if (coverY > 0f) 0f else min(slackY, max(0f, NoteViewport.lowest(height.toFloat(), pageH * zoom, TOP_ROOM * density) - ty))
         }
         transform.setScale(zoom, zoom)
         transform.postTranslate(tx, ty)
         settle()
         if ((zoom / base * 100).roundToInt() != lastPercent) onZoom(zoom / base)
         updatePageState()
-        dry.invalidate()
+        look()
         if (hover != null || track.isNotEmpty()) preview.invalidate()
     }
 
     fun redraw() {
         settle()
-        dry.invalidate()
+        look()
     }
 
     private fun Rect.pageBox() = RectF(left * PAGE_WIDTH, top * pageH, right * PAGE_WIDTH, bottom * pageH)
 
-    private val accent get() = if (settings.darkPaper(doc.kind)) 0xff80b4ff.toInt() else 0xff145bc7.toInt()
+    private val accent get() = Token.ACTION.of(settings.darkPaper(doc.kind))
 
     // A step from the paper towards black on light paper and towards white on dark paper.
     private fun offPaper(paper: Int, amount: Float): Int {
@@ -626,7 +878,7 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
         // Paper and what is not paper never look the same, whatever paper colour was chosen:
         // only the paper takes ink.
         c.drawColor(if (free) paper else if (flushPage) offPaper(paper, .075f)
-            else if (night) 0xff151617.toInt() else 0xfff2f2f0.toInt())
+            else if (night) Token.WORKSPACE.of(true) else Token.WORKSPACE.of(false))
         c.save()
         c.concat(transform)
         paint.style = Paint.Style.FILL
@@ -677,6 +929,8 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
         if (c.isHardwareAccelerated) fresh.attach(c)
         // One badge per destination. Never include these controls in ink exports.
         for (s in links.values) {
+            val note = notes[s.link]
+            if (note != null) { drawNote(c, markBounds(s), note); continue }
             val box = grid.boundsFor(s)
             if (!RectF.intersects(view, box)) continue
             val r = 8f * density / zoom
@@ -693,11 +947,90 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
             c.drawLine(x + r * .4f, y + r * .35f, x + r * .4f, y - r * .4f, paint)
         }
         paint.style = Paint.Style.FILL
-        paint.color = 0x59145bc7
+        paint.color = (accent and 0xffffff) or 0x59000000
         for (r in flash) c.drawRect(r.pageBox(), paint)
+        for ((r, color) in marks) { paint.color = color; c.drawRoundRect(r.pageBox(), 6f, 6f, paint) }
+        if (callouts.isEmpty()) { for (r in results) if (r.page == number && trials.none { it.id == r.id }) drawResult(c, r); for (r in trials) if (r.page == number) drawResult(c, r) }
+        askedBox?.let { b -> val a = asked.value.toFloat(); if (a > .01f) { paint.style = Paint.Style.FILL; paint.color = (accent and 0xffffff) or ((a * 255).toInt().coerceIn(0, 255) shl 24); val w = 2f * density / zoom; val mid = b.centerY(); val half = (b.height() / 2 + 4) * (.35f + .65f * a); c.drawRect(b.left - 12f - w, mid - half, b.left - 12f, mid + half, paint) } }
+        for (callout in callouts) drawCallout(c, callout)
         c.restore()
         selectionBounds()?.let { drawSelection(c, it) }
     }
+
+    /** All the ink of one linked mark, so its number stands after the last word and not inside it. */
+    private fun markBounds(s: Stroke): RectF = s.group?.let { g -> doc.strokes.filter { it.group == g && it.page == number } }
+        ?.takeIf { it.isNotEmpty() }?.extent() ?: grid.boundsFor(s)
+
+    /** A small raised number, like a footnote's. */
+    private fun drawNote(c: Canvas, box: RectF, note: Int) {
+        val one = density / zoom
+        paint.style = Paint.Style.FILL
+        paint.color = accent
+        paint.textSize = 13f * one
+        paint.typeface = noteFace
+        paint.textAlign = Paint.Align.LEFT
+        c.drawText(note.toString(), box.right + 2f * one, box.top + 11f * one, paint)
+        paint.typeface = null
+    }
+
+    private fun describe() {
+        val description = if (calibration) "Temporary pressure test pad" else buildString {
+            append(doc.title).append(", page ").append(number + 1).append(" of ").append(doc.pages)
+            if (links.isNotEmpty()) append(". Linked notes available")
+            if (accessibilityText.isNotEmpty()) append(". ").append(accessibilityText)
+            if (resultsOf == doc.id) results.filter { it.page == number }.take(12).forEach { append(". ").append(it.said) }
+            doc.pageText.getOrNull(number)?.let { append(". ").append(it.take(3000)) }
+        }
+        if (contentDescription != description) contentDescription = description
+    }
+
+    /** The size of the page, but never too small to read when a whole page stands on a small screen. */
+    private val resultSize get() = max(RESULT_SIZE, minOf(12f * resources.displayMetrics.density * resources.configuration.fontScale / zoom, RESULT_SIZE * 2.2f))
+    private fun drawResult(c: Canvas, r: SumMark) {
+        paint.style = Paint.Style.FILL; paint.textAlign = Paint.Align.LEFT; paint.textSize = resultSize; paint.typeface = noteFace
+        paint.color = if (r.doubt) Token.WARNING.of(settings.darkPaper(doc.kind)) else accent
+        c.drawText(r.text, r.x, r.baseline, paint)
+        if (r.tried) {
+            val one = density / zoom; val box = RectF(r.x, r.baseline - resultSize, r.x + paint.measureText(r.text), r.baseline + 4f).apply { inset(-6f, -4f) }
+            paint.style = Paint.Style.STROKE; paint.strokeWidth = 1.2f * one; paint.pathEffect = DashPathEffect(floatArrayOf(5f * one, 4f * one), 0f); c.drawRoundRect(box, 6f, 6f, paint); paint.pathEffect = null; paint.style = Paint.Style.FILL
+        }
+        paint.typeface = null
+    }
+    private fun resultAt(x: Float, y: Float): SumMark? {
+        paint.textSize = resultSize; paint.typeface = noteFace; val give = 14f * density / zoom
+        return results.firstOrNull { r -> r.page == number && RectF(r.x, r.baseline - resultSize, r.x + paint.measureText(r.text), r.baseline + 4f).apply { inset(-give, -give) }.contains((x - tx) / zoom, (y - ty) / zoom) }.also { paint.typeface = null }
+    }
+
+    private fun drawCallout(c: Canvas, callout: Callout) {
+        val one = density / zoom
+        val shade = if (callout.lost) Token.WARNING.of(settings.darkPaper(doc.kind)) else accent
+        val box = RectF(callout.box).apply { inset(-7f * one, -5f * one) }
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 1.4f * one
+        paint.color = shade
+        paint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(5f * one, 4f * one), 0f)
+        c.drawRoundRect(box, 8f * one, 8f * one, paint)
+        paint.pathEffect = null
+        paint.textSize = 14f * one
+        paint.typeface = noteFace
+        val wide = paint.measureText(callout.text)
+        val view = visibleBox()
+        // Under the mark, moved left if it would leave the page.
+        val left = minOf(box.left, minOf(view.right, if (free) view.right else PAGE_WIDTH) - wide - 22f * one).coerceAtLeast(view.left + 4f * one)
+        val tag = RectF(left, box.bottom + 5f * one, left + wide + 18f * one, box.bottom + 31f * one)
+        paint.style = Paint.Style.FILL
+        paint.color = settings.paperColor(doc.kind)
+        c.drawRoundRect(tag, 7f * one, 7f * one, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = one
+        paint.color = shade
+        c.drawRoundRect(tag, 7f * one, 7f * one, paint)
+        paint.style = Paint.Style.FILL
+        paint.textAlign = Paint.Align.LEFT
+        c.drawText(callout.text, tag.left + 9f * one, tag.top + 18f * one, paint)
+        paint.typeface = null
+    }
+    private val noteFace = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
 
     /** Where the last few marks on this page are on screen, so popups can leave them visible. */
     fun recentBounds(): RectF? {
@@ -739,8 +1072,14 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
         handle(box.right, box.bottom)
     }
 
+    /** True while ink under the eraser fades or erased ink dissolves. */
+    internal val erasing get() = eraser.active
+    /** Where a place on the page is in this view. */
+    internal fun screenPoint(x: Float, y: Float): android.graphics.PointF =
+        floatArrayOf(x, y).also(transform::mapPoints).let { android.graphics.PointF(it[0], it[1]) }
+
     private fun drawPreview(c: Canvas) {
-        if (hover == null && track.isEmpty()) return
+        if (hover == null && track.isEmpty() && !eraser.active) return
         c.withMatrix(transform) { drawToolFeedback(this) }
     }
 
@@ -749,7 +1088,9 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
         val inkNight = settings.darkPaper(doc.kind)
         val paint = previewPaint
         if (!free) c.clipRect(0f, 0f, PAGE_WIDTH, pageH)
-        if (track.isNotEmpty() && live == null) {
+        val erasing = live == null && track.isNotEmpty() && (gesture == Mode.ERASE || gesture == Mode.CUT)
+        if (erasing || eraser.active) eraser.draw(c, if (erasing) track else emptyList(), eraseRadius, accent, settings.paperColor(doc.kind))
+        if (track.isNotEmpty() && live == null && !erasing) {
             val start = track.first()
             val end = track.last()
             paint.color = accent
@@ -759,13 +1100,7 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
             when {
                 moving -> Unit
                 gesture == Mode.EXCERPT -> c.drawRect(RectF(start.x, start.y, end.x, end.y).apply { sort() }, paint)
-                gesture == Mode.LASSO || gesture == Mode.CUT || gesture == Mode.ERASE -> {
-                    if (gesture != Mode.LASSO) {
-                        paint.color = 0x809d5442.toInt()
-                        paint.strokeWidth = eraseRadius * 2
-                    }
-                    c.drawPath(previewPath, paint)
-                }
+                gesture == Mode.LASSO -> c.drawPath(previewPath, paint)
                 else -> {
                     paint.color = paperInk(preset.color, preset.tool, inkNight)
                     paint.strokeWidth = preset.width
@@ -856,7 +1191,7 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
         val tall = max(40 * density, hintPaint.textSize * 2.2f)
         val wide = min(width - 24 * density, hintPaint.measureText(text) + 32 * density)
         // Below the window's own controls, which float over the page.
-        val top = max(topInset, chromeBottom()) + 12 * density
+        val top = (max(topInset, chromeBottom()) + 12 * density).coerceIn(0f, max(0f, height - tall))
         val left = (width - wide) / 2f
         val more = max(0f, 48 * density - tall) / 2
         hintBox.set(left, top - more, left + wide, top + tall + more)
@@ -869,20 +1204,33 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
         val pad = 16 * density
         val top = hintBox.top + more
         val tall = hintBox.height() - more * 2
-        hintPaint.color = if (dark) 0xf2f3f3f1.toInt() else 0xf01f2023.toInt()
+        hintPaint.color = (folio.design.Token.TEXT.of(dark) and 0xffffff) or 0xf4000000.toInt()
         canvas.drawRoundRect(hintBox.left, top, hintBox.right, top + tall, tall / 2, tall / 2, hintPaint)
-        hintPaint.color = if (dark) 0xff1f2023.toInt() else 0xffffffff.toInt()
+        hintPaint.color = folio.design.Token.PAPER.of(dark)
         val shown = android.text.TextUtils.ellipsize(text, android.text.TextPaint(hintPaint), hintBox.width() - pad * 2,
             android.text.TextUtils.TruncateAt.END).toString()
-        canvas.drawText(shown, hintBox.left + pad, top + tall / 2 - (hintPaint.ascent() + hintPaint.descent()) / 2, hintPaint)
+        val base = top + tall / 2 - (hintPaint.ascent() + hintPaint.descent()) / 2
+        val split = shown.lastIndexOf("\u00b7")
+        if (hintAction == null || shown != text || split < 0) canvas.drawText(shown, hintBox.left + pad, base, hintPaint)
+        else {
+            // The part that acts is in the accent colour, so it reads as a button.
+            val said = shown.substring(0, split + 1)
+            canvas.drawText(said, hintBox.left + pad, base, hintPaint)
+            hintPaint.color = folio.design.Token.ACTION.of(!dark)
+            canvas.drawText(shown.substring(split + 1), hintBox.left + pad + hintPaint.measureText(said), base, hintPaint)
+        }
     }
     // A hand that came down before the pen may have dragged the page. Put it back where it was.
     private var held: FloatArray? = null
     private var solo = true
-    private fun revertPan() {
+    // A hand that settles before the pen nudges the page; a finger that scrolls it moves it far.
+    // Only the nudge is undone when the pen lands. A contact the system withdraws as a palm is
+    // undone whatever its length.
+    private fun revertPan(nudge: Float = Float.MAX_VALUE) {
         val was = held ?: return
         held = null
         if (!solo || tx == was[0] && ty == was[1] && zoom == was[2]) return
+        if (zoom != was[2] && nudge < Float.MAX_VALUE || hypot(tx - was[0], ty - was[1]) > nudge) return
         tx = was[0]; ty = was[1]; zoom = was[2]
         PenTrace.note("pan by a resting hand undone")
         updateTransform()
@@ -931,6 +1279,7 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
     }
 
     fun cancel() {
+        eraser.clear()
         // Strokes already finished must still reach the page after the next pause.
         if (handed.isNotEmpty()) { removeCallbacks(pause); postDelayed(pause, WRITING_PAUSE) }
         if (android.os.Build.VERSION.SDK_INT >= 30) requestUnbufferedDispatch(0)
@@ -941,7 +1290,7 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
             invalidate()
         }
         blockedTouch = true
-        if (moving) dry.invalidate()
+        if (moving) look()
         if (track.isNotEmpty() || hover != null) preview.invalidate()
         hover = null
         live?.cancel()
@@ -960,6 +1309,8 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
 
     private fun begin(e: MotionEvent, i: Int, continuing: Boolean = false) {
         require(e.getX(i).isFinite() && e.getY(i).isFinite())
+        // A contact can reach the page before the resume that would have told the live layer.
+        if (abandoned || stale.isNotEmpty()) returnLiveLayer()
         val x = (e.getX(i) - tx) / zoom
         val y = (e.getY(i) - ty) / zoom
         // Switching tools in the margin continues the same contact, so keep its ink.
@@ -1001,11 +1352,13 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
             moving = selectionBounds()?.apply { inset(-16 * density, -16 * density) }
                 ?.contains(e.getX(i), e.getY(i)) == true
         }
+        keepLiveSurface()
         if (gesture == Mode.WRITE && preset.tool != Tool.HIGHLIGHTER) {
             val dpi = resources.displayMetrics.xdpi.takeIf { it.isFinite() && it > 1f } ?: density * 160
             val cm = 2.54f * zoom / dpi
             live = LiveStroke(wet, stroke(), Matrix(transform), stylus, gamma, cm,
                 pageBrush.get(preset, settings.darkPaper(doc.kind)))
+            if (holdOpen(preset.tool)) hold.begin()
         }
         consume(e, i, false, continuing)
         // Given to the live layer, or to the preview for tools that have no live ink.
@@ -1058,6 +1411,7 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
                     previewPath.lineTo(x,y)
                 }
                 track += Point(x, y)
+                if (gesture == Mode.ERASE) fadeTouched()
                 moveX = x - track.first().x
                 moveY = y - track.first().y
             }
@@ -1085,6 +1439,11 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
         pointer = -1
         if (active != null) {
             pending[requireNotNull(active.wetId)] = active.stroke.id
+            lifted = android.os.SystemClock.uptimeMillis()
+            if (hold.held) {
+                removeCallbacks(pause)
+                postDelayed(pause, WRITING_PAUSE)
+            }
             add(active.finished())
             // A highlighter belongs under the writing, and a long run would make the live layer slow.
             if (active.stroke.tool == Tool.HIGHLIGHTER || pending.size >= MAX_LIVE) settle()
@@ -1093,9 +1452,16 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
         track.clear()
         previewPath.rewind()
         pointer = -1
-        if (moving) dry.invalidate()
+        if (moving) look()
         moving = false
         if (active == null) preview.invalidate()
+    }
+
+    /** Fades the strokes the last piece of the eraser's path crossed. They go when it is lifted. */
+    private fun fadeTouched() {
+        val last = track.subList(max(0, track.size - 2), track.size)
+        val box = RectF(last.first().x, last.first().y, last.first().x, last.first().y).apply { union(last.last().x, last.last().y); inset(-eraseRadius, -eraseRadius) }
+        eraser.touch(grid.visible(box).filter { !eraser.touches(it.id) && it.cut(last, eraseRadius, false).isEmpty() })
     }
 
     private fun completeGesture() {
@@ -1128,9 +1494,15 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
             Mode.ERASE, Mode.CUT -> {
                 bounds.inset(-eraseRadius, -eraseRadius)
                 val near = grid.visible(bounds).associateBy { it.id }
-                val edit = doc.strokes.flatMap {
-                    if (it.id in near) it.cut(track, eraseRadius, gesture == Mode.CUT) else listOf(it)
+                val gone = ArrayList<Pair<Point, Int>>()
+                val night = settings.darkPaper(doc.kind)
+                val edit = doc.strokes.flatMap { s ->
+                    if (s.id !in near) return@flatMap listOf(s)
+                    s.cut(track, eraseRadius, gesture == Mode.CUT).also { left ->
+                        s.lost(left, eraseRadius, track, gesture == Mode.ERASE).mapTo(gone) { it to paperInk(s.color, s.tool, night) }
+                    }
                 }
+                eraser.release(gone, track.toList(), accent, density / zoom)
                 if (edit != doc.strokes) onEdit(doc.copy(strokes = edit))
             }
             else -> add(stroke().copy(samples = listOf(Sample(start.x, start.y), Sample(end.x, end.y, lastMs)).distinct()))
@@ -1175,8 +1547,8 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
     }
 
     private fun linkAt(x: Float, y: Float): Stroke? = links.values.firstOrNull { s ->
-        val b = grid.boundsFor(s)
-        hypot(x - (b.right * zoom + tx), y - (b.top * zoom + ty)) < 24 * density
+        val b = if (s.link in notes) markBounds(s) else grid.boundsFor(s)
+        hypot(x - (b.right * zoom + tx) - (if (s.link in notes) 8 * density else 0f), y - (b.top * zoom + ty)) < 24 * density
     }
 
     /**
@@ -1198,6 +1570,7 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
     private var ignoringOwn = false
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) stay()
         if (!inForward) {
             if (forwarding) ignoringOwn = true
             if (ignoringOwn) {
@@ -1205,15 +1578,20 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
                 return true
             }
         }
+        if (!PenTrace.on) return route(e)
+        val action = e.actionMasked
+        if (e.isPen(e.actionIndex) && (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN))
+            PenTrace.count(PenTrace.Stage.CANVAS)
+        val handled = route(e)
+        // What the page made of the event: who owns the contact now, and whether it was refused.
+        PenTrace.pointer("page", e, state())
+        return handled
+    }
+    private fun route(e: MotionEvent): Boolean {
         val i = e.actionIndex
         val id = e.getPointerId(i)
         val action = e.actionMasked
         val pen = e.isPen(i)
-        if (PenTrace.on) {
-            PenTrace.pointer("page", e, state())
-            if (pen && (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN))
-                PenTrace.count(PenTrace.Stage.CANVAS)
-        }
         if (action == MotionEvent.ACTION_CANCEL) {
             if (inputActive) PenTrace.lost("stream cancelled by the system")
             revertPan()
@@ -1280,7 +1658,7 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
                     if (!readOnly && mode != Mode.PAN &&
                         (pen || e.pointerCount == 1 && (touch && fingerDraws || e.getToolType(i) == MotionEvent.TOOL_TYPE_MOUSE))) {
                         if (pen) {
-                            revertPan()
+                            revertPan(48 * density)
                             // requestUnbufferedDispatch(event) honours only ACTION_DOWN and MOVE. A pen that lands
                             // after a resting palm arrives as POINTER_DOWN, so ask by source instead.
                             if (action == MotionEvent.ACTION_POINTER_DOWN && android.os.Build.VERSION.SDK_INT >= 30)
@@ -1360,6 +1738,7 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
                             onLink(linked)
                             return true
                         }
+                        resultAt(e.x, e.y)?.let { fingers = 0; onResult(it.id); return true }
                         doc.excerpts.lastOrNull { excerpt ->
                             excerpt.hash == doc.pdfHash && excerpt.sourceId == doc.id && excerpt.page == number &&
                                 excerpt.rects.any { it.pageBox().contains((e.x - tx) / zoom, (e.y - ty) / zoom) }

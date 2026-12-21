@@ -138,6 +138,53 @@ class InkRedrawTest {
         }
     }
 
+    /** Ink under the eraser fades before the pen is lifted, the note changes only then, and the effect leaves nothing behind. */
+    @Test fun touchedInkFadesAtOnceThenDissolvesAndLeavesTheOtherInkAlone() {
+        val folder = java.io.File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "eraser").apply { mkdirs() }
+        ActivityScenario.launch(FixtureActivity::class.java).use { scenario ->
+            fun word(id: String, y: Float, color: Int) = folio.Stroke(id = id, width = 4f, color = color, samples = (0..60).map {
+                folio.Sample(180f + it * 6f, y + 34f * kotlin.math.sin(it / 3f), it * 8L) })
+            fun shot(name: String): Bitmap {
+                lateinit var b: Bitmap
+                scenario.onActivity { a -> b = createBitmap(a.page.width, a.page.height); a.page.draw(Canvas(b)) }
+                java.io.File(folder, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                return b
+            }
+            scenario.onActivity { a ->
+                a.doc = a.doc.copy(strokes = listOf(word("a", 130f, 0xff14213d.toInt()), word("b", 260f, 0xffb23a48.toInt()), word("keep", 400f, 0xff14213d.toInt())))
+                a.page.settings.mode = Mode.ERASE; a.page.show(a.doc, 0)
+            }
+            SystemClock.sleep(900)
+            val before = shot("0-before")
+            fun dark(b: Bitmap, from: Float, to: Float): Int {
+                var n = 0
+                for (y in (b.height * from).toInt() until (b.height * to).toInt() step 2) for (x in 0 until b.width step 2) { val c = b.getPixel(x, y); if (android.graphics.Color.alpha(c) > 0 && android.graphics.Color.green(c) < 90) n++ }
+                return n
+            }
+            val start = SystemClock.uptimeMillis()
+            fun send(action: Int, t: Float) = scenario.onActivity { a ->
+                val from = a.page.screenPoint(300f, 80f); val to = a.page.screenPoint(340f, 320f)
+                val p = MotionEvent.PointerProperties().apply { id = 3; toolType = MotionEvent.TOOL_TYPE_STYLUS }
+                val c = MotionEvent.PointerCoords().apply { x = from.x + (to.x - from.x) * t; y = from.y + (to.y - from.y) * t; pressure = .5f }
+                val e = MotionEvent.obtain(start, start + (t * 300).toLong(), action, 1, arrayOf(p), arrayOf(c), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_STYLUS, 0)
+                try { a.page.dispatchTouchEvent(e) } finally { e.recycle() }
+            }
+            send(MotionEvent.ACTION_DOWN, 0f); for (i in 1..20) send(MotionEvent.ACTION_MOVE, i / 20f)
+            val during = shot("1-during")
+            scenario.onActivity { a -> assertEquals("Nothing is erased before the pen is lifted", 3, a.doc.strokes.size) }
+            send(MotionEvent.ACTION_UP, 1f)
+            scenario.onActivity { a -> assertEquals(listOf("keep"), a.doc.strokes.map { it.id }) }
+            for (i in 2..6) { shot("$i-after"); SystemClock.sleep(20) }
+            SystemClock.sleep(1200)
+            val after = shot("9-end"); val still = shot("9-still")
+            assertTrue("The effect has ended", after.sameAs(still))
+            val ink = dark(before, 0f, 1f)
+            assertTrue("$ink", ink > 200)
+            assertTrue("Two of three words look faded while the pen is down: $ink, ${dark(during, 0f, 1f)}", dark(during, 0f, 1f) < ink * .6f)
+            assertTrue("The third stays", dark(after, 0f, 1f) > ink * .2f)
+        }
+    }
+
     @Test fun previewDisappearsOnCancellationWithoutChangingInk() {
         ActivityScenario.launch(FixtureActivity::class.java).use { scenario ->
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()

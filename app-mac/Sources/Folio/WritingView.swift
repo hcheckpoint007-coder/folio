@@ -39,7 +39,7 @@ final class WritingView: NSTextView, NSTextContentStorageDelegate, NSTextLayoutM
         let p = NSMutableParagraphStyle(); p.lineHeightMultiple = 1.22
         typingAttributes = [.font: styler.type.body, .foregroundColor: NSColor.labelColor, .paragraphStyle: p]
         font = styler.type.body
-        insertionPointColor = .controlAccentColor
+        insertionPointColor = NSColor.folioAccent
         restyle()
     }
     /// The note's title, to recognise a first line that only repeats it.

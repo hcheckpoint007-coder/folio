@@ -22,6 +22,8 @@ import com.google.zxing.BinaryBitmap
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
+import folio.mirror
+import folio.plan
 import folio.Backups
 import folio.Doc
 import folio.Store
@@ -62,8 +64,9 @@ private class TabletVault(private val file: File) {
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, 12))
         return Endpoint.parse(cipher.doFinal(bytes, 12, bytes.size - 12).decodeToString())
     }
-    fun clear() {
-        ks.deleteEntry(alias)
+    /** Deletes this Mac's file. The key is kept while another paired Mac's file still needs it. */
+    fun clear(keepKey: Boolean = false) {
+        if (!keepKey) ks.deleteEntry(alias)
         AtomicFile(file).delete()
     }
 }
@@ -91,6 +94,18 @@ internal class Services(private val activity: MainActivity, private val store: S
     // Automatic sync. The coordinator runs exchanges on its own thread; `status` and the fields below
     // that the UI reads are only written on the main thread.
     @Volatile private var coordinator: SyncCoordinator? = null
+    /**
+     * Macs paired after the first. Each has its own encrypted file, its own credential, its own peer
+     * name (so its own receipts) and its own coordinator; the first Mac is unchanged from earlier releases.
+     */
+    private class OtherMac(@Volatile var at: Endpoint, val file: File) {
+        val peer = macPeer(at.pin)
+        @Volatile var coordinator: SyncCoordinator? = null
+        var status = SyncStatus(Link.OFF)
+    }
+    private val others = java.util.concurrent.ConcurrentHashMap<String, OtherMac>()
+    private val othersDir by lazy { File(activity.noBackupFilesDir, "peers") }
+    private fun allCoordinators() = listOfNotNull(coordinator) + others.values.mapNotNull { it.coordinator }
     private var syncStatus = SyncStatus(Link.OFF)
     private var deferred = 0
     private var lastBackup = 0L
@@ -100,11 +115,11 @@ internal class Services(private val activity: MainActivity, private val store: S
     private var lastNetwork: Network? = null
     private var network: ConnectivityManager.NetworkCallback? = null
     private val statusWatchers = LinkedHashSet<() -> Unit>()
-    private val nearby by lazy { Nearby(activity) { coordinator?.wake(true) } }
+    private val nearby by lazy { Nearby(activity) { allCoordinators().forEach { it.wake(true) } } }
     private val backupFolder by lazy { File(activity.noBackupFilesDir, "backups") }
     private val paused get() = activity.prefs.getBoolean("sync.paused", false)
     /** True once a Mac is paired and its saved address was read. */
-    val paired get() = coordinator != null
+    val paired get() = coordinator != null || others.isNotEmpty()
     private val clock: (Long) -> String = { time ->
         val date = java.util.Date(time)
         val hour = DateFormat.getTimeFormat(activity).format(date)
@@ -120,6 +135,10 @@ internal class Services(private val activity: MainActivity, private val store: S
                 try { peer = vault.read() }
                 catch (_: Exception) { report("Could not unlock pairing. Forget this Mac and pair again.") }
                 if (peer != null) startSync()
+                for (file in othersDir.listFiles().orEmpty()) {
+                    val at = runCatching { TabletVault(file).read() }.getOrNull() ?: continue
+                    startOther(OtherMac(at, file))
+                }
                 readBackups()
             }
         }
@@ -150,6 +169,23 @@ internal class Services(private val activity: MainActivity, private val store: S
         started
     }
 
+    /** Starts syncing with an additional Mac. Call off the main thread. */
+    private fun startOther(mac: OtherMac): SyncCoordinator? = synchronized(this) {
+        if (closed || forgetting) return null
+        others[mac.at.pin] = mac
+        val started = SyncCoordinator(store,
+            endpoint = { mac.at.takeUnless { forgetting || closed || others[mac.at.pin] !== mac } },
+            nearby = { nearby.addresses },
+            relocated = { moved -> synchronized(vault) { if (others[moved.pin] === mac) { mac.at = moved; runCatching { TabletVault(mac.file).save(moved) } } } },
+            incoming = { count -> if (count > 0) ui(refresh) },
+            status = { next -> ui { if (mac.coordinator != null) { mac.status = next; announce() } } },
+            peer = mac.peer)
+        mac.coordinator = started
+        if (paused) started.pause()
+        ui { if (visible) { nearby.start(); started.wake(true) } }
+        started
+    }
+
     // Runs on the coordinator's thread after the Mac proved its pin and credential at a new address.
     private fun relocate(moved: Endpoint) {
         synchronized(vault) {
@@ -159,15 +195,25 @@ internal class Services(private val activity: MainActivity, private val store: S
         }
     }
 
+    /** One line for every paired Mac together: the first that needs attention, else all synced. */
+    private fun combinedLabel(): String {
+        val all = (if (coordinator != null) listOf("Mac" to syncStatus) else emptyList()) +
+            others.values.map { "the Mac at ${it.at.host}" to it.status }
+        if (all.size <= 1) return (all.firstOrNull()?.second ?: syncStatus).label("Mac", clock)
+        val order = listOf(Link.CONFLICT, Link.DENIED, Link.WAITING, Link.SYNCING, Link.PAUSED, Link.OFF, Link.SAVED)
+        val worst = all.filter { it.second.link != Link.SYNCED }.minByOrNull { order.indexOf(it.second.link).let { i -> if (i < 0) 99 else i } }
+        return worst?.let { (name, s) -> s.label(name, clock) } ?: "Synced with ${all.size} Macs"
+    }
+
     private fun announce() {
-        message = syncStatus.label("Mac", clock)
+        message = combinedLabel()
         info?.text = message
         for (watcher in statusWatchers.toList()) watcher()
         activity.updateState()
     }
 
     /** The one quiet status line, or null when this library cannot sync. */
-    fun syncLabel(): String? = if (connectedProfile && paired) syncStatus.label("Mac", clock) else null
+    fun syncLabel(): String? = if (connectedProfile && paired) combinedLabel() else null
 
     /** A status line for the library screen that follows sync and opens Local sync when tapped. */
     fun statusLine(): View? {
@@ -192,7 +238,8 @@ internal class Services(private val activity: MainActivity, private val store: S
         visible = shown
         if (shown) {
             listenToNetwork()
-            coordinator?.let { nearby.start(); it.wake(true) }
+            val running = allCoordinators()
+            if (running.isNotEmpty()) { nearby.start(); running.forEach { it.wake(true) } }
             backupIfDue()
         } else {
             network?.let { runCatching { activity.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } }
@@ -208,7 +255,7 @@ internal class Services(private val activity: MainActivity, private val store: S
         val callback = object : ConnectivityManager.NetworkCallback() {
             // The current network is reported at once; only a different one is news.
             override fun onAvailable(available: Network) = ui {
-                if (network === this && available != lastNetwork) { lastNetwork = available; coordinator?.wake(true) }
+                if (network === this && available != lastNetwork) { lastNetwork = available; allCoordinators().forEach { it.wake(true) } }
             }
             override fun onLost(lost: Network) = ui { if (lost == lastNetwork) lastNetwork = null }
         }
@@ -222,8 +269,101 @@ internal class Services(private val activity: MainActivity, private val store: S
         ui { lastBackup = newest; backups = all.size; announce() }
     }
 
+    /**
+     * Restores the newest copy into an empty folder in this app's cache, compares it with the library and
+     * deletes the folder. The library is only read. A copy that passes is kept through daily rotation.
+     */
+    internal fun checkNewestBackup() {
+        val newest = runCatching { Backups.list(backupFolder).firstOrNull() }.getOrNull() ?: return report("No backup yet. Back up first.")
+        report("Checking the newest backup\u2026")
+        val scratch = File(activity.cacheDir, "backup-check-" + folio.uid())
+        activity.work({ Backups.check(newest, scratch, store) }, failure = { report("The check did not finish. The library was not changed.") }) { r ->
+            activity.dialog(if (r.ok) "Backup is whole" else "Backup needs attention", activity.label(r.summary))
+        }
+    }
+
+    /** Names the documents whose PDF has gone missing, which backups and sync leave out, or null. */
+    private fun missingNote(): String? {
+        val titles = store.missingFiles().map { store.get(it)?.title?.ifBlank { null } ?: "Untitled" }
+        if (titles.isEmpty()) return null
+        val names = titles.take(3).joinToString(", ") { "\u201c$it\u201d" } + if (titles.size > 3) " and ${titles.size - 3} more" else ""
+        return "Backed up, except $names: the PDF file is missing. Import the PDF again to include it."
+    }
+
     private fun backupIfDue() = background {
         if (runCatching { Backups.due(backupFolder) }.getOrDefault(false)) ui { backUp(quiet = true) }
+        // A card or drive that was away last time gets the newest copy now.
+        else ui { copyToFolder() }
+    }
+
+    // ---- F4: a second set of copies in a folder the person chose. Kept in this device's preferences only.
+    private val copying = java.util.concurrent.atomic.AtomicBoolean()
+    private fun chosenFolder() = activity.prefs.getString("backup.tree", null)?.let(android.net.Uri::parse)
+    private fun treePlace(tree: android.net.Uri): TreePlace {
+        val name = activity.prefs.getString("backup.name", null) ?: ("Folio Backups " + folio.uid().take(6)).also { n -> activity.prefs.edit { putString("backup.name", n) } }
+        return TreePlace(activity.contentResolver, tree, name)
+    }
+    /** Where copies go and how the last one went, or null when no folder is chosen. */
+    internal fun folderState(): String? {
+        if (chosenFolder() == null) return null
+        val problem = activity.prefs.getString("backup.error", "").orEmpty()
+        val last = activity.prefs.getLong("backup.copied", 0L)
+        return if (problem.isNotEmpty()) "Not copied to your folder: $problem. Folio tries again later. The backup on this device is fine."
+            else "Also copied to your folder: " + whenText(last) { android.text.format.DateUtils.formatDateTime(activity, it,
+                android.text.format.DateUtils.FORMAT_SHOW_DATE or android.text.format.DateUtils.FORMAT_SHOW_TIME or android.text.format.DateUtils.FORMAT_ABBREV_ALL) } + "."
+    }
+
+    internal fun pickBackupFolder() {
+        runCatching { activity.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 9621) }
+            .onFailure { report("This device has no folder picker.") }
+    }
+
+    /** Shows what would be copied, how private it is and what rotation keeps. Nothing is written there before a yes. */
+    internal fun offerBackupFolder(tree: android.net.Uri) {
+        report("Looking at the folder\u2026")
+        activity.work({
+            if (Backups.list(backupFolder).isEmpty()) Backups.write(store, backupFolder)
+            val all = store.list(true)
+            all.size to all.count { it.localOnly || store.isProtected(it.project) }
+        }, failure = { report("Backup failed. Check free space and try again.") }) { (documents, private) ->
+            kotlin.concurrent.thread(name = "Folio backup preview", isDaemon = true) {
+                val plan = runCatching { Backups.plan(backupFolder, treePlace(tree)) }.getOrNull()
+                ui {
+                    if (plan == null) return@ui report("That folder cannot be used. Choose another one.")
+                    report(message)
+                    activity.dialog("Copy backups to this folder?", activity.label(folderPreview(documents, private, plan) { android.text.format.Formatter.formatShortFileSize(activity, it) }), "Copy backups here") {
+                        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        if (runCatching { activity.contentResolver.takePersistableUriPermission(tree, flags) }.isFailure)
+                            return@dialog report("That folder does not let Folio back up by itself later. Choose another one.")
+                        chosenFolder()?.takeIf { it != tree }?.let { old -> runCatching { activity.contentResolver.releasePersistableUriPermission(old, flags) } }
+                        activity.prefs.edit { putString("backup.tree", tree.toString()).remove("backup.error").remove("backup.copied") }
+                        copyToFolder(say = true)
+                    }
+                }
+            }
+        }
+    }
+
+    internal fun stopCopying() {
+        chosenFolder()?.let { runCatching { activity.contentResolver.releasePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } }
+        activity.prefs.edit { remove("backup.tree").remove("backup.error").remove("backup.copied") }
+        report("Copying stopped. The copies already there were kept.")
+    }
+
+    /** On a thread of its own: a slow card or cloud folder never holds up writing, saving or sync. */
+    private fun copyToFolder(say: Boolean = false) {
+        val tree = chosenFolder() ?: return
+        if (closed || !copying.compareAndSet(false, true)) return
+        if (say) report("Copying the backup\u2026")
+        kotlin.concurrent.thread(name = "Folio backup copy", isDaemon = true) {
+            val problem = try { Backups.mirror(backupFolder, treePlace(tree)); null }
+                catch (_: SecurityException) { "Folio may no longer use that folder. Choose it again" }
+                catch (e: Exception) { e.message ?: "the folder is not available" }
+            finally { copying.set(false) }
+            // The folder may have been changed or turned off while this copy ran.
+            if (chosenFolder() == tree) activity.prefs.edit { putString("backup.error", problem.orEmpty()); if (problem == null) putLong("backup.copied", System.currentTimeMillis()) }
+            if (say) report(folderState() ?: message)
+        }
     }
 
     /** Writes a dated copy of the library on the database thread, behind any pending saves. Main thread. */
@@ -232,13 +372,16 @@ internal class Services(private val activity: MainActivity, private val store: S
         backingUp = true
         if (!quiet) report("Backing up…")
         val folder = backupFolder
-        activity.work({ Backups.write(store, folder) }, failure = {
+        activity.work({ Backups.write(store, folder); missingNote() }, failure = { e ->
             backingUp = false
-            if (!quiet) report("Backup failed. Check free space and try again.")
-        }) {
+            if (!quiet) report(if (e is java.io.IOException) "Backup failed. Check free space and try again."
+                else "Backup failed: ${e.message ?: "unexpected error"}")
+        }) { missing ->
             backingUp = false
             background { readBackups() }
-            if (!quiet) report("Backed up")
+            copyToFolder()
+            // A lost PDF is left out rather than failing the backup; say so even for the quiet daily copy.
+            if (missing != null) report(missing) else if (!quiet) report("Backed up")
         }
     }
 
@@ -274,7 +417,9 @@ internal class Services(private val activity: MainActivity, private val store: S
         body.button("Pair and sync", true) {
             val endpoint = runCatching { Endpoint.parse(field.text.toString()) }.getOrNull()
             if (endpoint == null) { report("Paste the full invitation from Folio."); return@button }
-            if (peer != null) { report("Forget the current Mac before pairing again."); return@button }
+            if (peer?.pin == endpoint.pin || others.containsKey(endpoint.pin)) { report("This Mac is already paired."); return@button }
+            // Another Mac is added beside the first one, with its own key and its own record of what it holds.
+            val another = peer != null
             val review = activity.column().apply {
                 detail("Check the fingerprint on your Mac at ${endpoint.host}.")
                 detail(endpoint.pin, colors.ink, 16).typeface = android.graphics.Typeface.MONOSPACE
@@ -284,14 +429,21 @@ internal class Services(private val activity: MainActivity, private val store: S
                 field.text.clear()
                 report("Verifying Mac…")
                 background {
-                    if (peer == null && !closed && !forgetting) try {
+                    if (!closed && !forgetting) try {
                         val client = Peer(endpoint)
                         current = client
-                        val paired = client.use { it.pair() }
+                        val paired = client.use { it.pair(android.os.Build.MODEL) }
                         if (closed || forgetting) return@background
-                        vault.save(paired)
-                        peer = paired
-                        startSync()?.reauthorized()
+                        if (!another && peer == null) {
+                            vault.save(paired)
+                            peer = paired
+                            startSync()?.reauthorized()
+                        } else {
+                            othersDir.mkdirs()
+                            val file = File(othersDir, macPeer(paired.pin).substringAfter(':').filter { it.isLetterOrDigit() })
+                            TabletVault(file).save(paired)
+                            startOther(OtherMac(paired, file))?.reauthorized()
+                        }
                     } catch (_: Exception) { report("Could not pair. Check Wi-Fi or create a fresh invitation.") }
                     finally { current = null }
                 }
@@ -301,27 +453,33 @@ internal class Services(private val activity: MainActivity, private val store: S
         body.mount(details, FILL)
         val showDetails: () -> Unit = {
             details.removeAllViews()
-            if (paired) for ((name, value) in syncDetails(syncStatus, deferred, lastBackup, clock))
-                details.detail("$name · $value", if (name == "Problem" || name == "Mac version") colors.warn else colors.soft)
-            else details.detail("Last backup · ${whenText(lastBackup, clock)}")
+            if (coordinator != null) for ((name, value) in syncDetails(syncStatus, deferred, lastBackup, clock))
+                details.detail("$name · $value", if (name == "Problem" || name == "Mac version") colors.danger else colors.soft)
+            for (mac in others.values) details.detail("Mac at ${mac.at.host} · ${mac.status.label("this Mac", clock)}", colors.soft)
+            if (!paired) details.detail("Last backup · ${whenText(lastBackup, clock)}")
         }
         showDetails()
         statusWatchers.add(showDetails)
         body.button("Sync now") {
-            val running = coordinator
-            if (running == null) report("Pair a Mac first.") else running.syncNow()
+            val running = allCoordinators()
+            if (running.isEmpty()) report("Pair a Mac first.") else running.forEach { it.syncNow() }
         }
         val pause = body.button(if (paused) "Resume sync" else "Pause sync") {}
         pause.setOnClickListener {
-            val running = coordinator ?: return@setOnClickListener report("Pair a Mac first.")
+            val running = allCoordinators()
+            if (running.isEmpty()) return@setOnClickListener report("Pair a Mac first.")
             val stop = !paused
             activity.prefs.edit { putBoolean("sync.paused", stop) }
-            if (stop) running.pause() else running.resume()
+            running.forEach { if (stop) it.pause() else it.resume() }
             pause.text = if (stop) "Resume sync" else "Pause sync"
         }
         body.button("Back up now") { backUp(quiet = false) }
+        body.button("Check newest backup") { checkNewestBackup() }
+        folderState()?.let { body.detail(it) }
+        if (chosenFolder() == null) body.button("Copy backups to a folder\u2026") { pickBackupFolder() }
+        else body.button("Stop copying to your folder") { stopCopying() }
         body.button("Export diagnostics") { exportDiagnostics() }
-        body.button("Forget this Mac") {
+        (if (coordinator != null) body.button(if (others.isEmpty()) "Forget this Mac" else "Forget the Mac at ${peer?.host ?: "first address"}") {
             activity.dialog("Forget this Mac?", activity.label("Local notes will stay on this tablet. To sync again, pair with a new invitation."), "Forget") {
                 forgetting = true
                 peer = null
@@ -336,12 +494,27 @@ internal class Services(private val activity: MainActivity, private val store: S
                     activity.work({ store.forgetPeer(MAC) }, failure = {}) {}
                 }
                 background {
-                    try { peer = null; synchronized(vault) { vault.clear() }; report("Disconnected. Revoke this tablet on the Mac as well.") }
+                    try { peer = null; synchronized(vault) { vault.clear(keepKey = others.isNotEmpty()) }; report("Disconnected. Revoke this tablet on the Mac as well.") }
                     catch (_: Exception) { report("Could not remove pairing. Revoke this tablet on the Mac.") }
                     finally { forgetting = false }
                 }
             }
-        }.setTextColor(colors.warn)
+        }.setTextColor(colors.danger) else null)
+        for (mac in others.values.toList()) body.button("Forget the Mac at ${mac.at.host}") {
+            activity.dialog("Forget this Mac?", activity.label("Local notes stay on this tablet. Other paired Macs are not affected."), "Forget") {
+                val running = synchronized(this) { mac.coordinator.also { mac.coordinator = null; others.remove(mac.at.pin) } }
+                announce()
+                closer.execute {
+                    running?.close()
+                    activity.work({ store.forgetPeer(mac.peer) }, failure = {}) {}
+                }
+                background {
+                    try { synchronized(vault) { TabletVault(mac.file).clear(keepKey = true) }; report("Disconnected. Revoke this tablet on that Mac as well.") }
+                    catch (_: Exception) { report("Could not remove pairing. Revoke this tablet on the Mac.") }
+                }
+            }
+        }.setTextColor(colors.danger)
+
         val scroll = ScrollView(activity).apply { addView(body) }
         activity.dialog("Local sync", scroll).setOnDismissListener {
             code = null; info = null; statusWatchers.remove(showDetails)
@@ -406,6 +579,8 @@ internal class Services(private val activity: MainActivity, private val store: S
         hideOffer()
         if (gate.enabled(doc.id)) main.postDelayed(offer,3500)
     }
+    /** The last question sent to the paired Mac, as the gate saw it: its answer is checked again before it is applied. */
+    @Volatile private var pairedSent: folio.policy.Outbound? = null
     fun ask(doc: Doc, selection: String, image: Bitmap? = null, strokeIds: Set<String> = emptySet(),
             contextNote: Doc? = null, requireSources: Boolean = false, apply: ((String) -> Unit)? = null,
             passageLabels: List<String> = emptyList()) {
@@ -413,6 +588,7 @@ internal class Services(private val activity: MainActivity, private val store: S
             Toast.makeText(activity,"Select text or ink first.", Toast.LENGTH_SHORT).show()
             return
         }
+        if (!Reports.mayGenerate) return activity.notice("This version of Folio has no generated answers.")
         val body = activity.column()
         val scope = when {
             contextNote != null -> "Project memory · ${contextNote.title}"
@@ -538,7 +714,7 @@ internal class Services(private val activity: MainActivity, private val store: S
             }
         }
         val result = body.detail("", colors.ink, 16).apply { setTextIsSelectable(true) }
-        val dialog = activity.dialog("Ask about selection", body)
+        val dialog = activity.dialog("Ask Folio", body)
         dialog.window?.apply {
             val width = activity.window.decorView.width
             if (width >= dp(840)) {
@@ -554,6 +730,7 @@ internal class Services(private val activity: MainActivity, private val store: S
         var active = Cancel()
         val actions = activity.column().apply { visibility = View.GONE }
         body.mount(actions, FILL)
+        if (Reports.address != null) actions.button("Report this answer") { last?.second?.let { activity.reportAnswer(it.text, last?.first?.let { r -> listOf(r.provider.title, r.model).filter(String::isNotBlank).joinToString(" · ") } ?: "unknown") } }
         actions.button("Copy response") {
             val answer = last?.second ?: return@button
             val clip = ClipData.newPlainText("Folio response", answer.text).apply {
@@ -568,7 +745,11 @@ internal class Services(private val activity: MainActivity, private val store: S
             val (r,a) = last ?: return@button
             worker.execute {
                 // Accepting the preview: paragraphs without a verified source stay labelled in the note.
-                try { store.save(a.copy(text = folio.research.labelUnsupported(a.text, r.evidence)).asNote(doc,r)); ui { refresh(); dialog.dismiss() } }
+                try {
+                    // As private as the most private thing it was made from, as that stands now and not when it was asked.
+                    val now = requireNotNull(store.get(doc.id)); val used = store.list().filter { d -> d.excerpts.any { it.id in r.evidence } } + now
+                    val note = a.copy(text = folio.research.labelUnsupported(a.text, r.evidence)).asNote(now, r)
+                    store.save(if (used.any { it.localOnly || store.isProtected(it.project) }) note.copy(localOnly = true) else note); ui { refresh(); dialog.dismiss() } }
                 catch (_: Exception) { ui { status.text = activity.getString(R.string.save_failed) } }
             }
         }
@@ -597,6 +778,10 @@ internal class Services(private val activity: MainActivity, private val store: S
                 detail(answer.text, colors.ink, 16)
             }
             activity.dialog("Review replacement", review, "Replace") {
+                // Before the Mac's text goes into the note: practice, privacy and permission are looked at again.
+                val now = folio.policy.Moment(activity.vaultName, activity.policyContext, Reports.mayGenerate, folio.assistant.Outside.allowed, activity.directAI.noSpend, true, true,
+                    folio.policy.Generations.privacy, folio.policy.Generations.authorization, documentPrivate = activity.doc.localOnly)
+                pairedSent?.let { o -> (folio.policy.Gate.decide(o, now, folio.policy.Stage.APPLY) as? folio.policy.Verdict.Deny)?.let { activity.notice(it.reason.says); return@dialog } }
                 apply?.invoke(answer.text)
                 dialog.dismiss()
             }
@@ -639,7 +824,18 @@ internal class Services(private val activity: MainActivity, private val store: S
                         ui { status.setText(R.string.assistant_selection_changed) }
                         return@execute
                     }
-                    val request = Request(selection,prompt,chosen,name,png,support,ceiling,doc.localOnly,capped)
+                    // The same gate as every other AI operation: to your own Mac, which may pass it on to a service that bills.
+                    if (useMac) {
+                        val o = folio.policy.Outbound(folio.policy.Purpose.PAIRED_INFERENCE, activity.vaultName, activity.policyContext, document = doc.id, provider = "MAC", model = name,
+                            destination = "paired-mac", maxCost = if (chosen.cloud) folio.policy.MaxCost.UNKNOWN else folio.policy.MaxCost.NONE,
+                            privacyGeneration = folio.policy.Generations.privacy, authorizationGeneration = folio.policy.Generations.authorization)
+                        val now = folio.policy.Moment(activity.vaultName, activity.policyContext, Reports.mayGenerate, folio.assistant.Outside.allowed, activity.directAI.noSpend,
+                            credentialValid = true, online = true, privacyGeneration = folio.policy.Generations.privacy, authorizationGeneration = folio.policy.Generations.authorization,
+                            documentPrivate = store.get(doc.id)?.localOnly ?: doc.localOnly, documentPresent = store.get(doc.id)?.deleted == false)
+                        (folio.policy.Gate.decide(o, now) as? folio.policy.Verdict.Deny)?.let { v -> ui { status.text = v.reason.says; run.visibility = View.VISIBLE; cancel.visibility = View.GONE }; return@execute }
+                        pairedSent = o
+                    }
+                    val request = Request(selection,prompt,chosen,name,png,support,ceiling,doc.localOnly,capped, neverSpend = activity.directAI.noSpend)
                     request.validate()
                     cancellation.check()
                     val emit: (String) -> Unit = { chunk -> cancellation.check(); ui { result.append(chunk) } }
@@ -767,9 +963,10 @@ internal class Services(private val activity: MainActivity, private val store: S
         statusWatchers.clear()
         closed = true
         val running = synchronized(this) { coordinator.also { coordinator = null } }
+        val extra = others.values.mapNotNull { m -> m.coordinator.also { m.coordinator = null } }
         if (forgetting) io.shutdown() else io.shutdownNow()
         worker.shutdownNow()
-        closer.execute { running?.close(); current?.close(); assistantPeer?.close() }
+        closer.execute { running?.close(); extra.forEach { it.close() }; current?.close(); assistantPeer?.close() }
         closer.shutdown()
     }
 }

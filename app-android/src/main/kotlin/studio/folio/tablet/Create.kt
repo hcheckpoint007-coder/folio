@@ -1,6 +1,5 @@
 package studio.folio.tablet
 
-import android.animation.ValueAnimator
 import android.app.Dialog
 import android.graphics.Canvas
 import android.graphics.Color
@@ -20,16 +19,17 @@ import folio.Doc
 import folio.Kind
 import folio.Revision
 
-internal fun MainActivity.surfacePanel(root: View, floating: Boolean): Dialog {
+internal fun MainActivity.surfacePanel(root: View, floating: Boolean): Full {
     val theme = if (settings.night) android.R.style.Theme_Material_NoActionBar else android.R.style.Theme_Material_Light_NoActionBar
-    return Dialog(this, theme).apply {
+    return Full(this, theme).apply {
         requestWindowFeature(Window.FEATURE_NO_TITLE)
         val window = requireNotNull(window)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.setBackgroundDrawable((if (floating) Color.TRANSPARENT else colors.desk).toDrawable())
         window.setLayout(FILL, FILL)
-        window.setDimAmount(if (floating) .16f else 0f)
-        if (floating) window.setWindowAnimations(0)
+        window.setDimAmount(0f)
+        window.setFormat(android.graphics.PixelFormat.TRANSLUCENT)
+        window.setWindowAnimations(0)
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val pad = if (floating) dp(12) else 0
             val i = insets.getInsets(WindowInsetsCompat.Type.systemBars() or
@@ -38,9 +38,15 @@ internal fun MainActivity.surfacePanel(root: View, floating: Boolean): Dialog {
             WindowInsetsCompat.CONSUMED
         }
         setContentView(root)
+        // The panel's own colour shows behind the navigation buttons, without the grey band Android adds.
+        window.isNavigationBarContrastEnforced = false
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+        @Suppress("DEPRECATION") run { window.navigationBarColor = Color.TRANSPARENT; window.statusBarColor = Color.TRANSPARENT }
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = !settings.night
             isAppearanceLightNavigationBars = !settings.night
+            // Over a page without a status bar this window has none either. Otherwise it would come down with this window and push the page away under it.
+            if (!textMode) { systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE; hide(WindowInsetsCompat.Type.statusBars()) }
         }
         setOnKeyListener { _, key, event ->
             if (key != KeyEvent.KEYCODE_ESCAPE) false
@@ -66,6 +72,8 @@ internal fun MainActivity.blankNote(value: Doc = Doc(title = "Quick note")): Rev
 internal fun MainActivity.keepDraft() {
     if (prefs.getString(DRAFT_KEY, null) == doc.id) prefs.edit { remove(DRAFT_KEY) }
 }
+/** A new document of a chosen kind, opened at once. */
+internal fun MainActivity.startFrom(value: Doc) = startDocument(value)
 private const val DRAFT_KEY = "draft.untouched"
 
 internal fun MainActivity.quickCreate() {
@@ -130,9 +138,8 @@ private fun MainActivity.chooser(anchor: View, settingsOnly: Boolean) {
     val popup = surfacePanel(root, true)
     val box = column()
     val sheet = ScrollView(this).apply {
-        background = round(colors.surface, 24)
-        elevation = dp(12).toFloat()
-        clipToOutline = true
+        setBackgroundColor(colors.surface)
+        elevation = dp(10).toFloat()
         isClickable = true
         addView(box)
     }
@@ -140,18 +147,13 @@ private fun MainActivity.chooser(anchor: View, settingsOnly: Boolean) {
     val project = field("Project", source.project)
     val notebook = field("Notebook")
     val name = field("Title")
-    val local = CheckBox(this).apply {
-        setText(R.string.keep_here)
-        setTextColor(colors.ink)
-        minHeight = dp(48)
-        isChecked = source.localOnly
-    }
+    val local = switch(getString(R.string.keep_here), source.localOnly)
     val details = column().apply {
         for (v in listOf(name, project, notebook)) {
             mount(label(v.hint.toString(), 12, colors.soft).apply { identifyField(v) })
             mount(v, FILL)
         }
-        mount(local)
+        mount(local, FILL)
         visibility = View.GONE
     }
     fun createNote(kind: Kind, paper: PenSettings? = null) {
@@ -201,19 +203,15 @@ private fun MainActivity.chooser(anchor: View, settingsOnly: Boolean) {
                 }, FILL)
                 entry.describeButton(kind.caption)
                 entry.clickable { createNote(kind) }
-                entry.setOnHoverListener { _, event ->
-                    if (ValueAnimator.areAnimatorsEnabled()) {
-                        val hover = event.actionMasked != MotionEvent.ACTION_HOVER_EXIT
-                        art.animate().translationY(if (hover) -dp(4).toFloat() else 0f).setDuration(110).start()
-                    }
-                    false
-                }
+                val lift = Moving(art, folio.motion.Role.PRESS, .1) { art.translationY = it.toFloat() }
+                entry.setOnHoverListener { _, event -> lift.to(if (event.actionMasked != MotionEvent.ACTION_HOVER_EXIT) -dp(4).toDouble() else 0.0); false }
                 strip.mount(entry, 0, WRAP, 1f)
             }
             box.mount(strip, FILL)
         }
         box.mount(View(this).apply { setBackgroundColor(colors.rule) }, FILL, 1)
         val actions = if (compact) column() else row()
+        actions.mount(button("Research templates") { popup.dismiss(); researchTemplates() })
         actions.mount(button("Paper and layout") {
             box.removeAllViews()
             sheet.scrollTo(0, 0)
@@ -245,13 +243,8 @@ private fun MainActivity.chooser(anchor: View, settingsOnly: Boolean) {
         if (next > 0 && sheet.layoutParams.width != next) sheet.layoutParams = sheet.layoutParams.apply { width = next }
     }
     root.setOnClickListener { popup.cancel() }
+    popup.piece = sheet; popup.origin = anchor
     popup.show()
-    if (ValueAnimator.areAnimatorsEnabled()) {
-        sheet.alpha = 0f
-        sheet.scaleX = .94f
-        sheet.scaleY = .94f
-        sheet.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).start()
-    }
 }
 
 private fun MainActivity.templates(box: LinearLayout, back: () -> Unit, settingsOnly: Boolean = false, start: (Kind, PenSettings) -> Unit) {

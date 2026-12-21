@@ -88,13 +88,17 @@ internal class LocalLink(
         pausedMarker.delete()
         try { start() } catch (_: java.net.BindException) { throw Refused("Another app is using port $port. Quit the other Folio and try again.") }
         val p = pairing!!
-        if (p.paired()) throw Refused("Revoke the existing tablet before pairing another.")
+        // Another device can be added at any time: each gets its own credential.
         val value = try { Endpoint(address, host!!.port, fingerprint(identity!!.certificate), p.invite()).encode() }
             catch (_: Exception) { stop(); throw Refused("Enter this Mac's local IPv4 address.") }
         invitation = value
         status = "Invitation ready. It works once and expires in five minutes."
         io.schedule({ synchronized(this) {
-            if (p === pairing && p.expire()) { stop(); invitation = null; status = "The invitation expired. Create another to pair." }
+            if (p === pairing && p.expire()) {
+                // Keep listening for devices that are already paired.
+                if (!p.paired()) stop()
+                invitation = null; status = "The invitation expired. Create another to pair."
+            }
         }; changed(0) }, 5, TimeUnit.MINUTES)
     }
 
@@ -116,14 +120,34 @@ internal class LocalLink(
     /** Asks a listening tablet to sync now. Nothing happens when none is listening. */
     @Synchronized fun nudge() { host?.nudge() }
 
+    /** The paired devices, oldest first. Empty before the pairing has been read. */
+    @Synchronized fun devices(): List<PairedDevice> = pairing?.devices().orEmpty()
+    /** The store names whose deliveries make up this Mac's sync status. */
+    @Synchronized fun peers(): List<String> = pairing?.devices()?.map { it.peer } ?: if (marker.isFile) listOf(TABLET) else emptyList()
+
+    /** Revokes one device. The others stay paired and keep syncing. */
+    @Synchronized fun revoke(id: String) {
+        val p = pairing ?: throw Refused("Start sharing first.")
+        val gone = p.revoke(id) ?: throw Refused("That device is no longer paired.")
+        // What was waiting for it would otherwise be counted as waiting for ever.
+        store.forgetPeer(gone.peer)
+        host?.nudge()
+        if (!p.paired()) revoke() else status = "${gone.name} can no longer connect. Other devices stay paired."
+    }
+    @Synchronized fun rename(id: String, name: String) {
+        val p = pairing ?: throw Refused("Start sharing first.")
+        if (!p.rename(id, name)) throw Refused("That device is no longer paired.")
+    }
+
     @Synchronized fun revoke() {
         stop()
+        val peers = peers()
         if (pairing != null) pairing?.revoke() else if (marker.exists()) { vault.read(delete = true); marker.delete() }
         pairing = null; identity = null; invitation = null
         pausedMarker.delete()
-        // What was waiting for this tablet would otherwise be counted as waiting for ever.
-        store.forgetPeer(TABLET)
-        status = "Off. The tablet can no longer connect."
+        // What was waiting for these devices would otherwise be counted as waiting for ever.
+        for (peer in peers + TABLET) store.forgetPeer(peer)
+        status = "Off. No device can connect."
     }
     private fun stop() { host?.let { it.onListeners = null; it.close() }; host = null }
     fun addresses(): List<String> = NetworkInterface.getNetworkInterfaces().toList().sortedBy { it.name != "en0" }

@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
     private(set) lazy var sidebar = SidebarController(library: library, workspace: self)
     private(set) lazy var list = NotesListController(library: library, workspace: self)
     private(set) lazy var area = DocumentArea(library: library, workspace: self)
+    private(set) lazy var rooms = RoomsController(area: area, workspace: self)
     let inspector: InspectorModel
     private var sidebarItem: NSSplitViewItem!, listItem: NSSplitViewItem!, areaItem: NSSplitViewItem!, inspectorItem: NSSplitViewItem!
     private weak var searchItem: NSSearchToolbarItem?
@@ -35,8 +36,8 @@ import UniformTypeIdentifiers
         super.viewDidLoad()
         sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar); sidebarItem.minimumThickness = 190; sidebarItem.maximumThickness = 300
         listItem = NSSplitViewItem(contentListWithViewController: list); listItem.minimumThickness = 240; listItem.maximumThickness = 420; listItem.canCollapse = true; listItem.holdingPriority = .init(255)
-        areaItem = NSSplitViewItem(viewController: area); areaItem.minimumThickness = 400
-        inspectorItem = NSSplitViewItem(inspectorWithViewController: NSHostingController(rootView: InspectorView(model: inspector))); inspectorItem.minimumThickness = 270; inspectorItem.maximumThickness = 380; inspectorItem.isCollapsed = true; inspectorItem.canCollapse = true
+        areaItem = NSSplitViewItem(viewController: rooms); areaItem.minimumThickness = 400
+        inspectorItem = NSSplitViewItem(inspectorWithViewController: NSHostingController(rootView: InspectorView(model: inspector).tint(.folioAccent))); inspectorItem.minimumThickness = 290; inspectorItem.maximumThickness = 480; inspectorItem.isCollapsed = true; inspectorItem.canCollapse = true
         splitViewItems = [sidebarItem, listItem, areaItem, inspectorItem]
         NotificationCenter.default.addObserver(self, selector: #selector(libraryMoved), name: .libraryChanged, object: library)
         NotificationCenter.default.addObserver(self, selector: #selector(syncMoved), name: .syncChanged, object: library)
@@ -53,7 +54,7 @@ import UniformTypeIdentifiers
             let d = Preferences.store
             let side = min(300, max(190, d.object(forKey: "sidebarWidth") as? Double ?? 222)), list = min(420, max(240, d.object(forKey: "listWidth") as? Double ?? 296))
             splitView.setPosition(side, ofDividerAt: 0); splitView.setPosition(side + list + splitView.dividerThickness, ofDividerAt: 1)
-            if let w = d.object(forKey: "inspectorWidth") as? Double, !inspectorItem.isCollapsed { splitView.setPosition(view.bounds.width - min(380, max(270, w)), ofDividerAt: 2) }
+            if let w = d.object(forKey: "inspectorWidth") as? Double, !inspectorItem.isCollapsed { splitView.setPosition(view.bounds.width - min(480, max(290, w)), ofDividerAt: 2) }
             sized = true
             if self.list.showsGallery { arrangeGallery() }
         }
@@ -66,33 +67,38 @@ import UniformTypeIdentifiers
         let d = Preferences.store
         if !sidebarItem.isCollapsed, sidebar.view.frame.width >= 190 { d.set(Double(sidebar.view.frame.width), forKey: "sidebarWidth") }
         if !listItem.isCollapsed, !list.showsGallery, list.view.frame.width >= 240 { d.set(Double(list.view.frame.width), forKey: "listWidth") }
-        if !inspectorItem.isCollapsed, let v = inspectorItem.viewController.view as NSView?, v.frame.width >= 270 { d.set(Double(v.frame.width), forKey: "inspectorWidth") }
+        if !inspectorItem.isCollapsed, let v = inspectorItem.viewController.view as NSView?, v.frame.width >= 290 { d.set(Double(v.frame.width), forKey: "inspectorWidth") }
     }
     /// When the window cannot hold every column beside a usable page, columns step aside instead of being squeezed:
     /// the inspector first, then the sidebar, then the notes list. A column the person just opened stays, and the
     /// others make room for it. Each one returns by itself when there is space again.
     private var fitting = false
+    /// How many pages the document area shows side by side. Each needs the room one page would.
+    private var panes: CGFloat = 1
+    func panesChanged(_ count: Int) { let n = CGFloat(count); if n != panes { panes = n; fit() } }
     private func fit(keeping kept: NSSplitViewItem? = nil) {
         guard focused == nil, !fitting, let width = view.window?.contentLayoutRect.width, width > 0 else { return }
         fitting = true; defer { fitting = false }
         let d = Preferences.store
         func wanted(_ key: String, _ standard: Double, _ low: Double, _ high: Double) -> CGFloat { CGFloat(min(high, max(low, d.object(forKey: key) as? Double ?? standard))) }
         // name, column, the width it takes, and the narrowest page it may leave.
-        var columns: [(String, NSSplitViewItem, CGFloat, CGFloat)] = [("inspector", inspectorItem, wanted("inspectorWidth", 300, 270, 380), 440),
-            ("sidebar", sidebarItem, wanted("sidebarWidth", 222, 190, 300), 440), ("list", listItem, wanted("listWidth", 296, 240, 420), 400)]
+        // Beside a second page, each page may go to 410 points before a column steps aside.
+        let least: (CGFloat) -> CGFloat = { [panes] one in panes > 1 ? 410 * panes : one }
+        var columns: [(String, NSSplitViewItem, CGFloat, CGFloat)] = [("inspector", inspectorItem, wanted("inspectorWidth", 340, 290, 480), least(440)),
+            ("sidebar", sidebarItem, wanted("sidebarWidth", 222, 190, 300), least(440)), ("list", listItem, wanted("listWidth", 296, 240, 420), least(400))]
         // In the gallery the notes column is the page, or is put away while one note is read.
         let side = columns[1].2, listWidth = columns[2].2
         if list.showsGallery { columns.removeLast() }
         func page() -> CGFloat { width - columns.reduce(0) { $0 + ($1.1.isCollapsed ? 0 : $1.2) } }
         for (name, item, _, least) in columns where !item.isCollapsed && item !== kept && page() < least { item.isCollapsed = true; yielded.insert(name) }
         for (name, item, takes, least) in columns.reversed() where yielded.contains(name) && item.isCollapsed && page() - takes >= least + 24 { yielded.remove(name); item.isCollapsed = false }
-        if !list.showsGallery, !listItem.isCollapsed || !sidebarItem.isCollapsed { regain(side, listWidth) }
+        if !list.showsGallery, !listItem.isCollapsed || !sidebarItem.isCollapsed { regain(side, listWidth, page: least(440)) }
     }
     /// A column that was pressed narrower by the window goes back to the width that was chosen for it.
-    private func regain(_ side: CGFloat, _ list: CGFloat) {
+    private func regain(_ side: CGFloat, _ list: CGFloat, page: CGFloat) {
         guard sized else { return }
         let sideNow = sidebarItem.isCollapsed ? 0 : sidebar.view.frame.width, listNow = listItem.isCollapsed ? 0 : self.list.view.frame.width
-        let spare = area.view.frame.width - 440
+        let spare = area.view.frame.width - page
         guard spare > 1 else { return }
         if !sidebarItem.isCollapsed, side - sideNow > 1 { splitView.setPosition(sideNow + min(side - sideNow, spare), ofDividerAt: 0) }
         else if !listItem.isCollapsed, list - listNow > 1 { splitView.setPosition((sidebarItem.isCollapsed ? 0 : sideNow + splitView.dividerThickness) + listNow + min(list - listNow, spare), ofDividerAt: 1) }
@@ -123,7 +129,7 @@ import UniformTypeIdentifiers
         guard let w = view.window, w.isVisible, !w.styleMask.contains(.fullScreen), App.shared.front === self || App.shared.front == nil else { return }
         Preferences.store.set(w.frameDescriptor, forKey: "windowFrame")
     }
-    func windowWillClose(_ notification: Notification) { keepFrame(); opening?.cancel(); area.release(); App.shared.closed(self) }
+    func windowWillClose(_ notification: Notification) { rememberPlace(); keepFrame(); opening?.cancel(); area.release(); App.shared.closed(self) }
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { (window.firstResponder as? WritingView).flatMap { _ in area.activeEditor?.session.undo } ?? App.shared.undo }
     func window(_ window: NSWindow, willPositionSheet sheet: NSWindow, using rect: NSRect) -> NSRect { rect }
 
@@ -171,6 +177,7 @@ import UniformTypeIdentifiers
         title()
     }
     func select(_ ids: [String], at target: Destination?) {
+        rememberPlace()
         selection = ids
         opening?.cancel()
         guard ids.count == 1, let id = ids.first else { area.showNothing(ids.count); inspector.show(nil); refreshToolbar(); return }
@@ -181,8 +188,29 @@ import UniformTypeIdentifiers
             catch { if !Task.isCancelled { present(error) } }
         }
     }
+    /// Keeps where work in this project is, on this Mac only, before another note takes its place.
+    func rememberPlace() { if let place = area.resumePlace(), let project = session?.document.project { ResumePlace.keep(place, for: project) } }
+    /// Opens a project where it was left: the note, what was beside it, page, zoom and caret.
+    func resume(_ project: String, _ place: ResumePlace) {
+        opening?.cancel()
+        perform { [self] in
+            let s = try await library.session(place.main.note)
+            let beside = place.beside.flatMap { library[$0.note]?.deleted == false ? $0 : nil }
+            let second = if let beside { try await library.session(beside.note) } else { NoteSession?.none }
+            if scope != .project(project) { rememberPlace(); scope = .project(project); sidebar.select(scope); Preferences.store.set(try? JSONEncoder().encode(scope), forKey: "lastScope") }
+            if searching { searchItem?.searchField.stringValue = ""; list.find("") }
+            list.reload(); selection = [s.id]; list.select([s.id], scroll: true)
+            if list.showsGallery { arrangeGallery(reading: true) }
+            area.closeBeside()
+            open(s, at: place.main.destination(s))
+            if let second, let beside { area.showBeside(second, at: beside.destination(second)); refreshToolbar() }
+            area.apply(place)
+        }
+    }
     private func open(_ s: NoteSession, at target: Destination?) {
-        area.show(s, at: target); inspector.show(s); Preferences.store.set(s.id, forKey: "lastNote"); title(); refreshToolbar()
+        area.show(s, at: target); inspector.show(s); Preferences.store.set(s.id, forKey: "lastNote"); title(); refreshToolbar(); rooms.documentMoved()
+        // Going to a place in the note is something to see, so it is done where the note is.
+        if target != nil { go(.write) }
     }
     /// Opens a note from anywhere, changing the list only when it is not already showing it.
     func open(_ id: String, at target: Destination? = nil) {
@@ -222,6 +250,8 @@ import UniformTypeIdentifiers
         view.window?.toolbar?.validateVisibleItems()
         modeControl?.selectedSegment = area.mode == .text ? 0 : area.mode == .pages ? 1 : 2
         modeControl?.isEnabled = area.canChangeMode
+        // What sets text has nothing to set in the other two workspaces, so it steps aside there.
+        if #available(macOS 15, *) { for i in view.window?.toolbar?.items ?? [] where [Item.mode, Item.format, Item.task, Item.insert, Item.highlight].contains(i.itemIdentifier) { i.isHidden = rooms.room != .write } }
     }
 
     func perform(_ work: @escaping () async throws -> Void) { Task { do { try await work() } catch is CancellationError {} catch { present(error) } } }
@@ -236,16 +266,22 @@ import UniformTypeIdentifiers
         window.setContentSize(NSSize(width: 1440, height: 868)); window.center()
         if App.shared.front == nil, let frame = Preferences.store.string(forKey: "windowFrame") { window.setFrame(from: frame) }
         window.tabbingMode = .automatic; window.tabbingIdentifier = "Folio"; window.delegate = self; window.isReleasedWhenClosed = false
-        let toolbar = NSToolbar(identifier: "FolioMain"); toolbar.delegate = self; toolbar.displayMode = .iconOnly; toolbar.allowsUserCustomization = true; toolbar.autosavesConfiguration = true; toolbar.centeredItemIdentifiers = []
+        let toolbar = NSToolbar(identifier: "FolioMain"); toolbar.delegate = self; toolbar.displayMode = .iconOnly; toolbar.allowsUserCustomization = true; toolbar.autosavesConfiguration = true; toolbar.centeredItemIdentifiers = [Item.room]
         window.toolbar = toolbar
+        // A toolbar that was arranged before there were workspaces gets the switch once. Whoever takes it out again keeps it out.
+        if !Preferences.store.bool(forKey: "toolbarHasRooms") { Preferences.store.set(true, forKey: "toolbarHasRooms"); if !toolbar.items.contains(where: { $0.itemIdentifier == Item.room }) { toolbar.insertItem(withItemIdentifier: Item.room, at: toolbar.items.firstIndex { $0.itemIdentifier == Item.sync } ?? toolbar.items.count) } }
         title()
         return window
     }
     private weak var modeControl: NSSegmentedControl?
+    private weak var roomControl: NSSegmentedControl?
+    /// One way for the toolbar, the menu and everything else that leads somewhere.
+    func go(_ r: Room) { rooms.go(r); roomControl?.selectedSegment = r.index; refreshToolbar() }
+    @objc func changeRoom(_ sender: Any?) { let n = (sender as? NSSegmentedControl)?.selectedSegment ?? (sender as? NSMenuItem)?.tag ?? 0; go(Room.allCases[min(2, max(0, n))]) }
     private weak var syncItem: SyncToolbarItem?
-    private enum Item { static let sync = id("sync"), new = id("new"), view = id("view"), format = id("format"), task = id("task"), insert = id("insert"), mode = id("mode"), ask = id("ask"), share = id("share"), search = id("search"), divider = id("divider"), highlight = id("highlight")
+    private enum Item { static let room = id("room"), sync = id("sync"), new = id("new"), view = id("view"), format = id("format"), task = id("task"), insert = id("insert"), mode = id("mode"), ask = id("ask"), share = id("share"), search = id("search"), divider = id("divider"), highlight = id("highlight")
         static func id(_ s: String) -> NSToolbarItem.Identifier { .init("studio.folio." + s) } }
-    func toolbarDefaultItemIdentifiers(_ t: NSToolbar) -> [NSToolbarItem.Identifier] { [.toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, Item.view, Item.new, Item.divider, Item.mode, Item.format, Item.task, Item.insert, Item.highlight, .flexibleSpace, Item.sync, Item.ask, Item.share, Item.search, .inspectorTrackingSeparator, .flexibleSpace, .toggleInspector] }
+    func toolbarDefaultItemIdentifiers(_ t: NSToolbar) -> [NSToolbarItem.Identifier] { [.toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, Item.view, Item.new, Item.divider, Item.mode, Item.format, Item.task, Item.insert, Item.highlight, .flexibleSpace, Item.room, .flexibleSpace, Item.sync, Item.ask, Item.share, Item.search, .inspectorTrackingSeparator, .flexibleSpace, .toggleInspector] }
     func toolbarAllowedItemIdentifiers(_ t: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(t) + [.space, .print] }
     func toolbar(_ t: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar: Bool) -> NSToolbarItem? {
         func button(_ label: String, _ symbol: String, _ action: Selector, _ tip: String) -> NSToolbarItem {
@@ -256,6 +292,10 @@ import UniformTypeIdentifiers
         }
         switch id {
         case Item.divider: return NSTrackingSeparatorToolbarItem(identifier: id, splitView: splitView, dividerIndex: 1)
+        case Item.room:
+            let c = NSSegmentedControl(labels: Room.allCases.map(\.rawValue), trackingMode: .selectOne, target: self, action: #selector(changeRoom(_:))); c.segmentDistribution = .fillEqually; c.selectedSegment = rooms.room.index; c.setAccessibilityLabel("Workspace")
+            for (i, tip) in ["Your pages and drafts", "Questions and the passages that answer them", "What this note is tied to, and its past"].enumerated() { c.setToolTip(tip, forSegment: i); c.setWidth(86, forSegment: i) }
+            let i = NSToolbarItem(itemIdentifier: id); i.label = "Workspace"; i.paletteLabel = "Workspace"; i.view = c; i.visibilityPriority = .high; roomControl = c; return i
         case Item.sync: let i = SyncToolbarItem(itemIdentifier: id); i.show(library.sync); syncItem = i; return i
         case Item.new: return button("New Note", "square.and.pencil", #selector(newNote(_:)), "New Note")
         case Item.view:
@@ -269,7 +309,7 @@ import UniformTypeIdentifiers
         case Item.task: return button("Checklist", "checklist", #selector(WritingView.toggleTaskStyle(_:)), "Make a Checklist").responder()
         case Item.insert: return menu("Insert", "plus", "Insert a link, citation, table or formula", MainMenu.insertions())
         case Item.highlight: let i = button("Highlight", "highlighter", #selector(highlightSelection(_:)), "Highlight Selected Text, or Click to Keep Highlighting"); highlightItem = i; return i
-        case Item.ask: return button("Ask", "sparkles", #selector(askAboutSelection(_:)), "Ask About the Selection")
+        case Item.ask: return button("Ask", "text.quote", #selector(askAboutSelection(_:)), "Ask About the Selection")
         case Item.share: let i = NSSharingServicePickerToolbarItem(itemIdentifier: id); i.label = "Share"; i.toolTip = "Share"; i.delegate = self; return i
         case Item.search: let i = NSSearchToolbarItem(itemIdentifier: id); i.searchField.placeholderString = "Search"; i.searchField.delegate = self; i.searchField.setAccessibilityLabel("Search library"); i.preferredWidthForSearchField = 190; i.resignsFirstResponderWithCancel = true; searchItem = i; return i
         default: return nil
@@ -311,7 +351,10 @@ import UniformTypeIdentifiers
     }
     override func toggleSidebar(_ sender: Any?) { yielded.remove("sidebar"); super.toggleSidebar(sender); fit(keeping: sidebarItem.isCollapsed ? nil : sidebarItem) }
     @objc func newProject(_ sender: Any?) { sidebar.newProject(sender) }
-    func showInspector(_ tab: InspectorModel.Tab) { inspector.tab = tab; yielded.remove("inspector"); if inspectorItem.isCollapsed { moving(inspectorItem).isCollapsed = false }; fit(keeping: inspectorItem); DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [inspector] in inspector.refresh() } }
+    func showInspector(_ tab: InspectorModel.Tab) { inspector.tab = tab; yielded.remove("inspector"); if inspectorItem.isCollapsed { moving(inspectorItem).isCollapsed = false }; fit(keeping: inspectorItem)
+        // Two columns of numbers and a passage need more room than a list does.
+        if tab == .evidence { DispatchQueue.main.async { [self] in if !inspectorItem.isCollapsed, inspectorItem.viewController.view.frame.width < 352 { splitView.setPosition(splitView.bounds.width - 352, ofDividerAt: 2) } } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [inspector] in inspector.refresh() } }
     var inspectorShown: Bool { !inspectorItem.isCollapsed }
     @objc func toggleFocus(_ sender: Any?) {
         // Hold the sentence being written where it is while the columns around it move.
@@ -386,7 +429,7 @@ import UniformTypeIdentifiers
         case #selector(toggleQueue(_:)): title(live && notes.allSatisfy(\.queued) ? "Remove from Reading Queue" : "Add to Reading Queue"); return live
         case #selector(toggleArchive(_:)): title(live && notes.allSatisfy(\.archived) ? "Move Out of Archive" : "Archive"); return live
         case #selector(duplicateNote(_:)), #selector(openInNewWindow(_:)), #selector(copyLink(_:)), #selector(showInfo(_:)), #selector(showHistory(_:)), #selector(saveVersion(_:)), #selector(rememberInProject(_:)), #selector(openBeside(_:)): return one != nil
-        case #selector(compareSources(_:)), #selector(showEvidenceBoard(_:)), #selector(showLinks(_:)): return ready && (one != nil || scope.project != nil)
+        case #selector(compareSources(_:)), #selector(showEvidenceBoard(_:)), #selector(showLinks(_:)), #selector(showEvidence(_:)): return ready && (one != nil || scope.project != nil)
         case #selector(exportMarkdown(_:)), #selector(exportDraft(_:)): return one != nil
         case #selector(exportPages(_:)): return one != nil && area.canChangeMode
         case #selector(exportAnnotated(_:)), #selector(exportBibTeX(_:)), #selector(exportCSL(_:)): return one?.kind == .pdf

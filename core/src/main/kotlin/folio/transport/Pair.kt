@@ -25,6 +25,10 @@ private const val NOTICE = 1
 /** The names a store keeps its paired devices under. */
 const val TABLET = "tablet"
 const val MAC = "mac"
+/** The tablet's store name for an additional Mac. The first Mac it pairs with is [MAC]. */
+fun macPeer(pin: String) = "$MAC:${pin.take(16)}"
+/** Paired devices that may keep a live-update connection open at once. */
+internal const val MAX_LISTENERS = 8
 private const val MAX_ITEMS = 1_000_000
 // Above this many unconfirmed changes the two devices compare everything they hold instead.
 private const val QUICK_LIMIT = 20_000
@@ -72,12 +76,41 @@ class Endpoint(val host: String, val port: Int, val pin: String, val credential:
     }
 }
 
-class Pairing(private val save: (String?) -> Unit, existing: String? = null, private val now: () -> Long = System::nanoTime) {
+/**
+ * One paired installation: its own credential, its own name and its own record of what it has
+ * received. The id is random and says nothing about the device; the name is only a label the person
+ * can change.
+ */
+class PairedDevice internal constructor(val id: String, val name: String, internal val credential: String, val since: Long) {
+    /** The store's name for this device: deliveries and receipts are kept per device under it. */
+    val peer: String get() = if (id == LEGACY_DEVICE) TABLET else "$TABLET:$id"
+}
+
+/** A pairing made before devices had ids keeps the peer name its deliveries were recorded under. */
+const val LEGACY_DEVICE = "first"
+private const val DEVICES_FORMAT = "folio-devices-2"
+
+/** A label for a device: printable, one line, short. Never a way to tell devices apart. */
+fun deviceName(raw: String?): String =
+    raw.orEmpty().map { if (it.isISOControl() || it == '\t') ' ' else it }.joinToString("").trim().take(40).ifEmpty { "Tablet" }
+
+/**
+ * The Mac's list of paired devices. Each device has its own credential, made when it accepted an
+ * invitation; any number may be paired, and one can be revoked or renamed without touching the
+ * others. An invitation is single use and lasts five minutes. A record written by an earlier release
+ * (one bare credential) becomes the device [LEGACY_DEVICE], so what it was owed is still known.
+ */
+class Pairing(
+    private val save: (String?) -> Unit,
+    existing: String? = null,
+    private val now: () -> Long = System::nanoTime,
+    private val clock: () -> Long = System::currentTimeMillis
+) {
     private var pending: String? = null
     private var issued = 0L
-    private var current: String? = existing
+    private val devices = decode(existing)
+
     @Synchronized fun invite(): String {
-        check(current == null)
         issued = now()
         return secret().also { pending = it }
     }
@@ -86,20 +119,70 @@ class Pairing(private val save: (String?) -> Unit, existing: String? = null, pri
         pending = null
         return true
     }
-    @Synchronized fun exchange(token: String): String? {
+    /** Accepts an invitation once. Returns the new device's credential, or null. */
+    @Synchronized fun exchange(token: String, name: String? = null): String? = accept(token, name)?.credential
+
+    @Synchronized fun accept(token: String, name: String? = null): PairedDevice? {
         if (now() - issued !in 0 until TimeUnit.MINUTES.toNanos(5) || !matches(pending, token)) return null
-        val next = secret()
-        save(next)
+        // The first device keeps the name a single tablet always had, so a one-tablet setup is unchanged.
+        val device = PairedDevice(if (devices.isEmpty()) LEGACY_DEVICE else newId(), deviceName(name), secret(), clock())
+        devices.add(device)
+        save(encode())
         pending = null
-        current = next
-        return next
+        return device
     }
-    @Synchronized fun authorized(token: String) = matches(current, token)
-    @Synchronized fun paired() = current != null
+    @Synchronized fun device(token: String): PairedDevice? = devices.firstOrNull { matches(it.credential, token) }
+    @Synchronized fun authorized(token: String) = device(token) != null
+    @Synchronized fun paired() = devices.isNotEmpty()
+    @Synchronized fun devices(): List<PairedDevice> = devices.toList()
+    @Synchronized fun rename(id: String, name: String): Boolean {
+        val i = devices.indexOfFirst { it.id == id }
+        if (i < 0) return false
+        devices[i] = devices[i].let { PairedDevice(it.id, deviceName(name), it.credential, it.since) }
+        save(encode())
+        return true
+    }
+    /** Revokes one device. The others stay paired. Returns it, so its deliveries can be forgotten. */
+    @Synchronized fun revoke(id: String): PairedDevice? {
+        val i = devices.indexOfFirst { it.id == id }
+        if (i < 0) return null
+        val gone = devices.removeAt(i)
+        save(if (devices.isEmpty()) null else encode())
+        return gone
+    }
+    /** Revokes every device and any open invitation. */
     @Synchronized fun revoke() {
         save(null)
-        current = null
+        devices.clear()
         pending = null
+    }
+
+    private fun newId(): String {
+        while (true) {
+            val id = secret().filter { it.isLetterOrDigit() }.take(10).lowercase()
+            if (id.length == 10 && devices.none { it.id == id }) return id
+        }
+    }
+    // One line, so it can sit where a single credential used to: "folio-devices-2;id,name,credential,since;...".
+    // Names are base64url, so no separator can appear inside one.
+    private fun encode() = buildString {
+        append(DEVICES_FORMAT)
+        for (d in devices) {
+            append(';').append(d.id).append(',').append(encode(d.name.toByteArray()))
+                .append(',').append(d.credential).append(',').append(d.since)
+        }
+    }
+    private fun decode(raw: String?): MutableList<PairedDevice> {
+        if (raw.isNullOrBlank()) return mutableListOf()
+        // An earlier release stored the one credential on its own.
+        if (alphabet.matches(raw.trim())) return mutableListOf(PairedDevice(LEGACY_DEVICE, "Tablet", raw.trim(), 0))
+        val parts = raw.trim().split(';')
+        require(parts.first() == DEVICES_FORMAT) { "Unknown pairing record" }
+        return parts.drop(1).filter { it.isNotBlank() }.mapTo(mutableListOf()) { entry ->
+            val (id, name, credential, since) = entry.split(',').also { require(it.size == 4) }
+            require(alphabet.matches(credential) && Regex("[a-z0-9]{1,16}").matches(id))
+            PairedDevice(id, deviceName(String(Base64.getUrlDecoder().decode(name))), credential, since.toLongOrNull() ?: 0)
+        }
     }
 }
 
@@ -195,9 +278,9 @@ private class Wire(socket: Socket) {
         out.writeInt(0)
         out.flush()
     }
-    fun pull(store: Store): Int {
+    fun pull(store: Store, from: String? = null): Int {
         val frame = FramesIn(input)
-        val count = store.importArchive(frame, sync = true)
+        val count = store.importArchive(frame, sync = true, from = from)
         require(frame.read() < 0)
         return count
     }
@@ -217,7 +300,7 @@ class Host(
         .apply { enabledProtocols = arrayOf("TLSv1.3") }
     val port: Int get() = server.localPort
     private val active = ConcurrentHashMap.newKeySet<Socket>()
-    private val pool = ThreadPoolExecutor(2, 2, 10, TimeUnit.SECONDS, SynchronousQueue(), ThreadFactory {
+    private val pool = ThreadPoolExecutor(4, 4, 10, TimeUnit.SECONDS, SynchronousQueue(), ThreadFactory {
         Thread(it, "Folio peer").apply { isDaemon = true }
     })
     // A paired device keeps one quiet connection open. A byte on it says "there is something new":
@@ -225,6 +308,8 @@ class Host(
     private class Watcher(val socket: SSLSocket, val out: DataOutputStream, val token: String)
     private val watchers = CopyOnWriteArrayList<Watcher>()
     private val subscription = store.onLocalChange { runCatching { deadlines.execute { signal(NOTICE) } } }
+    /** What one device sent has to go on to the others. The sender has it already. */
+    private val relayed = store.onRelayed { from -> runCatching { deadlines.execute { signal(NOTICE, except = from) } } }
     private val heartbeat = deadlines.scheduleWithFixedDelay({ signal(0) }, Patience.heartbeat, Patience.heartbeat, TimeUnit.MILLISECONDS)
     /** How many paired devices are listening for changes right now. */
     val listening: Int get() = watchers.size
@@ -238,8 +323,9 @@ class Host(
         active.remove(w.socket); runCatching { w.socket.close() }
         if (was) told()
     }
-    private fun signal(code: Int) {
+    private fun signal(code: Int, except: String? = null) {
         for (w in watchers) {
+            if (except != null && pairing.device(w.token)?.peer == except) continue
             try {
                 check(pairing.authorized(w.token) && !server.isClosed)
                 synchronized(w) { w.out.writeByte(code); w.out.flush() }
@@ -249,8 +335,10 @@ class Host(
     private fun watch(socket: SSLSocket, token: String, wire: Wire) {
         socket.soTimeout = 0
         val w = Watcher(socket, wire.out, token)
+        // One listening connection per paired device: a newer one from the same device replaces the old.
+        watchers.filter { it.token == token }.forEach(::drop)
         watchers.add(w)
-        while (watchers.size > 2) drop(watchers.first())
+        while (watchers.size > MAX_LISTENERS) drop(watchers.first())
         told()
         kotlin.concurrent.thread(isDaemon = true, name = "Folio watch") {
             // The device never writes here. Reading only notices that it has gone.
@@ -259,7 +347,7 @@ class Host(
         }
     }
     init {
-        if (pairing.paired()) store.registerPeer(TABLET)
+        for (d in pairing.devices()) store.registerPeer(d.peer)
         kotlin.concurrent.thread(isDaemon = true, name = "Folio listener") {
             while (!server.isClosed) {
                 val socket = try { server.accept() as SSLSocket } catch (_: IOException) { break }
@@ -300,15 +388,19 @@ class Host(
         val command = input.readUnsignedByte()
         val token = input.readUTF()
         if (command == PAIR) {
-            val next = pairing.exchange(token)
-            out.writeBoolean(next != null)
-            if (next != null) out.writeUTF(next)
+            // A current tablet names itself; an older one sends only the invitation.
+            val name = if (modern) runCatching { input.readUTF() }.getOrNull() else null
+            val device = pairing.accept(token, name)
+            out.writeBoolean(device != null)
+            if (device != null) out.writeUTF(device.credential)
             out.flush()
-            if (next != null) { store.registerPeer(TABLET); changed(0) }
+            if (device != null) { store.registerPeer(device.peer); changed(0) }
             return false
         }
+        // Which paired device this is decides whose deliveries and receipts this exchange touches.
+        val device = pairing.device(token)
         val allowed = (command == SYNC || command == WATCH && modern ||
-            command == ASK && (allowLocalInference || cloudApproval != null)) && pairing.authorized(token)
+            command == ASK && (allowLocalInference || cloudApproval != null)) && device != null
         out.writeBoolean(allowed)
         out.flush()
         if (!allowed) return false
@@ -353,49 +445,50 @@ class Host(
             } finally { inference.release() }
             return false
         }
+        val peer = requireNotNull(device).peer
         if (modern) {
             val epoch = store.privacyEpoch
             // A pairing saved just before a stop may not have been followed by this.
-            if (store.peerState(TABLET) == null) store.registerPeer(TABLET)
-            val (brief, before) = store.snapshot(TABLET)
-            val state = store.peerState(TABLET)
+            if (store.peerState(peer) == null) store.registerPeer(peer)
+            val (brief, before) = store.snapshot(peer)
+            val state = store.peerState(peer)
             val digest = brief.digest()
             val theirDigest = ByteArray(32).also(input::readFully)
             out.write(digest); out.flush()
             if (theirDigest.contentEquals(digest)) {
-                store.confirm(TABLET, before.ids, 0)
-                store.flag(COMPARE_ALL + TABLET, false)
+                store.confirm(peer, before.ids, 0)
+                store.flag(COMPARE_ALL + peer, false)
                 out.writeBoolean(true); out.flush(); changed(0); return false
             }
             // Usually each side names only what the other has not confirmed. Everything is compared after
             // a first pairing, when an exchange left the two unequal, or when a PDF has gone missing here.
             val quick = !brief.missing && before.entries.size <= QUICK_LIMIT && (state?.confirmed ?: 0) > 0 &&
-                !store.flag(COMPARE_ALL + TABLET)
+                !store.flag(COMPARE_ALL + peer)
             // Until this exchange ends with the two level, the next one compares everything. An exchange
             // that fails, for instance on a change whose earlier version the other side lost, is
             // therefore never repeated in the same way.
-            store.flag(COMPARE_ALL + TABLET, true)
+            store.flag(COMPARE_ALL + peer, true)
             out.writeByte(if (quick) 1 else 0); out.flush()
             val fast = input.readUnsignedByte() == 1
             require(!fast || quick)
             val theirs = wire.inventory()
             if (fast) wire.list(before.ids + brief.present + brief.partial) else PeerInventory(store).send(out)
             check(store.privacyEpoch == epoch) { "Privacy changed during sync. Retry." }
-            val received = wire.pull(store)
+            val received = wire.pull(store, peer)
             if (received != 0) changed(received)
             if (!pairing.authorized(token)) return false
             // Listed after the import, so a merge made a moment ago of the two sides travels now, and
             // before the export, so nothing saved later is counted as delivered.
-            val owed = store.owed(TABLET)
+            val owed = store.owed(peer)
             val sent = if (fast) owed.ids else PeerInventory(store).ids
             if (fast) wire.pushOwed(store, owed, theirs) else wire.push(store, theirs)
             // The device says when its import is durable, and what it then holds. Only then is a change
             // counted as received.
             check(input.readUnsignedByte() == 1)
             val theirLevel = ByteArray(36).also(input::readFully)
-            store.confirm(TABLET, sent, received)
+            store.confirm(peer, sent, received)
             val level = theirLevel.contentEquals(store.brief().level())
-            store.flag(COMPARE_ALL + TABLET, !level)
+            store.flag(COMPARE_ALL + peer, !level)
             out.writeBoolean(true); out.writeByte(if (level) 1 else 0); out.flush()
             if (received == 0) changed(0)
             return false
@@ -403,17 +496,17 @@ class Host(
         val snapshot = PeerInventory(store, legacy = true)
         val mine = snapshot.ids
         if (wire.sameInventory(snapshot)) {
-            store.confirm(TABLET, mine, 0)
+            store.confirm(peer, mine, 0)
             out.writeBoolean(true); out.flush(); changed(0); return false
         }
         val theirs = wire.inventory()
         snapshot.send(wire.out)
-        val received = if (theirs != mine) wire.pull(store) else 0
+        val received = if (theirs != mine) wire.pull(store, peer) else 0
         if (received != 0) changed(received)
         if (!pairing.authorized(token)) return false
         if (theirs != mine) wire.push(store, theirs, legacy = true)
         // An older device sends no receipt, so only what it listed itself is known to be there.
-        store.confirm(TABLET, mine intersect theirs, received)
+        store.confirm(peer, mine intersect theirs, received)
         out.writeBoolean(true)
         out.flush()
         if (received == 0) changed(0)
@@ -421,7 +514,7 @@ class Host(
     }
     override fun close() {
         heartbeat.cancel(false)
-        subscription.close()
+        subscription.close(); relayed.close()
         server.close()
         watchers.forEach(::drop)
         active.forEach { runCatching { it.close() } }
@@ -441,13 +534,17 @@ private class Pinned(private val pin: String) : X509TrustManager {
 /** The Mac runs a release from before page names. Ordinary notes still sync with it. */
 class OlderHost : IOException("The Mac runs an older Folio")
 
-class Peer(private val endpoint: Endpoint) : Closeable {
+/**
+ * The tablet's side of a link to one Mac. `peer` is the store's name for that Mac: deliveries and
+ * receipts are kept per Mac, so a tablet paired with two Macs keeps both up to date independently.
+ */
+class Peer(private val endpoint: Endpoint, private val peer: String = MAC) : Closeable {
     @Volatile private var socket: Socket? = null
     @Volatile private var closed = false
     /** Set by sync when the Mac only speaks the older protocol. */
     @Volatile var olderHost = false
         private set
-    private fun <T> connect(command: Int, magic: String = MAGIC, deadline: Boolean = true, body: (Wire) -> T): T {
+    private fun <T> connect(command: Int, magic: String = MAGIC, deadline: Boolean = true, extra: String? = null, body: (Wire) -> T): T {
         val context = SSLContext.getInstance("TLS")
         context.init(null, arrayOf(Pinned(endpoint.pin)), null)
         return (context.socketFactory.createSocket() as SSLSocket).use { client ->
@@ -463,6 +560,7 @@ class Peer(private val endpoint: Endpoint) : Closeable {
                 wire.out.writeUTF(magic)
                 wire.out.writeByte(command)
                 wire.out.writeUTF(endpoint.credential)
+                if (extra != null) wire.out.writeUTF(extra)
                 wire.out.flush()
                 // A release that does not know this protocol hangs up here without a word.
                 val allowed = try { wire.input.readBoolean() } catch (e: IOException) {
@@ -475,7 +573,15 @@ class Peer(private val endpoint: Endpoint) : Closeable {
             if (deadline) client.bounded(session) else session()
         }
     }
-    fun pair(): Endpoint = connect(PAIR, OLDER) { Endpoint(endpoint.host, endpoint.port, endpoint.pin, it.input.readUTF()) }
+    /** Accepts the invitation in `endpoint.credential`, telling the Mac this device's name. */
+    fun pair(name: String? = null): Endpoint {
+        val accepted = { wire: Wire -> Endpoint(endpoint.host, endpoint.port, endpoint.pin, wire.input.readUTF()) }
+        if (name == null) return connect(PAIR, OLDER, body = accepted)
+        // A Mac from before named devices does not answer the current protocol; it pairs the older way.
+        return try { connect(PAIR, MAGIC, extra = deviceName(name), body = accepted) }
+        catch (e: AccessDenied) { throw e }
+        catch (_: IOException) { connect(PAIR, OLDER, body = accepted) }
+    }
     fun ask(request: Request, emit: (String) -> Unit): Answer = connect(ASK, OLDER) { wire ->
         request.validate()
         require(request.provider != Provider.MOCK && !request.localOnly && request.maxTokens <= 512)
@@ -500,7 +606,7 @@ class Peer(private val endpoint: Endpoint) : Closeable {
         Answer(text, Usage(number(), number()), citations)
     }
     fun sync(store: Store, onIncoming: (Int) -> Unit = {}): Int {
-        if (store.peerState(MAC) == null) store.registerPeer(MAC)
+        if (store.peerState(peer) == null) store.registerPeer(peer)
         if (!olderHost) try { return exchange(store, false, onIncoming) } catch (_: OlderHost) { /* try its protocol */ }
         // Only a completed older exchange proves the Mac is older and not merely unreachable.
         return exchange(store, true, onIncoming).also { olderHost = true }
@@ -511,29 +617,29 @@ class Peer(private val endpoint: Endpoint) : Closeable {
 
     private fun current(wire: Wire, store: Store, onIncoming: (Int) -> Unit): Int {
         val epoch = store.privacyEpoch
-        val (brief, before) = store.snapshot(MAC)
-        val state = store.peerState(MAC)
+        val (brief, before) = store.snapshot(peer)
+        val state = store.peerState(peer)
         val digest = brief.digest()
         wire.out.write(digest); wire.out.flush()
         val theirDigest = ByteArray(32).also(wire.input::readFully)
         if (theirDigest.contentEquals(digest)) {
             check(wire.input.readBoolean())
-            store.confirm(MAC, before.ids, 0)
-            store.flag(COMPARE_ALL + MAC, false)
+            store.confirm(peer, before.ids, 0)
+            store.flag(COMPARE_ALL + peer, false)
             return 0
         }
         val offered = wire.input.readUnsignedByte() == 1
         val fast = offered && !brief.missing && before.entries.size <= QUICK_LIMIT && (state?.confirmed ?: 0) > 0 &&
-            !store.flag(COMPARE_ALL + MAC)
+            !store.flag(COMPARE_ALL + peer)
         // Cleared only when this exchange ends with the two level. See the same line on the Mac's side.
-        store.flag(COMPARE_ALL + MAC, true)
+        store.flag(COMPARE_ALL + peer, true)
         wire.out.writeByte(if (fast) 1 else 0)
         val all = if (fast) null else PeerInventory(store)
         if (all != null) all.send(wire.out) else wire.list(before.ids + brief.present + brief.partial)
         val theirs = wire.inventory()
         check(store.privacyEpoch == epoch) { "Privacy changed during sync. Retry." }
         if (fast) wire.pushOwed(store, before, theirs) else wire.push(store, theirs)
-        val n = wire.pull(store)
+        val n = wire.pull(store, peer)
         // The import above is durable. Say so, and what this device now holds, so the Mac can count its
         // changes as received and both can tell whether they are level.
         wire.out.writeByte(1); wire.out.write(store.brief().level()); wire.out.flush()
@@ -541,8 +647,8 @@ class Peer(private val endpoint: Endpoint) : Closeable {
         // The Mac imports before it answers, so this answer is its receipt for what was pushed.
         check(wire.input.readBoolean())
         val level = wire.input.readUnsignedByte() == 1
-        store.confirm(MAC, all?.ids ?: before.ids, n)
-        store.flag(COMPARE_ALL + MAC, !level)
+        store.confirm(peer, all?.ids ?: before.ids, n)
+        store.flag(COMPARE_ALL + peer, !level)
         return n
     }
 
@@ -551,7 +657,7 @@ class Peer(private val endpoint: Endpoint) : Closeable {
         val mine = snapshot.ids
         if (wire.sameInventory(snapshot)) {
             check(wire.input.readBoolean())
-            store.confirm(MAC, mine, 0)
+            store.confirm(peer, mine, 0)
             return 0
         }
         snapshot.send(wire.out)
@@ -559,11 +665,11 @@ class Peer(private val endpoint: Endpoint) : Closeable {
         var n = 0
         if (theirs != mine) {
             wire.push(store, theirs, true)
-            n = wire.pull(store)
+            n = wire.pull(store, peer)
             if (n != 0) onIncoming(n)
         }
         check(wire.input.readBoolean())
-        store.confirm(MAC, mine intersect theirs, n)
+        store.confirm(peer, mine intersect theirs, n)
         return n
     }
 

@@ -83,8 +83,9 @@ class GalleryResult internal constructor(
     val hasConflicts: Boolean
 )
 
-internal fun SQLiteConnection.find(query: String, load: (String) -> Doc): List<Hit> =
-    lookup(query, null).map { load(it.head).hit(it.terms) }
+/** Only what will be shown is read: every hit loads its whole document, strokes included. */
+internal fun SQLiteConnection.find(query: String, most: Int = 100, load: (String) -> Doc): List<Hit> =
+    lookup(query, null).take(most).map { load(it.head).hit(it.terms) }
 
 internal fun SQLiteConnection.gallery(options: GalleryFilter): GalleryResult {
     // The projection normalizes project names. Read the original spelling from

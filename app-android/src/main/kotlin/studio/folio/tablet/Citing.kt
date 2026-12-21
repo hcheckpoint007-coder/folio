@@ -59,8 +59,10 @@ internal fun MainActivity.insertAt(point: WritingPoint, value: String, replace: 
     // End the current typing burst so undo removes exactly this insertion.
     flush()
     val from = if (replace) point.start else point.end
-    input.text.replace(from, point.end, value)
-    val caret = from + value.length
+    // Fitted to what surrounds it: a citation at the start of a heading must not join the heading.
+    val fitted = folio.research.fitInsertion(point.text.substring(0, from), point.text.substring(point.end), value)
+    input.text.replace(from, point.end, fitted)
+    val caret = from + fitted.length
     input.setSelection(caret)
     flush()
     prefs.edit { putInt("cursor.${point.docId}", caret) }

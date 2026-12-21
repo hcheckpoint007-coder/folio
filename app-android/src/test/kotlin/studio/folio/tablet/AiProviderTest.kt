@@ -24,8 +24,15 @@ class AiProviderTest {
             chain.proceed(request.newBuilder().url(url).build())
         }.build()
 
-    @Before fun start() = server.start()
-    @After fun end() = server.shutdown()
+    @Before fun start() { server.start(); folio.assistant.Outside.allowed = true }
+    @After fun end() { server.shutdown(); folio.assistant.Outside.allowed = false }
+
+    /** The default of a new install: the request is refused here, before anything is opened. */
+    @Test fun nothingIsSentUntilOutsideAiIsAllowed() {
+        folio.assistant.Outside.allowed = false
+        issue(AiIssue.OFF) { client(CLAUDE).discover() }
+        assertEquals(0, server.requestCount)
+    }
     private fun client(provider: AiProvider) = AiHttp(provider, { true }, {
         AiAccess("mock-credential", if (provider == GEMINI) "mock-project" else null)
     }, local)
@@ -48,6 +55,43 @@ class AiProviderTest {
             assertFalse(looksLikeClaudeKey(invalid))
         }
         assertEquals(0, server.requestCount)
+    }
+
+    @Test fun oneAccountListsAShortChoiceWithTheFreeOneFirstAndAnswers() {
+        val client = client(ROUTER)
+        fun model(id: String, vararg input: String, out: String = "text") = """{"id":"$id","name":"N $id","architecture":{"input_modalities":[${input.joinToString(",") { "\"$it\"" }}],"output_modalities":["$out"]}}"""
+        server.enqueue(MockResponse().setBody("""{"data":[${(listOf(model("openai/gpt-x", "text", "image"), model("other/y", "text"), model("maker/painter", "text", out = "image"),
+            model("maker/small:free", "text"), model("openrouter/free", "text", "image"), model("bad id", "text")) + (1..30).map { model("anthropic/claude-$it", "text", "image") }).joinToString(",")}]}"""))
+        val models = client.discover()
+        assertEquals("openrouter/free", models.first().model)
+        assertEquals(9, models.count { it.model.startsWith("anthropic/") })
+        assertTrue(models.any { it.model == "maker/small:free" && !it.vision } && models.any { it.model == "openai/gpt-x" && it.vision })
+        assertTrue(models.none { it.model in listOf("maker/painter", "bad id") })
+        assertEquals("/models", server.takeRequest().path!!.substringBefore('?').let { "/" + it.substringAfterLast('/') })
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(": OPENROUTER PROCESSING\n\n" +
+            """data: {"choices":[{"delta":{"role":"assistant","content":""},"finish_reason":null}]}""" + "\n\n: OPENROUTER PROCESSING\n\n" +
+            """data: {"choices":[{"delta":{"content":"Aβ","reasoning":"hidden"},"finish_reason":null}]}""" + "\n\n" +
+            """data: {"choices":[{"delta":{"content":null},"finish_reason":"stop"}]}""" + "\n\n" + """data: {"choices":[],"usage":{"total_tokens":3}}""" + "\n\ndata: [DONE]\n\n"))
+        val answer = StringBuilder()
+        client.stream(models.first(), "Explain", "selected", byteArrayOf(1, 2)) { answer.append(it) }
+        assertEquals("Aβ", answer.toString())
+        val sent = server.takeRequest(); val body = JSONObject(sent.body.readUtf8())
+        assertEquals("Bearer mock-credential", sent.getHeader("Authorization"))
+        val parts = body.getJSONArray("messages").getJSONObject(1).getJSONArray("content")
+        assertTrue(parts.getJSONObject(1).getJSONObject("image_url").getString("url").startsWith("data:image/png;base64,"))
+        assertTrue("selected" in parts.getJSONObject(0).getString("text"))
+    }
+
+    @Test fun oneAccountSaysWhenCreditIsMissingOrTheAnswerBreaksOff() {
+        val model = AiChoice(ROUTER, "openrouter/free", true)
+        server.enqueue(MockResponse().setResponseCode(402).setBody("""{"error":{"code":402,"message":"Insufficient credits"}}"""))
+        issue(AiIssue.BILLING) { client(ROUTER).stream(model, "Explain", "x", null) {} }
+        events("""{"choices":[{"delta":{"content":"half"}}]}""", """{"error":{"code":502,"message":"gone"},"choices":[{"delta":{"content":""},"finish_reason":"error"}]}""")
+        issue(AiIssue.SERVER) { client(ROUTER).stream(model, "Explain", "x", null) {} }
+        events("""{"choices":[{"delta":{"content":"half"},"finish_reason":"length"}]}""", "[DONE]")
+        issue(AiIssue.INCOMPLETE) { client(ROUTER).stream(model, "Explain", "x", null) {} }
+        events("""{"choices":[{"delta":{"content":"half"}}]}""", "[DONE]")
+        issue(AiIssue.INCOMPLETE) { client(ROUTER).stream(model, "Explain", "x", null) {} }
     }
 
     @Test fun planUsesOnlyListedModelsAndCompletes() {

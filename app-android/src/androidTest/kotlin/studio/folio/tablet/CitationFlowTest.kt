@@ -79,9 +79,10 @@ class CitationFlowTest {
             instrumentation.waitForIdleSync()
             scenario.onActivity { a ->
                 assertSame(editor, a.editor)
-                assertEquals(before.replaceRange(caret, caret, support), a.doc.text)
+                val fitted = folio.research.fitInsertion(before.substring(0, caret), before.substring(caret), support)
+                assertEquals(before.replaceRange(caret, caret, fitted), a.doc.text)
                 assertEquals(count(before, support) + 1, count(a.doc.text, support))
-                assertEquals(caret + support.length, a.editor!!.selectionStart)
+                assertEquals(caret + fitted.length, a.editor!!.selectionStart)
                 assertEquals("sample-support", a.prefs.getString("cite.recent", "")!!.lineSequence().first())
                 a.undo()
                 assertEquals(before, a.doc.text)
@@ -161,7 +162,8 @@ class CitationFlowTest {
             tap("Insert citation only")
             instrumentation.waitForIdleSync()
             scenario.onActivity { a ->
-                assertEquals(before.replaceRange(caret, caret, support), a.doc.text)
+                val fitted = folio.research.fitInsertion(before.substring(0, caret), before.substring(caret), support)
+                assertEquals(before.replaceRange(caret, caret, fitted), a.doc.text)
                 // No rebuild: the same reference pane keeps its page and zoom.
                 assertSame(pane, a.referencePane)
                 assertEquals(1, a.splitNumber)

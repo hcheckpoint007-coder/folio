@@ -12,6 +12,7 @@ import androidx.core.view.ViewCompat
 internal enum class PageAction(val action: Int, val caption: String) {
     READ(R.id.page_read_page, "Read page text"),
     LINKS(R.id.page_open_links, "Open linked notes"),
+    SUMS(R.id.page_open_sums, "Open calculations"),
     SELECT(R.id.page_select_ink, "Select visible handwriting"),
     NEXT(R.id.page_next_page, "Next page"),
     PREVIOUS(R.id.page_prev_page, "Previous page"),

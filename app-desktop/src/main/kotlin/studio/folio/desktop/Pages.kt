@@ -3,6 +3,10 @@ package studio.folio.desktop
 import folio.Doc
 import folio.Excerpt
 import folio.Kind
+import folio.SHEET
+import folio.depth
+import folio.inkOn
+import folio.sheets
 import folio.Rect
 import folio.Source
 import folio.Stroke
@@ -200,7 +204,7 @@ internal fun loadPage(doc: Doc, index: Int, file: File?, frame: folio.Frame? = n
         require(size in 1f..100_000f)
         return Page(size,world.name,null,visible,world)
     }
-    if (file == null) return Page(1024f,(index+1).toString(),null,marks)
+    if (file == null) return Page(doc.depth(index),(index+1).toString(),null,marks)
     return PdfSurfaces().use { it.read(file,index,marks) }
 }
 
@@ -256,9 +260,10 @@ internal fun flattened(doc: Doc, file: File?, output: OutputStream) {
     require(doc.excerpts.all(doc::resolves)) { "Unresolved source anchor" }
     PDDocument().use { pdf ->
         PdfSurfaces().use { surfaces ->
-            for (i in 0 until doc.pages) {
-                val page = if (file==null) loadPage(doc,i,null)
-                    else surfaces.read(file,i,paths(doc.strokes.filter { it.page==i }))
+            // A long handwritten page is divided between lines of writing, as on the tablet.
+            for ((i, page) in (0 until doc.pages).asSequence().flatMap { i ->
+                if (file==null && doc.kind==Kind.NOTE) doc.sheets(i).asSequence().map { s -> i to Page(SHEET,"",null,paths(doc.inkOn(i,s).map { it.copy(dy=it.dy-s.start) })) }
+                else sequenceOf(i to if (file==null) loadPage(doc,i,null) else surfaces.read(file,i,paths(doc.strokes.filter { it.page==i }))) }) {
                 val ratio = page.height/PAGE_WIDTH
                 val target = PDPage(PDRectangle(576f,576f*ratio))
                 pdf.addPage(target)

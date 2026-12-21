@@ -45,7 +45,9 @@ import AVFoundation
                 let steps = try JSONDecoder().decode([Step].self, from: Data(contentsOf: folder.appending(path: next)))
                 for (n, s) in steps.enumerated() { do { try await run(s) } catch { log.append("step \(n + 1) failed: \(error)"); break } }
             } catch { log.append("unreadable: \(error)") }
-            try? log.joined(separator: "\n").write(to: folder.appending(path: next + ".done"), atomically: true, encoding: .utf8)
+            do { try log.joined(separator: "\n").write(to: folder.appending(path: next + ".done"), atomically: true, encoding: .utf8) }
+            // In the sandbox the steps can lie in the app itself, where nothing can be written.
+            catch { FileHandle.standardError.write(Data("drive \(next): \(log.joined(separator: "\n"))\n".utf8)) }
             busy = false
         }
     }

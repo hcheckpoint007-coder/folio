@@ -272,7 +272,7 @@ internal class Services(private val window: JFrame, private val store: Store, pr
         val dialog = JDialog(window, "Ask about selection", true)
         dialog.dismissWithEscape()
         val panel = column().pad(18,24)
-        val provider = JComboBox(Provider.entries.filter { !doc.localOnly || !it.cloud }.toTypedArray())
+        val provider = JComboBox(Provider.entries.filter { it != Provider.CHATGPT && (!doc.localOnly || !it.cloud) }.toTypedArray())
         val model = textField("",16)
         val apiKey = JPasswordField(20).apply { isEnabled = false }
         val cap = JSpinner(SpinnerNumberModel(512,32,4096,32))
@@ -414,6 +414,10 @@ internal class Services(private val window: JFrame, private val store: Store, pr
                     "Send the displayed selection and question to ${chosen.title}?\n" +
                     "${sources.size} cited excerpts · ${if (image == null) 0 else 1} image · up to $limit output tokens.\nCost unknown. API charges may apply.",
                     "Confirm external request", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return@addActionListener
+            // This older window asks before every request, and that answer is the permission for this one.
+            // Only for this request: the switch goes back to what it was when it ends, so one confirmation never opens later requests.
+            val wasAllowed = folio.assistant.Outside.allowed
+            folio.assistant.Outside.allowed = chosen.cloud
             val key = apiKey.password
             apiKey.text = ""
             val cancel = Cancel()
@@ -454,6 +458,7 @@ internal class Services(private val window: JFrame, private val store: Store, pr
                     }
                 } finally {
                     key.fill('\u0000')
+                    folio.assistant.Outside.allowed = wasAllowed
                     ui { busy(false) }
                 }
             }

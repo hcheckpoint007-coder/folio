@@ -51,7 +51,7 @@ internal fun Store.cleanInterruptedTransfers() {
     root.listFiles().orEmpty().filter { pattern.matches(it.name) && it.isFile }.forEach { it.delete() }
 }
 
-private fun File.contentsHash(): String {
+internal fun File.contentsHash(): String {
     val digest = sha()
     DigestInputStream(inputStream(), digest).use { stream ->
         val buffer = ByteArray(BUFFER)
@@ -115,9 +115,15 @@ internal fun Store.writeArchive(output: OutputStream, known: Set<String>, sync: 
     val all = if (only == null) manifest(sync, legacy) else Manifest(emptySet(), emptySet(), emptySet(), only.epoch)
     fun checkPolicy() = check(privacyEpoch == all.privacyEpoch) { "Privacy changed during transfer. Retry." }
     checkPolicy()
-    val revisions: Collection<String> = if (only == null) all.revisions - known else only.entries.map { it.first }.filter { it !in known }
-    val blobs: Set<String> = if (only == null) all.blobs - known
+    val wanted: Collection<String> = if (only == null) all.revisions - known else only.entries.map { it.first }.filter { it !in known }
+    val needed: Set<String> = if (only == null) all.blobs - known
         else only.entries.filter { it.first !in known }.mapNotNullTo(LinkedHashSet()) { it.second } - known
+    // A PDF whose file has gone missing holds back only its own document, never the whole archive:
+    // the receiver would refuse a change whose attachment it cannot get. It stays owed until the file is back.
+    val lost = needed.filterTo(HashSet()) { !blob(it).isFile }
+    val held = if (lost.isEmpty()) emptySet() else revisionsUsing(lost)
+    val revisions: Collection<String> = if (held.isEmpty()) wanted else wanted.filter { it !in held }
+    val blobs: Set<String> = needed - lost
     val count = revisions.size + blobs.size + all.policies.size
     require(count <= if (legacy) OLDER_MAX_ITEMS else MAX_ITEMS) { "Too many archive entries" }
     val offsets = known.filter { '@' in it }.associate { it.substringBefore('@') to it.substringAfter('@').toLongOrNull() }
@@ -205,7 +211,12 @@ private fun streamBlob(stream: DataInputStream, file: File, hash: String, length
 }
 
 // `placed` names attachments the caller already put in this library. Each is still checked against its hash.
-internal fun Store.receiveArchive(input: InputStream, sync: Boolean, placed: Set<String> = emptySet()): Int {
+/**
+ * `lost`, given only when checking a backup, collects attachments the copy needs but lacks: the documents
+ * that need them are set aside instead of failing the whole copy. Every other use refuses such a copy.
+ */
+internal fun Store.receiveArchive(input: InputStream, sync: Boolean, placed: Set<String> = emptySet(), from: String? = null,
+                                  lost: MutableSet<String>? = null): Int {
     val digest = sha()
     val stream = DataInputStream(DigestInputStream(input, digest))
     val version = stream.bytes(MAGIC.length).decodeToString()
@@ -285,7 +296,12 @@ internal fun Store.receiveArchive(input: InputStream, sync: Boolean, placed: Set
             val existing = if (referenced.isEmpty() && files.isEmpty()) emptySet() else manifest(true).blobs
             require(files.keys.all { it in referenced || it in existing }) { "Unexpected attachment" }
             for (hash in referenced - files.keys) {
-                require((hash in existing || hash in placed) && blob(hash).contentsHash() == hash) { "Missing attachment" }
+                val present = (hash in existing || hash in placed) && blob(hash).contentsHash() == hash
+                if (!present && lost != null) lost += hash else require(present) { "Missing attachment" }
+            }
+            if (!lost.isNullOrEmpty()) {
+                val without = records.values.filter { it.pdfHash in lost }.mapTo(HashSet()) { it.doc }
+                records.entries.removeAll { it.value.doc in without }
             }
             // A failed SQL commit may leave an unreferenced valid blob. Export and sync
             // enumerate only journal references, never files found on disk.
@@ -294,7 +310,7 @@ internal fun Store.receiveArchive(input: InputStream, sync: Boolean, placed: Set
                 for ((hash, file) in files) {
                     if (hash in needed || hash in existing) install(file, hash)
                 }
-            }) { id ->
+            }, from) { id ->
                 val entry = records.getValue(id)
                 tmp.seek(entry.offset)
                 ByteArray(entry.size).also(tmp::readFully)

@@ -24,6 +24,18 @@ import java.util.concurrent.TimeUnit
 
 internal open class MainActivity : Activity() {
     protected open val profileName = "library"
+    /** Answers kept on this tablet, and the record of requests. Apart from the library, so neither is synced, exported or backed up. */
+    internal val shelfOfAnswers by lazy { folio.answer.Shelf(File(noBackupFilesDir, "answers/$profileName")) }
+    /** Passages a person does not want to see again for a project. */
+    internal val leftOut by lazy { folio.answer.LeftOut(File(noBackupFilesDir, "answers/$profileName.left")) }
+    /** How far Folio may go for an answer. It never moves up by itself. */
+    internal var reach: folio.answer.Reach
+        get() = folio.answer.Reach.entries.firstOrNull { it.name == prefs.getString("ai.reach", null) } ?: folio.answer.Reach.BALANCED
+        set(v) { prefs.edit().putString("ai.reach", v.name).apply() }
+    /** A pen on the page, or ink not yet settled: nothing else may take the screen's time now. */
+    internal fun sheetBusy() = ::sheet.isInitialized && (sheet.inputActive || sheet.unsettled > 0)
+    internal fun height(d: Doc) = pageHeight
+    internal val purse by lazy { folio.answer.Purse(File(noBackupFilesDir, "answers/$profileName.purse")) }
     /** Where this profile keeps its notes. */
     protected open fun libraryRoot() = File(filesDir, profileName)
     /** The page and its frame exist: the library has opened. */
@@ -36,10 +48,14 @@ internal open class MainActivity : Activity() {
     val main = Handler(Looper.getMainLooper())
     private val db = object : ThreadPoolExecutor(1, 1, 30L, TimeUnit.SECONDS, ArrayBlockingQueue(48)) {
         override fun terminated() {
+            // An import that is still running is let finish; the library closes after both.
+            runCatching { heavy.awaitTermination(20, TimeUnit.MINUTES) }
             if (this@MainActivity::store.isInitialized) store.close()
         }
     }
     private val pages = Executors.newSingleThreadExecutor()
+    /** Reading in a paper or an archive. It has a thread of its own, so that handwriting never waits behind it to be saved. */
+    private val heavy = Executors.newSingleThreadExecutor()
     // The editor owns its mutable buffer. Copy it once per save burst (or sooner
     // if an action asks for a snapshot), never once per keystroke in a long draft.
     private var pendingText: android.text.Editable? = null
@@ -54,17 +70,54 @@ internal open class MainActivity : Activity() {
         private set
     var page = 0
         private set
+    /** For a handwritten note, as long as its paper is now. */
     var pageHeight = PAGE_HEIGHT
+        get() = if (doc.kind == Kind.NOTE && ::sheet.isInitialized && sheet.holds(doc.id, page)) sheet.paperHeight else field
     var textMode = false
     var preview = false
     var focusMode = false
     var split: Doc? = null
+    /** The continuous view while it is open. */
+    var pageList: PageList? = null
     var splitNumber = 0
     lateinit var desk: LinearLayout
-    lateinit var bar: LinearLayout
+    lateinit var bar: Header
+    private var roomFor = androidx.core.graphics.Insets.NONE
+    private fun giveRoom(v: View) {
+        val p = roomFor; if (v.paddingLeft == p.left && v.paddingTop == p.top && v.paddingRight == p.right && v.paddingBottom == p.bottom || v !== desk) return
+        // It also waits until what was written last has reached the page: the live ink layer cannot be resized while it still draws.
+        if (::sheet.isInitialized && sheet.isAttachedToWindow && (sheet.inputActive || sheet.handing)) { v.postDelayed({ giveRoom(v) }, 60); return }
+        v.setPadding(p.left, p.top, p.right, p.bottom)
+    }
+    /** The header, while there is one. */
+    internal val header get() = if (::bar.isInitialized && bar.parent != null) bar else null
+    lateinit var stageFrame: FrameLayout
+    internal val rooms by lazy { Rooms(this) }
+    internal var drawer: Drawer? = null
+    internal var said: View? = null
+    /** True until the shelf has come up once. Only a fresh start shows it, never a return or a screen made anew. */
+    internal var reveals = false
+    /** The way one reads in the language Folio is shown in. */
+    internal val reading get() = resources.configuration.layoutDirection
+    internal fun panelWidth() = if (::stageFrame.isInitialized && stageFrame.width > 0) stageFrame.width else if (split == null) resources.displayMetrics.widthPixels else resources.displayMetrics.widthPixels / 2
+    internal fun side() = if (collapsed) "mini" else prefs.getString(dockKey(), "bottom") ?: "bottom"
     lateinit var bottom: LinearLayout
     lateinit var panel: FrameLayout
+    /** Everything below the header of a draft, and what may lie over it. */
+    lateinit var panelStage: FrameLayout
+    internal val staged get() = ::panelStage.isInitialized
+    /** The sheet that lies over the edge of the page. There is one, whatever it shows. */
+    internal val leaf by lazy { Leaf(this) }
+    /** What stands at the far end of the header, and the column of a draft. They step aside for the sheet. */
+    internal var column: View? = null
+    /** The windows that stand over this one, also those on their way out. */
+    internal val sheets = ArrayList<Sheet>()
     lateinit var sheet: InkPage
+    /** The library is open and the page is shown: what Learn Folio waits for before it stands its card on the page. */
+    /** Which library this screen works in, and whether it is practice: what every outgoing AI operation declares and the gate checks. */
+    internal val vaultName get() = profileName
+    internal val policyContext get() = if (this is PracticeActivity) folio.policy.Context.PRACTICE else folio.policy.Context.PRODUCTION
+    internal val libraryOpen get() = ::store.isInitialized && ::sheet.isInitialized && ::panel.isInitialized
     private var left: InkPage? = null
     /** The passive reference pane beside a draft, if shown. Read-only access for citations. */
     internal val referencePane: InkPage? get() = left
@@ -74,6 +127,7 @@ internal open class MainActivity : Activity() {
     var creatingNote = false
     var inspector: PopupWindow? = null
     var inspectorAnchor: View? = null
+    internal var quickInks: InkStrip? = null
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         // PopupWindow's OUTSIDE notification may precede its first layout.
@@ -85,29 +139,31 @@ internal open class MainActivity : Activity() {
                 val tool = event.getToolType(event.actionIndex)
                 if (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER) PenTrace.count(PenTrace.Stage.WINDOW)
             }
-            PenTrace.pointer("window", event, "panel=${inspector != null} dialog=${selectionDialog != null} text=$textMode")
+            PenTrace.pointer("window", event, "panel=${inspector != null} text=$textMode")
         }
         if (event.actionMasked == MotionEvent.ACTION_DOWN && inspector != null) {
             val bounds = android.graphics.Rect()
             if (inspectorAnchor?.getGlobalVisibleRect(bounds) != true ||
                 !bounds.contains(event.x.toInt(), event.y.toInt())) dismissInspector()
         }
+        // Beside the quick inks the same touch closes them and goes on to the page.
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) quickInks?.let { strip ->
+            val box = android.graphics.Rect(); fun on(v: View) = v.getGlobalVisibleRect(box) && box.contains(event.x.toInt(), event.y.toInt())
+            if (!on(strip) && !on(strip.anchor)) strip.leave()
+        }
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) drawer?.let { d ->
+            val box = android.graphics.Rect(); fun on(v: View?) = v != null && v.getGlobalVisibleRect(box) && box.contains(event.x.toInt(), event.y.toInt())
+            if (!on(d) && !on(header?.library)) d.leave()
+        }
         return super.dispatchTouchEvent(event)
     }
 
-    internal var markupButton: View? = null
+    /** The evidence beside the page, while it is open. */
+    internal var evidence: EvidencePanel? = null
     /** Why the active page takes no ink right now, in the words shown to a pen that tries. */
     internal fun lockNote() = if (markupOn) null else "Markup is off"
 
     lateinit var directAI: AiConnections
-    var selectionDialog: android.app.AlertDialog? = null
-
-    private fun closeSelectionDialog() {
-        val popup = selectionDialog ?: return
-        selectionDialog = null
-        directAI.cancel()
-        popup.dismiss()
-    }
     var markupOn = true
     var paperReady = true
     var noteTime = 0L
@@ -127,13 +183,17 @@ internal open class MainActivity : Activity() {
     var pendingOutput: ((OutputStream) -> Unit)? = null
     var reattach: Excerpt? = null
     private var opening = true
-    private var failed = false
+    internal var failed = false
     private var dirtyText = false
     private val queue = ArrayDeque<Doc>()
     private var writing = false
     private val writes get() = synchronized(queue) { queue.size + if (writing) 1 else 0 }
     private var localBase: Doc? = null
     private var persisted: Doc? = null
+    /** The test fixture says no, so that what it measures is at rest. */
+    protected open val startsFresh get() = true
+    /** What is on the screen is what is on the disk. */
+    internal fun stored() = !failed && writes == 0 && !dirtyText && persisted === doc
     private var typingSince = 0L
     private class Change(val document: Doc, val page: Int, val views: PageViews? = null)
     private val undo = ArrayDeque<Change>()
@@ -142,10 +202,17 @@ internal open class MainActivity : Activity() {
     private var afterSave: (() -> Unit)? = null
     private val saveText = Runnable { flush() }
 
+    /** Coming back, the library reads its own AI switch again: another screen of the same app, such as Learn Folio, may have run in between. */
+    override fun onResume() { super.onResume(); if (profileName == "library" && libraryOpen) readOutside() }
+
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        settings.night = prefs.getBoolean("night", resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
+        // A practice notebook whose deletion was interrupted is finished off here, before anything could open it.
+        // An unfinished practice deletion, or an old practice generation a late writer left behind: removed again, never the current one.
+        if (profileName == "library" && (Practice.pending(this) != null || Practice.old(this).isNotEmpty())) Thread { Practice.erase(applicationContext, Practice.pending(applicationContext)) }.start()
+        settings.night = nightNow()
+        reveals = state == null && startsFresh
         // Launch extras come from other apps. Never let them add samples to the real library.
         val sample = BuildConfig.DEBUG && profileName != "library" && intent.getBooleanExtra("sample", false)
         if (sample) settings.night = intent.getBooleanExtra("night", false)
@@ -170,7 +237,8 @@ internal open class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setBackgroundColor(colors.desk)
         })
-        val shared = if (state == null) sharedPdf(intent) else null
+        // Restored after the process ended: the share was handled when it arrived, so it is not saved twice.
+        val shared = if (state == null) sharedItem(intent) else null
         work({
             store = Store(libraryRoot())
             val prior = prefs.getString("last", null)?.let(store::get)?.takeUnless { it.deleted }
@@ -184,6 +252,7 @@ internal open class MainActivity : Activity() {
         }) { value ->
             services = Services(this, store, profileName == "library" && !BuildConfig.TRIAL) { refresh() }
             if (shown) services.foreground(true)
+            readOutside()
             directAI = AiConnections(this, AiIdentity(this), profileName == "library")
             opening = false
             val companion = value.second
@@ -196,17 +265,23 @@ internal open class MainActivity : Activity() {
                 settings.mode = Mode.entries.firstOrNull { it.name == state.getString("tool") } ?: Mode.WRITE
                 if (focusMode || settings.mode != Mode.WRITE) render()
             }
-            if (shared != null) receivePaper(shared)
+            if (shared != null) receiveShared(shared)
+            if (state == null && intent.action == QUICK_NOTE) quickCreate()
+            // Opened from the launcher: start where everything is in view. Anything asked for by name opens directly.
+            else if (state == null && shared == null && !sample && profileName == "library" && intent.action == Intent.ACTION_MAIN && prefs.getBoolean("startHome", true)) home()
+            if (profileName == "library" || BuildConfig.TRIAL) offerQuickNoteShortcut()
         }
     }
 
     override fun onConfigurationChanged(config: Configuration) {
         super.onConfigurationChanged(config)
+        settings.night = nightNow(config)
         if (!opening && ::sheet.isInitialized) {
             rememberCursor()
             val anchor = inspector?.contentView?.tag
             sheet.remember()
             render()
+            sheets.toList().forEach(Sheet::refit)
             if (anchor != null) panel.post {
                 val view = shelf?.findViewWithTag<View>(anchor) ?: return@post
                 val index = if (anchor == "eraser") -1 else prefs.getInt("favorite",0)
@@ -217,14 +292,9 @@ internal open class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        sharedPdf(intent)?.let { if (!opening) receivePaper(it) }
-    }
-
-    private fun sharedPdf(intent: Intent): Uri? {
-        if (intent.action != Intent.ACTION_SEND || intent.type != "application/pdf") return null
-        val uri = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-            else @Suppress("DEPRECATION") intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
-        return uri?.takeIf { it.scheme == "content" }
+        if (opening) return
+        sharedItem(intent)?.let { receiveShared(it) }
+        if (intent.action == QUICK_NOTE) quickCreate()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -251,12 +321,14 @@ internal open class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        if (libraryOpen) runCatching { leaveCheckpoint() }
         if (!opening) {
             rememberCursor()
             prefs.edit().putBoolean("partialBarrel", settings.partialBarrel)
                 .putString("paperTone",settings.paperTone.name).putString("paperRule",settings.paperRule.name)
                 .putInt("ruleSpacing",settings.ruleSpacing).apply()
-            sheet.interrupt("the app left the screen")
+            // From here the live layer may be torn down: keep the stroke without calling into it.
+            sheet.leave("the app left the screen")
             sheet.remember()
             left?.remember()
             flush()
@@ -264,15 +336,21 @@ internal open class MainActivity : Activity() {
         super.onPause()
     }
 
+    /** Waits, up to [ms] each, for this screen's own background work to end: used before its profile's files are removed. */
+    internal fun awaitQuiet(ms: Long) { for (e in listOf(pages, heavy, db)) { e.shutdown(); runCatching { e.awaitTermination(ms, TimeUnit.MILLISECONDS) } } }
+
     override fun onDestroy() {
-        closeSelectionDialog()
-        dismissInspector()
-        librarySheet?.dismiss()
+        // No window may outlive this one, so nothing fades here.
+        (inspector as? Popover)?.drop()
+        sheets.toList().forEach(Sheet::drop)
+        (librarySheet as? Full)?.drop()
+        if (staged) leaf.drop()
         if (::directAI.isInitialized) directAI.close()
         if (::services.isInitialized) services.close()
         if (::sheet.isInitialized) sheet.pdf?.close()
         left?.pdf?.close()
         pages.shutdown()
+        heavy.shutdown()
         db.shutdown()
         super.onDestroy()
     }
@@ -280,10 +358,11 @@ internal open class MainActivity : Activity() {
     fun <T> work(
         task: () -> T,
         failure: (Exception) -> Unit = { notice("Could not finish. Check the file, permissions and free space.") },
+        long: Boolean = false,
         done: (T) -> Unit
     ) {
         try {
-            db.execute {
+            (if (long) heavy else db).execute {
                 val value = try { task() } catch (error: Exception) {
                     main.post { if (!isDestroyed) failure(error) }
                     return@execute
@@ -299,7 +378,7 @@ internal open class MainActivity : Activity() {
     /** True while a pen stroke is drawn or the keyboard is composing a word: the page must not change under it. */
     // Strokes still on the live layer count too: replacing the page then defers, and a deferred
     // replacement must never apply a copy fetched before the next stroke was saved.
-    private fun busyWriting() = !mayRefresh(::sheet.isInitialized && (sheet.inputActive || sheet.unsettled > 0),
+    private fun busyWriting() = rooms.inquiry.typing(rooms.at) || !mayRefresh(::sheet.isInitialized && (sheet.inputActive || sheet.unsettled > 0),
         editor?.text?.let { android.view.inputmethod.BaseInputConnection.getComposingSpanStart(it) >= 0 } == true)
 
     /** Show what another device changed. A stroke in progress or a word being composed always finishes first. */
@@ -312,7 +391,6 @@ internal open class MainActivity : Activity() {
             work({ store.get(active.id) to store.conflicts().size }) { (next, conflicts) ->
                 if (busyWriting()) { main.postDelayed(laterRefresh, 250); return@work }
                 if (doc === active && next != null && next != active) {
-                    closeSelectionDialog()
                     // Fetched for exactly this copy: if anything was saved meanwhile, fetch again instead.
                     if (next.deleted) library() else if (doc === active) reopen(next) else refresh()
                 }
@@ -329,7 +407,7 @@ internal open class MainActivity : Activity() {
         val before = doc.text
         val caret = input?.selectionEnd ?: -1
         val scroll = input?.scrollY ?: 0
-        open(next, page, withPaper = split, at = splitNumber)
+        open(next, page, withPaper = split, at = splitNumber, stay = true)
         val after = editor ?: return
         if (input == null || after === input || caret < 0) return
         after.setSelection(keepCaret(before, after.text.toString(), caret))
@@ -344,17 +422,20 @@ internal open class MainActivity : Activity() {
     }
 
     fun open(value: Doc, target: Int? = null, offset: Int? = null, withPaper: Doc? = null,
-             at: Int = 0, modifiedAt: Long = 0L, onShown: (() -> Unit)? = null) {
+             at: Int = 0, modifiedAt: Long = 0L, /** The same note, only newer: one stays in the workspace one is in. */ stay: Boolean = false, onShown: (() -> Unit)? = null) {
+        // Leaving a note keeps where the person was, for Resume and Catch me up.
+        if (libraryOpen && value.id != doc.id) runCatching { leaveCheckpoint() }
         if (writes > 0 || dirtyText || failed || (persisted != null && persisted !== doc)) {
-            saved { open(value, target, offset, withPaper, at, modifiedAt, onShown) }
+            saved { open(value, target, offset, withPaper, at, modifiedAt, stay, onShown) }
             return
         }
         if (::sheet.isInitialized && sheet.deferNavigation {
-                open(value, target, offset, withPaper, at, modifiedAt, onShown)
+                open(value, target, offset, withPaper, at, modifiedAt, stay, onShown)
             }) return
         val reuse = value.id != doc.id && (value.kind == Kind.NOTE || value.kind == Kind.CANVAS) &&
             withPaper == null && offset == null && value.pdfHash == null && preparePaperChange()
-        librarySheet?.dismiss()
+        librarySheet?.dismiss(); drawer?.leave()
+        val home = !(stay && value.id == doc.id)
         if (::directAI.isInitialized) directAI.cancel()
         rememberCursor()
         undo.clear()
@@ -365,22 +446,27 @@ internal open class MainActivity : Activity() {
         localBase = value
         persisted = value
         page = (target ?: prefs.getInt("page.${doc.id}", 0)).coerceIn(0, value.pages - 1)
-        prefs.edit().putString("last", doc.id).putInt("page.${doc.id}", page).apply()
+        // Per project, on this device only: what was open last, for Resume. Nothing of it enters the document.
+        prefs.edit().putString("last", doc.id).putInt("page.${doc.id}", page).putString(resumeKey(doc.project), doc.id).apply()
         textMode = offset != null || prefs.getBoolean("text.${doc.id}", value.kind == Kind.DRAFT)
         preview = offset == null && textMode && prefs.getBoolean("preview.${doc.id}", false)
         split = withPaper
         splitNumber = at
         focusMode = false
+        // The page is kept and only gets another note: then the workspaces are still there and have to change places.
+        if (home) { if (reuse && !textMode) { if (!rooms.go(Room.WRITE, true)) rooms.home() } else rooms.home() }
         settings.mode = Mode.WRITE
         noteTime = modifiedAt
         if (reuse && !textMode) {
             prefs.edit().remove("split.${value.id}").apply()
             if (noteTime > 0L) refreshDate() else status?.text = ""
             titleView?.apply {
-                text = value.notebook.ifBlank { value.project }
-                contentDescription = getString(R.string.open_details, value.title)
+                text = value.title.ifBlank { "Untitled" }
             }
+            header?.say()
             changePaper()
+            evidence?.follow()
+            refreshSums()
         } else render()
         if (noteTime == 0L) work({ store.lastModified(value.id) }) { time ->
             if(doc.id==value.id && noteTime==0L) { noteTime=time;refreshDate() }
@@ -405,8 +491,14 @@ internal open class MainActivity : Activity() {
         redo.clear()
     }
 
+    /** Highlights made only for something written on a page, by passage. */
+    internal val ownMarks = HashMap<String, OwnMark>()
+    internal val sumsLater = Runnable { if (!isFinishing) sums() }
+
     fun edit(next: Doc, record: Boolean = true, freehand: Boolean = false, priorViews: PageViews? = null, targetPage: Int? = null) {
         require(next.id == doc.id)
+        // A note made private, or no longer private, stops every AI operation that was about it.
+        if (next.localOnly != doc.localOnly) folio.policy.Generations.privacyChanged()
         flush()
         keepDraft()
         if (record) recordUndo(priorViews)
@@ -418,11 +510,13 @@ internal open class MainActivity : Activity() {
         else {
             sheet.show(next, page, pageHeight)
             if (previous.title != next.title || previous.project != next.project || previous.notebook != next.notebook) titleView?.apply {
-                text = if(textMode) next.title else next.notebook.ifBlank { next.project }
-                contentDescription = getString(R.string.open_details, next.title)
+                text = next.title.ifBlank { "Untitled" }
             }
+            header?.say()
         }
         enqueue(freehand || !record && previous.strokes !== next.strokes)
+        if (previous.localOnly != next.localOnly) evidence?.follow()
+        refreshSums()
         if (freehand && ::services.isInitialized && !next.localOnly) services.afterInk(next)
     }
 
@@ -546,7 +640,9 @@ internal open class MainActivity : Activity() {
         clearSelection()
         next.views?.apply(this)
         val structural = next.views != null || next.document.pages != doc.pages
+        val before = doc
         edit(next.document, record = false, targetPage = if (structural) next.page else null)
+        settleMarks(before, doc)
     }
 
     var undoButton: View? = null
@@ -555,9 +651,9 @@ internal open class MainActivity : Activity() {
     fun updateState() {
         if (failed && saveProblem == null && ::panel.isInitialized) {
             saveProblem = button("Could not save · Retry") { statusAction() }.apply {
-                setTextColor(colors.warn)
+                setTextColor(colors.danger)
                 accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-                background = round(colors.surface,12,colors.warn)
+                background = round(colors.surface,12,colors.danger)
             }
             panel.addView(saveProblem,FrameLayout.LayoutParams(WRAP,WRAP,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         } else if (!failed && saveProblem != null) {
@@ -573,8 +669,7 @@ internal open class MainActivity : Activity() {
             }
             if (textMode && text != label) text = label
             val tint = when {
-                failed -> colors.warn
-                !textMode && !settings.night -> 0xff737373.toInt()
+                failed -> colors.danger
                 else -> colors.soft
             }
             if (currentTextColor != tint) setTextColor(tint)
@@ -582,6 +677,7 @@ internal open class MainActivity : Activity() {
             if (contentDescription != spoken) contentDescription = spoken
             accessibilityLiveRegion = if (failed) View.ACCESSIBILITY_LIVE_REGION_POLITE else View.ACCESSIBILITY_LIVE_REGION_NONE
         }
+        header?.say()
         fun View.showAvailability(active: Boolean) {
             if (isEnabled != active) isEnabled = active
             val opacity = if (active) 1f else if (textMode) .33f else .55f
@@ -598,7 +694,7 @@ internal open class MainActivity : Activity() {
 
     // Replacing the content view destroys the low-latency SurfaceView.
     // Only retain a settled, single-pane handwriting layout.
-    private fun preparePaperChange() = !textMode && !focusMode && split == null &&
+    private fun preparePaperChange() = otherView() == null && !textMode && !focusMode && split == null &&
         (doc.kind == Kind.NOTE || doc.kind == Kind.CANVAS) && doc.pdfHash == null &&
         ::sheet.isInitialized && shownDocument == doc.id && shownPage == page &&
         (shelf as? Palette)?.dragging != true && sheet.run {
@@ -611,7 +707,6 @@ internal open class MainActivity : Activity() {
         // The recent-ink action is a child of the retained panel and belongs
         // only to its original page, even when the document is unchanged.
         services.hideOffer()
-        closeSelectionDialog()
         dismissInspector()
         clearSelection()
         shownDocument = doc.id
@@ -626,6 +721,8 @@ internal open class MainActivity : Activity() {
         sheet.invalidate()
         // The window content is kept, so name the new page for screen readers.
         sheet.accessibilityPaneTitle = "${doc.title}, page ${page + 1}"
+        // The line beside the ink belongs to one page only.
+        if (leaf.open) leafGoal()
         penShelf()
         updateState()
     }
@@ -646,7 +743,7 @@ internal open class MainActivity : Activity() {
         if (!passive) {
             // A pen that cannot write here is told why once, with the control that fixes it.
             view.lockNote = lockNote()
-            view.onUnlock = { if (!markupOn) markupButton?.performClick() }
+            view.onUnlock = { if (!markupOn) setMarkup(true) }
             view.onWrite = { chooseMode(Mode.WRITE) }
         }
         if (!passive) {
@@ -662,8 +759,8 @@ internal open class MainActivity : Activity() {
             }
             view.chromeBottom = {
                 val a = IntArray(2); val b = IntArray(2)
-                bar.getLocationInWindow(a); view.getLocationInWindow(b)
-                (a[1] + bar.height - b[1]).toFloat()
+                stageFrame.getLocationInWindow(a); view.getLocationInWindow(b)
+                (a[1] + (header?.tall ?: 0) - b[1]).toFloat()
             }
             view.onSelection = { items ->
                 selection(items)
@@ -685,8 +782,9 @@ internal open class MainActivity : Activity() {
         // The active page can outlive many notebooks. Capture only a passive PDF.
         view.onExcerpt = if (passive) { excerpt -> passageDetails(value, excerpt) }
             else { excerpt -> passageDetails(doc, excerpt) }
-        view.onLink = { inkLinks(listOf(it)) }
+        view.onLink = { if (it.link?.startsWith("folio://excerpt/") == true) openEvidence(it.link!!.substringAfterLast('/')) else inkLinks(listOf(it)) }
         view.onLinks = { inkLinks(it) }
+        view.onResult = { openSum(it) }
         view.onPage = { index ->
             if (passive) {
                 splitNumber = index
@@ -721,7 +819,6 @@ internal open class MainActivity : Activity() {
     }
 
     fun render() {
-        closeSelectionDialog()
         dismissInspector()
         val retained = if (::sheet.isInitialized && shownDocument == doc.id && shownPage == page && !textMode)
             sheet.selected else emptySet()
@@ -771,23 +868,25 @@ internal open class MainActivity : Activity() {
         desk = column().apply { setBackgroundColor(colors.surface) }
         ViewCompat.setOnApplyWindowInsetsListener(desk) { v, insets ->
             val padding = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime() or WindowInsetsCompat.Type.displayCutout())
-            v.setPadding(padding.left, padding.top, padding.right, padding.bottom)
+            // A keyboard that goes while a pen is down would make the page another size under it and cut the stroke short. It waits for the pen to lift.
+            roomFor = padding; giveRoom(v)
             insets
         }
-        bar = row()
-        if (textMode && !focusMode) {
-            desk.mount(bar, FILL)
-            desk.mount(View(this).apply { setBackgroundColor(colors.rule) }, FILL, 1)
-        }
+        if (!focusMode) otherView()?.let { (title, show) -> desk.mount(viewSwitch(title, show), FILL) }
         // The page paints its entire background. Only the text and split
         // layouts need a desk layer underneath.
         val body = row().apply { if (textMode || split != null) setBackgroundColor(colors.desk) }
-        desk.mount(body, FILL, 0, 1f)
-        panel = FrameLayout(this)
+        // The page, the shelf and the panel beside them are things for the hand and stay where they are in every language. What is read turns round:
+        // the header, the workspaces and what stands in a panel.
+        panelStage = FrameLayout(this).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR; addView(body, FrameLayout.LayoutParams(FILL, FILL)) }
+        desk.mount(panelStage, FILL, 0, 1f)
+        column = null; said = null; drawer = null
+        val write = Stage(this); panel = write; stageFrame = FrameLayout(this).apply { addView(write, FrameLayout.LayoutParams(FILL, FILL)) }
+        panel.apply { setOnHierarchyChangeListener(object : android.view.ViewGroup.OnHierarchyChangeListener { override fun onChildViewAdded(parent: View, child: View) { standAside(child, false) }; override fun onChildViewRemoved(parent: View, child: View) {} }) }
         val companion = split
         prefs.edit().putString("split.${doc.id}", companion?.id).apply()
         if (companion != null) prefs.edit().putInt("page.${companion.id}", splitNumber).apply()
-        if (companion != null && resources.configuration.screenWidthDp >= 650) {
+        if (companion != null && resources.configuration.screenWidthDp >= TWO_PANES) {
             val ratio = prefs.getFloat("split", .47f)
             val reader = column()
             val strip = row()
@@ -812,9 +911,12 @@ internal open class MainActivity : Activity() {
             body.mount(reader, 0, FILL, ratio)
             val divide = View(this).apply {
                 contentDescription = "Equalize panes"
+                var wish = ratio
+                /** Only the last wish counts, and not while a pen writes on either side. */
                 fun resize(at: Float) {
+                    wish = at; if (sheet.inputActive || this@MainActivity.left?.inputActive == true) { postDelayed({ if (wish == at) resize(at) }, 60); return }
                     (reader.layoutParams as LinearLayout.LayoutParams).weight = at
-                    (panel.layoutParams as LinearLayout.LayoutParams).weight = 1f - at
+                    (stageFrame.layoutParams as LinearLayout.LayoutParams).weight = 1f - at
                     body.requestLayout()
                 }
                 clickable(colors.rule) {
@@ -856,24 +958,26 @@ internal open class MainActivity : Activity() {
                 }
             }
             body.mount(divide, dp(12), FILL)
-            body.mount(panel, 0, FILL, 1f - ratio)
-        } else body.mount(panel, FILL, FILL)
+            body.mount(stageFrame, 0, FILL, 1f - ratio)
+        } else body.mount(stageFrame, 0, FILL, 1f)
         sheet = if (textMode) InkPage(this, settings) else pane(doc, page, false)
         bottom = row()
-        if (textMode && !focusMode) topBar()
+        if (!focusMode) { glassHeader(); refreshDate() }
         if (textMode) {
             textSurface()
-            if (!focusMode) {
-                desk.mount(View(this).apply { setBackgroundColor(colors.rule) }, FILL, 1)
-                desk.mount(HorizontalScrollView(this).apply { isFillViewport = true; addView(this@MainActivity.bottom) }, FILL)
+            // A board has its own tools. What sets text in a draft has no place under it.
+            if (onBoard) { if (focusMode) panel.addView(icon(Icon.EXPAND) { toggleFocus() }, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.END)) }
+            else if (!focusMode) {
+                val tray = Glass(this, folio.design.Glass.Surface.WORKSPACE); tray.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; isFillViewport = true; addView(this@MainActivity.bottom) }, FrameLayout.LayoutParams(FILL, FILL))
+                panel.addView(tray, FrameLayout.LayoutParams(WRAP, dp(62), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(30); marginStart = dp(13); marginEnd = dp(13) })
                 bottomBar()
             } else panel.addView(icon(Icon.EXPAND) { toggleFocus() },
                 FrameLayout.LayoutParams(dp(48),dp(48),Gravity.END))
         } else {
             panel.setBackgroundColor(colors.desk)
             panel.addView(sheet,FrameLayout.LayoutParams(FILL,FILL))
-            if(!focusMode) { glassHeader(); refreshDate() }
-            else panel.addView(icon(Icon.EXPAND) { toggleFocus() },FrameLayout.LayoutParams(dp(48),dp(48),Gravity.END))
+            sheet.over = { shelf?.invalidate(); quickInks?.invalidate(); header?.seen() }
+            if(focusMode) panel.addView(icon(Icon.EXPAND) { toggleFocus() },FrameLayout.LayoutParams(dp(48),dp(48),Gravity.END))
             panel.addOnLayoutChangeListener { v,l,t,r,b,ol,ot,or,ob ->
                 if (v === panel && (r-l != or-ol || b-t != ob-ot)) penShelf()
             }
@@ -887,6 +991,9 @@ internal open class MainActivity : Activity() {
                 if (doc.pdfHash != null) sheet.afterPaper = { restoreSelection() } else restoreSelection()
             }
         }
+        rooms.attach(stageFrame, write)
+        evidence?.attach(true)
+        refreshSums()
         updateState()
         setContentView(desk)
         ViewCompat.requestApplyInsets(desk)
@@ -901,10 +1008,13 @@ internal open class MainActivity : Activity() {
     fun leaveSurface() {
         if (opening || dismissInspector()) return
         when {
+            drawer?.open == true -> drawer?.leave()
+            rooms.at != Room.WRITE -> rooms.go(Room.WRITE)
             selectionBar != null -> { clearSelection(); sheet.requestFocus() }
+            evidence?.back() == true -> Unit // Back leads out of the panel, one step at a time, and to the page.
             focusMode -> toggleFocus()
             // Back from a cited passage returns to the draft, from a search match to the results.
-            else -> if (!returnToWriting() && !backToResults()) library()
+            else -> if (!returnToWriting() && !backToResults()) home()
         }
     }
 
@@ -916,29 +1026,34 @@ internal open class MainActivity : Activity() {
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (!opening && keyCode == KeyEvent.KEYCODE_ESCAPE) {
             if (dismissInspector()) return true
+            if (selectionBar == null && evidence?.back() == true) { sheet.requestFocus(); return true }
             if (selectionBar == null && focusMode) { toggleFocus(); return true }
             if (selectionBar != null) { clearSelection(); sheet.requestFocus(); return true }
+            if (drawer?.open == true || rooms.at != Room.WRITE) { leaveSurface(); return true }
         }
-        if (!opening) {
+        // In another workspace the page is not to be seen, so no key may change it.
+        val away = rooms.at != Room.WRITE
+        if (!opening && !away) {
             val target = currentFocus as? InkPage ?: sheet.takeUnless { textMode }
             val action = PageAction.shortcut(event)
             if (target != null && action != null && target.execute(action)) return true
         }
         if (!opening && (event.isCtrlPressed || event.isMetaPressed)) {
             when (keyCode) {
-                KeyEvent.KEYCODE_Z -> undo(event.isShiftPressed)
-                KeyEvent.KEYCODE_Y -> undo(true)
+                KeyEvent.KEYCODE_Z -> if (!away) undo(event.isShiftPressed) else if (!event.isShiftPressed) (rooms.stage(Room.EXPLORE) as? ExploreRoom)?.takeIf { rooms.at == Room.EXPLORE }?.takeBack()
+                KeyEvent.KEYCODE_Y -> if (!away) undo(true)
                 KeyEvent.KEYCODE_N -> quickCreate()
-                KeyEvent.KEYCODE_C -> if (!textMode && sheet.selected.isNotEmpty()) copySelection()
+                KeyEvent.KEYCODE_C -> if (!away && !textMode && sheet.selected.isNotEmpty()) copySelection()
                     else return super.onKeyDown(keyCode,event)
-                KeyEvent.KEYCODE_V -> if (!textMode && copiedInk != null) pasteSelection()
+                KeyEvent.KEYCODE_V -> if (!away && !textMode && copiedInk != null) pasteSelection()
                     else return super.onKeyDown(keyCode,event)
                 KeyEvent.KEYCODE_P -> library()
-                KeyEvent.KEYCODE_F -> if (event.isShiftPressed) library() else find()
+                KeyEvent.KEYCODE_F -> if (event.isShiftPressed) library() else { if (away) rooms.go(Room.WRITE); find() }
                 KeyEvent.KEYCODE_S -> flush()
                 KeyEvent.KEYCODE_K -> more()
+                KeyEvent.KEYCODE_1, KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_3 -> if (!focusMode) rooms.go(Room.entries[keyCode - KeyEvent.KEYCODE_1])
                 KeyEvent.KEYCODE_T -> {
-                    focusMode = false
+                    focusMode = false; rooms.home()
                     toggleText()
                     (editor ?: sheet).requestFocus()
                 }
@@ -960,6 +1075,7 @@ internal open class MainActivity : Activity() {
         if (resultCode != RESULT_OK || uri == null || uri.scheme != "content") return
         when (requestCode) {
             9620 -> services.readQr(uri)
+            9621 -> services.offerBackupFolder(uri)
             PICK_PDF -> if (destination != null && !opening) receivePaper(uri, destination)
                 else notice("Import paused. Choose the destination and PDF again. No file was added.")
             PICK_ARCHIVE -> importArchive(uri)

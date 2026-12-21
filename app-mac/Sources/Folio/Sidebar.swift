@@ -19,7 +19,7 @@ import AppKit
         outline.dataSource = self; outline.delegate = self; outline.allowsEmptySelection = false
         outline.autosaveExpandedItems = false
         outline.setAccessibilityLabel("Library")
-        outline.registerForDraggedTypes([.folioNotes, .fileURL])
+        outline.registerForDraggedTypes([.folioNotes, .fileURL, .string, .URL])
         let menu = NSMenu(); menu.delegate = self; outline.menu = menu
         let scroll = NSScrollView(); scroll.documentView = outline; scroll.hasVerticalScroller = true; scroll.autohidesScrollers = true; scroll.drawsBackground = false
         let add = NSButton(title: "New Project", image: NSImage(systemSymbolName: "plus.circle", accessibilityDescription: nil)!, target: self, action: #selector(newProject(_:)))
@@ -144,7 +144,9 @@ import AppKit
     func outlineView(_ v: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex: Int) -> Bool {
         guard let scope = (item as? Node)?.scope else { return false }
         if let data = info.draggingPasteboard.string(forType: .folioNotes) { workspace.move(data.components(separatedBy: "\n"), to: scope); return true }
-        if let files = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] { return workspace.importFiles(files, into: scope) }
+        if let files = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !files.isEmpty { return workspace.importFiles(files, into: scope) }
+        // Dropped text or a web link becomes a note in that project, after the same preview as Paste as New Note.
+        if let text = WorkspaceController.sharedText(info.draggingPasteboard) { workspace.capture(text, into: scope.project ?? Preferences.inbox); return true }
         return false
     }
 }

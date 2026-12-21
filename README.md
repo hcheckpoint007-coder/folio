@@ -1,50 +1,59 @@
-# Folio
+<h1 align="center">Folio</h1>
 
-**Write by hand on Android, read papers and continue your draft on Mac.**
+<p align="center"><b>The notebook that keeps your work consistent.</b><br>
+Handwriting, papers and drafts in one place, and when one fact changes, Folio shows you everything it touches.</p>
 
-Folio is a local-first notebook for research. You annotate and think with a pen on an Android tablet, capture passages from papers with a link back to the exact page, and keep writing the draft on a Mac. There is no account and no server: your library lives on your devices, and the two sync directly over your own network.
+<p align="center"><img src="docs/images/android-correction-review.png" alt="Correcting 15 to 12 in Folio on an Android tablet: four linked uses are listed, the total goes from ₹120 to ₹96, and the slide waits for review" width="820"></p>
 
-![A handwritten graph and calculation on a Folio note on an Android tablet, with the compact pen shelf at the bottom](docs/images/android-handwriting.png)
+## One change, everywhere it matters
 
-> **Preview.** Folio is a working preview, not a stable release. There are no downloadable builds yet; you build it from source ([how](#build-it)). Read [what works and what doesn't](#what-works-today) before trusting it with notes you can't lose, and keep backups.
+You planned to print 15 copies at ₹8 each. You built a checklist, a total, a flashcard and a slide from it. Then the order drops to 12.
 
-## What you can do with it
+In most apps you now hunt through every note by hand. In Folio you correct the 15 once. Folio lists the four places that used it, recalculates the total from ₹120 to ₹96, updates the checklist, and holds the card and the slide for your review. “Room 15” on the same page stays exactly as you wrote it, because Folio follows what it actually built, not lookalike numbers.
 
-- **Write by hand.** Pen, pencil, highlighter, eraser, lasso and ruler, with pressure. Controls dock to any edge or fold into one button, and stay out of the way of the page.
-- **Read a paper beside your notes.** Import a PDF, open it next to a note or draft, and select a passage. Folio keeps the quotation, the page and the region on the page.
-- **Cite without losing your place.** Insert a passage into a draft as a quote or a citation. Tapping the citation later opens the paper at that passage, and Back returns you to where you were writing.
-- **Find handwriting.** Search covers typed text, PDF text, and handwriting you have transcribed. On Android, Folio can also read connected handwriting on the device (English and Telugu) so you can search notes you never transcribed.
-- **Keep history.** Every save is a revision. You can preview earlier versions of a page as drawings and restore a whole version, or copy back just the ink you lost.
-- **Take the draft anywhere.** Export Markdown, a draft with its sources, BibTeX and CSL JSON, or the whole library as one archive.
-- **Ask an AI about a selection, if you want to.** Off until you add your own key. Folio shows exactly what will be sent and sends nothing until you press Send.
+That idea runs through the whole app: **your notes stay connected to where they came from, so they stay right.**
 
-![A draft in Folio on Android with the cited paper open beside it and the cited passage highlighted](docs/images/android-source-beside-draft.png)
+## What Folio does
 
-*Following a citation on Android opens the paper beside the draft, at the cited passage.*
+**Write by hand, like paper.** Pen, pencil, highlighter, eraser, lasso and ruler, with pressure, on an Android tablet or on iPad with Apple Pencil.
 
-![The same draft in Folio Preview on a Mac, formatted, with the cited paper open in a pane beside it](docs/images/mac-draft-with-source.png)
+<p align="center"><img src="docs/images/android-handwriting.png" alt="A handwritten graph and calculation in Folio on an Android tablet" width="720"></p>
 
-*The same draft on the Mac.*
+**Read a paper beside your notes.** Select a passage and Folio keeps the quote, the page and the exact region. Cite it in a draft; one tap later opens the paper at that passage.
 
-## What works today
+<p align="center"><img src="docs/images/android-source-beside-draft.png" alt="A draft in Folio with the cited paper open beside it and the passage highlighted" width="720"></p>
 
-| | Android | Mac (Folio Preview) |
+**Pick up where you left off.** *Catch me up* tells you where you stopped, the one change that matters since, and the next step. It resumes a proof at the first step that doesn't follow without giving the answer away, reopens the unanswered question in a paper even after pages are reordered, and shows only the open actions from a meeting.
+
+**Turn notes into work.** Ten built-in workflows: organize a notebook, teach me this page, make it look professional, research, turn it into a presentation, check my work, plan for tomorrow's exam, connect to earlier notes, explain with an animation, and a mind map. Long jobs can be paused, redirected (“skip chapter 2”) and resumed, even after the app was closed.
+
+**Find the detail you wrote down.** Ask for “the hotel price before it changed” and Folio finds both quotes, puts them in the order your notes date them and works out the difference. It refuses to compare two different hotels, a deposit, or a price in another currency.
+
+**Continue on the Mac.** The draft and the papers open on the Mac, synced directly from the tablet over your own network.
+
+<p align="center"><img src="docs/images/mac-draft-with-source.png" alt="Folio on the Mac with a draft and its source side by side" width="720"></p>
+
+## Why it is different
+
+- **Works offline, with no account and no subscription.** Everything above runs on the device. No AI is needed, and nothing leaves the device unless you choose to.
+- **Your library is yours.** Plain, documented files on your own devices, daily backups, and export to Markdown, BibTeX or a full archive.
+- **AI when you want it, on your terms.** Sign in with an account you already have and the answer appears beside your page, in type you can edit. Folio never spends money for you; paid routes are always marked.
+- **Built to be trusted.** Every change is reviewable and undoable, every answer points to its source, and practice and experiments never touch your real notes.
+
+## Where it runs
+
+| Android tablet | Mac | iPhone and iPad |
 |---|---|---|
-| Runs on | Android 10+ | macOS 15+, Apple silicon |
-| Handwriting | Write and edit | View and select |
-| Drafts | Markdown | Formatted |
-| PDFs, passages, citations | Yes ¹ | Yes |
-| Search text and transcribed ink | Yes | Yes |
-| Read untranscribed ink | On device, optional | On request |
-| History and restore | Drawn previews | Version list |
-| Sync | One paired Mac | One paired tablet |
-| Optional AI, your own key | Claude, Gemini | Claude, OpenAI, local Ollama |
+| The full app: handwriting, papers, workflows, corrections, Catch me up | Drafts, papers, search, sync with the tablet | First release: handwriting with Apple Pencil, typed notes, search, same file format |
 
-¹ Selecting passage text needs Android 15; earlier versions keep the region without the words. The Android app is designed for tablets; it adapts to narrow windows, but phones are untested.
+**Status:** working preview, built from source; store releases are in preparation. Tested automatically on an Android emulator, the Mac, and the iPad and iPhone simulators. Testing on physical tablets with a real stylus comes next.
 
-**Tested on.** Automated tests run on the JVM (core library and desktop) and on an Android emulator (API 36). The Mac app was built and run on macOS 27 on Apple silicon. **Nothing in this preview has been verified on a physical Android tablet or with a real stylus yet**, including the Galaxy Tab S10 it was designed around.
+## What comes next
 
-**Known limits.** One tablet pairs with one Mac. Sync on Android runs while the app is open. Libraries and archives are not encrypted by Folio ([details](PRIVACY.md)). The Mac app is signed only for the Mac it was built on and is not notarized. The full list is in [CHANGELOG.md](CHANGELOG.md#known-limitations).
+- Store releases on Google Play and the App Store
+- The correction, workflows and Catch me up on iPad and Mac
+- Sync between iPad, tablet and Mac
+- Small on-device models that make the workflows smarter, still with no subscription
 
 ## Build it
 
@@ -68,6 +77,12 @@ adb install app-android/build-trial/outputs/apk/debug/folio-trial-debug.apk
 ```bash
 bash scripts/mac.sh "$HOME/Desktop/Folio build"
 open "$HOME/Desktop/Folio build/Folio Preview.app"
+```
+
+**iPhone and iPad.** An early notebook app that reads and writes the same note format. Open `app-ios/Folio.xcodeproj` in Xcode and run it on a simulator, or test it from the command line:
+
+```bash
+cd app-ios && xcodebuild test -project Folio.xcodeproj -scheme Folio -destination 'platform=iOS Simulator,name=<your simulator>'
 ```
 
 ## Your first note
@@ -95,7 +110,7 @@ The Mac and the tablet sync directly over your local network, with TLS and a cer
 
 ## Optional AI
 
-AI is off until you set it up, and nothing else depends on it. You bring your own key: Claude or Gemini on Android; Claude, OpenAI or a local Ollama server on the Mac. Before anything is sent you see the selection, the model and the provider. [docs/ai-setup.md](docs/ai-setup.md) has the steps and [PRIVACY.md](PRIVACY.md) says exactly what leaves the device.
+On a new install Folio contacts no AI service, and nothing else depends on one. If you allow it, the answers appear in Folio. Sign in with your own ChatGPT Plus or Pro plan, or use one OpenRouter account, signed in to with Google, for Claude, Gemini and others. Without any account, Folio finds exact passages in your own papers and notes. You can also bring your own key: Claude or Gemini on Android; Claude, OpenAI or a local Ollama server on the Mac. Before anything is sent you see the selection, the model and the provider. [docs/ai-setup.md](docs/ai-setup.md) has the steps and [PRIVACY.md](PRIVACY.md) says exactly what leaves the device.
 
 ## More
 

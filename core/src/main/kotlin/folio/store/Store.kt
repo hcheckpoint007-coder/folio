@@ -18,7 +18,14 @@ private class RevisionCache {
 
     private val small = Recent(128)
     private val large = Recent(4)
-    fun clear() { small.clear(); large.clear() }
+    /** The present state of every document the last listing read, for as long as there is memory to spare. Nothing here is needed, and nothing but a listing may rely on it: an entry can go at any moment. */
+    private var listed = emptyMap<String, java.lang.ref.SoftReference<Revision>>()
+    fun clear() { small.clear(); large.clear(); listed = emptyMap() }
+    /** Reads only what has changed since the last listing. What is no longer current is let go, so it does not grow while someone writes. */
+    fun listing(heads: List<String>, read: (String) -> Revision): List<Revision> {
+        val all = heads.map { listed[it]?.get() ?: read(it) }
+        listed = heads.zip(all) { id, r -> id to java.lang.ref.SoftReference(r) }.toMap(); return all
+    }
     operator fun get(id: String) = large[id] ?: small[id]
     operator fun contains(id: String) = id in large || id in small
     fun retain(revision: Revision, bytes: Int) {
@@ -83,6 +90,15 @@ class Store internal constructor(val root: File, forceFallback: Boolean) : Close
         listeners.add(listener)
         return Closeable { listeners.remove(listener) }
     }
+    private val relays = java.util.concurrent.CopyOnWriteArrayList<(String) -> Unit>()
+    /**
+     * Called after changes arrived from one paired device, with that device's name here. They are now owed to
+     * every other paired device, so whatever syncs with those has something to do. Keep it quick.
+     */
+    fun onRelayed(listener: (String) -> Unit): Closeable {
+        relays.add(listener)
+        return Closeable { relays.remove(listener) }
+    }
     private fun <T> T.announced(): T = also { for (l in listeners) runCatching { l() } }
 
     private fun <T> commit(block: () -> T): T {
@@ -109,13 +125,31 @@ class Store internal constructor(val root: File, forceFallback: Boolean) : Close
     fun list(includeDeleted: Boolean = false): List<Doc> {
         val condition = if (includeDeleted) "" else "WHERE deleted=0"
         return db.strings("SELECT head FROM library $condition ORDER BY pinned DESC,stamp DESC,doc")
-            .map { read(it).doc }
+            .let { heads -> cache.listing(heads) { read(it) } }.map { it.doc }
     }
 
     @Synchronized
     fun get(id: String): Doc? = db.strings("SELECT head FROM library WHERE doc=?", id)
         .singleOrNull()?.let { read(it).doc }
 
+    /**
+     * Documents whose PDF is no longer in the library folder, by id. Their notes stay here; exports,
+     * backups and sync hold them back (and keep them owed) until the file is put back or imported again.
+     */
+    @Synchronized fun missingFiles(): List<String> =
+        db.rows("SELECT DISTINCT doc, pdf FROM journal WHERE pdf IS NOT NULL") { getText(0) to getText(1) }
+            .filter { !blob(it.second).isFile }.map { it.first }.distinct().sorted()
+    /** The time a new revision records. Tests set a device's clock wrong on purpose; nothing else changes it. */
+    internal var clock: () -> Long = System::currentTimeMillis
+    /** When each document was first saved on any device, from its oldest revision. */
+    @Synchronized fun addedAt(ids: Collection<String>): Map<String, Long> =
+        ids.associateWith { id -> db.rows("SELECT min(stamp) FROM journal WHERE doc=?", id) { getLong(0) }.singleOrNull() ?: 0L }
+            .filterValues { it > 0 }
+    /** True when SQLite finds the library database whole. */
+    @Synchronized fun intact(): Boolean = db.strings("PRAGMA integrity_check") == listOf("ok")
+    /** The revisions that need one of `hashes`. */
+    @Synchronized internal fun revisionsUsing(hashes: Set<String>): Set<String> =
+        hashes.flatMapTo(HashSet()) { db.strings("SELECT id FROM journal WHERE pdf=?", it) }
     @Synchronized
     fun headId(id: String): String? = db.strings("SELECT head FROM library WHERE doc=?", id).singleOrNull()
 
@@ -134,15 +168,23 @@ class Store internal constructor(val root: File, forceFallback: Boolean) : Close
     fun galleryHit(entry: GalleryEntry): Hit? {
         val head = db.strings("SELECT head FROM library WHERE doc=?", entry.id).singleOrNull() ?: return null
         if (head != entry.head) return null
-        return read(head).doc.hit(entry.terms)
+        return read(head).doc.hit(entry.terms).let { if (entry.terms.isEmpty()) it else held().mask(it) }
     }
 
     @Synchronized
     fun firstActive(): Doc? = db.strings("""SELECT head FROM library
         WHERE deleted=0 ORDER BY pinned DESC,stamp DESC,doc LIMIT 1""").singleOrNull()?.let { read(it).doc }
 
+    /**
+     * What predictions hold back now. Worked out again after every save, also after every few strokes, so only the predictions
+     * themselves are opened for it and never the rest of the library.
+     */
     @Synchronized
-    fun search(query: String): List<Hit> = db.find(query) { read(it).doc }
+    fun held(): folio.research.Held = holding ?: folio.research.Held(db.strings("SELECT head FROM library WHERE deleted=0 AND instr(tags,?)>0", "\n${folio.research.PREDICTED}\n").map { read(it).doc }).also { holding = it }
+
+    /** The best [most] hits; ask for no more than will be shown. A result that a prediction holds back says so and shows none of its words. */
+    @Synchronized
+    fun search(query: String, most: Int = 100): List<Hit> { val hits = db.find(query, most) { read(it).doc }; if (hits.isEmpty()) return hits; val held = held(); return if (held.none) hits else hits.map(held::mask) }
 
     /** One-way, profile-wide protection. Already shared copies remain on their devices. */
     @Synchronized
@@ -203,7 +245,9 @@ class Store internal constructor(val root: File, forceFallback: Boolean) : Close
 
     private fun heads(id: String) = db.strings("SELECT id FROM heads WHERE doc=? ORDER BY id", id)
 
+    @Volatile private var holding: folio.research.Held? = null
     private fun project(id: String, base: Revision? = null) {
+        holding = null
         val current = heads(id).map(::read)
         // Keep an edit visible when the other branch deleted it. Ties are hash ordered.
         db.index(current.firstOrNull { !it.doc.deleted } ?: current.first(), base)
@@ -244,12 +288,28 @@ class Store internal constructor(val root: File, forceFallback: Boolean) : Close
 
     /** Save against what the editor actually read, even if another peer has since arrived. */
     fun save(doc: Doc, base: Doc): Revision = synchronized(this) { saveFrom(doc, base) }.announced()
-    private fun saveFrom(doc: Doc, base: Doc): Revision = commit {
+    /** Several documents that change for one reason: all are written, each from what it was based on, or none is. */
+    fun save(changes: List<Pair<Doc, Doc>>): List<Revision> = synchronized(this) {
+        commit {
+            for ((_, base) in changes) check(get(base.id) == base) { "“${base.title}” changed since this was proposed." }
+            changes.map { (doc, base) -> saveOn(doc, base) }
+        }
+    }.announced()
+    /** The same, with documents that are new. They appear together with the changes they belong to, or not at all. */
+    fun save(changes: List<Pair<Doc, Doc>>, fresh: List<Doc>): List<Revision> = synchronized(this) {
+        commit {
+            for ((_, base) in changes) check(get(base.id) == base) { "“${base.title}” changed since this was proposed." }
+            for (d in fresh) check(get(d.id) == null) { "“${d.title}” is already there." }
+            changes.map { (doc, base) -> saveOn(doc, base) } + fresh.map { saveAgainst(it, null) }
+        }
+    }.announced()
+    private fun saveFrom(doc: Doc, base: Doc): Revision = commit { saveOn(doc, base) }
+    private fun saveOn(doc: Doc, base: Doc): Revision {
         require(doc.id == base.id)
         val visibleBase = privacy.enforce(base)
         val parent = heads(doc.id).firstNotNullOfOrNull { read(it).takeIf { r -> r.doc == visibleBase } }
             ?: history(doc.id).firstOrNull { it.doc == visibleBase }
-        saveAgainst(doc, parent)
+        return saveAgainst(doc, parent)
     }
 
     // A notebook that names its pages keeps naming them, even when an editor built the new version
@@ -313,7 +373,7 @@ class Store internal constructor(val root: File, forceFallback: Boolean) : Close
             parent.doc.deleted != doc.deleted -> if (doc.deleted) Edit.TRASH else Edit.RESTORE
             else -> Edit.WRITE
         }
-        val saved = record(doc, listOfNotNull(parent?.id), edit, device, System.currentTimeMillis())
+        val saved = record(doc, listOfNotNull(parent?.id), edit, device, clock())
         val result = reconcile(doc.id) ?: saved
         project(doc.id, parent)
         return result
@@ -324,7 +384,7 @@ class Store internal constructor(val root: File, forceFallback: Boolean) : Close
         require(ids.isNotEmpty() && (expected == null || expected == ids.toSet())) {
             "The versions changed. Review them again."
         }
-        record(doc, ids, Edit.RESOLVE, device, System.currentTimeMillis()).also { project(doc.id) }
+        record(doc, ids, Edit.RESOLVE, device, clock()).also { project(doc.id) }
     } }.announced()
 
     private fun record(doc: Doc, parents: List<String>, edit: Edit, author: String, stamp: Long): Revision {
@@ -421,6 +481,48 @@ class Store internal constructor(val root: File, forceFallback: Boolean) : Close
         get(entries.first().id)!!
     }
 
+    /** Adds the synthetic demo study (see Demo) beside whatever is there. Returns its draft. */
+    fun demo(): Doc = commit {
+        for (doc in Demo.documents(::putBlob)) {
+            if (get(doc.id) == null) {
+                record(doc, emptyList(), Edit.CREATE, "sample", 1_797_552_000_000L)
+                project(doc.id)
+            }
+        }
+        get("demo-attention")!!
+    }
+
+    /** Adds the fictional memory study (see Study) beside whatever is there. Returns its notes. */
+    fun study(): Doc = commit {
+        for (doc in Study.documents(::putBlob)) if (get(doc.id) == null) {
+            record(doc, emptyList(), Edit.CREATE, "sample", 1_797_638_400_000L)
+            project(doc.id)
+        }
+        get("study-notes")!!
+    }
+
+    /** Adds the fictional school record beside whatever is there. Returns its notes. */
+    fun school(): Doc = addSample(School.documents(::putBlob), School.NOTES)
+    /** Adds the case about a reason nobody recorded. Returns its draft. */
+    fun report(): Doc = addSample(Report.documents(::putBlob), "report-draft")
+    /** Handwriting that works itself out, with a value from a paper. */
+    fun season(): Doc = addSample(Season.documents(::putBlob), "season-notes")
+    private fun addSample(docs: List<Doc>, open: String): Doc = commit {
+        for (doc in docs) if (get(doc.id) == null) { record(doc, emptyList(), Edit.CREATE, "sample", 1_797_638_400_000L); project(doc.id) }
+        get(open)!!
+    }
+    /** Adds the matched results to the school record, as if the office had just sent them. Null until the record is there. */
+    fun schoolMatched(): Doc? = synchronized(this) {
+        if (get(School.TOTALS) == null) return null
+        get(School.MATCHED) ?: save(School.matched(::putBlob)).doc
+    }
+
+    /** Adds the corrected edition of the sample's first paper, as if it had just arrived. Null until the study is there. */
+    fun studyCorrection(): Doc? = synchronized(this) {
+        if (get("study-paper-a") == null) return null
+        get(Study.FIXED) ?: save(Study.corrected(::putBlob)).doc
+    }
+
     fun exportArchive(output: OutputStream, known: Set<String> = emptySet(), sync: Boolean = false) {
         writeArchive(output, known, sync)
     }
@@ -429,11 +531,12 @@ class Store internal constructor(val root: File, forceFallback: Boolean) : Close
     /** Exactly the changes in `owed` that `known` does not list, with the PDFs they need. */
     internal fun exportOwed(output: OutputStream, owed: Owed, known: Set<String>) = writeArchive(output, known, true, only = owed)
 
-    fun importArchive(input: InputStream, sync: Boolean = false): Int = synchronized(transfers) {
-        receiveArchive(input, sync)
-    }
-    internal fun importBackup(input: InputStream, placed: Set<String>): Int = synchronized(transfers) {
-        receiveArchive(input, false, placed)
+    /** `from` is the paired device that sent it: what it sent is then owed to every other paired device. */
+    fun importArchive(input: InputStream, sync: Boolean = false, from: String? = null): Int = synchronized(transfers) {
+        receiveArchive(input, sync, from = from)
+    }.also { count -> if (count > 0 && from != null) for (l in relays) runCatching { l(from) } }
+    internal fun importBackup(input: InputStream, placed: Set<String>, lost: MutableSet<String>? = null): Int = synchronized(transfers) {
+        receiveArchive(input, false, placed, lost = lost)
     }
 
     fun inventory(): Set<String> = inventory(false)
@@ -585,7 +688,7 @@ class Store internal constructor(val root: File, forceFallback: Boolean) : Close
     @Synchronized
     internal fun applyBundle(
         records: Map<String, Incoming>, sync: Boolean, staged: Set<String>, policies: Set<String>,
-        installFiles: (Set<String>) -> Unit, load: (String) -> ByteArray
+        installFiles: (Set<String>) -> Unit, from: String? = null, load: (String) -> ByteArray
     ): Int = commit {
         require(!sync || policies.isEmpty())
         if (policies.isNotEmpty()) protect(policies)
@@ -621,6 +724,9 @@ class Store internal constructor(val root: File, forceFallback: Boolean) : Close
             append(id, bytes, change, staged)
             // What a person imports from an archive is new to every paired device, like anything they write.
             if (!sync && !change.data.localOnly) db.runSql("INSERT OR IGNORE INTO delivery SELECT peer,? FROM peers", id)
+            // Received from one paired device: owed to every other one, never back to its sender.
+            else if (sync && from != null && !change.data.localOnly)
+                db.runSql("INSERT OR IGNORE INTO delivery SELECT peer,? FROM peers WHERE peer <> ?", id, from)
             edited.add(change.data.id)
             count++
             for (child in waiters[id].orEmpty()) {

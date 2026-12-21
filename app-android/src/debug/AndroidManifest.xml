@@ -2,5 +2,8 @@
     <application>
         <activity android:name=".FixtureActivity" android:exported="false"/>
         <activity android:name=".DeskFixtureActivity" android:exported="false"/>
+        <activity android:name=".DeathFixtureActivity" android:exported="true"/>
+        <!-- The component laboratory. Only in debug builds: adb shell am start -n studio.folio.tablet/.LabActivity -->
+        <activity android:name=".LabActivity" android:exported="true" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|density|uiMode"/>
     </application>
 </manifest>

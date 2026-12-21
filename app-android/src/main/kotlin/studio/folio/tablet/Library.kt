@@ -3,10 +3,11 @@ package studio.folio.tablet
 import androidx.core.content.edit
 import android.widget.*
 import folio.*
+import folio.research.ownTag
 
 internal const val QUEUE_TAG = "reading-queue"
 
-private fun MainActivity.protectWorkspace() = saved {
+internal fun MainActivity.protectWorkspace() = saved {
     val project = doc.project
     work({ store.isProtected(project) }) { protected ->
         if (protected) {
@@ -26,20 +27,19 @@ private fun MainActivity.protectWorkspace() = saved {
     }
 }
 
+/** About the selection when there is one, otherwise everything AI can do here. */
+internal fun MainActivity.askAi() {
+    if(textMode && editor?.let { it.selectionStart!=it.selectionEnd }==true) askText(true)
+    else if(!textMode && sheet.selected.isNotEmpty()) askSelection(doc.strokes.filter { it.id in sheet.selected })
+    else aiStudio()
+}
+
 internal fun MainActivity.more() {
     val actions = mutableListOf<Pair<String, () -> Unit>>()
-    actions.add("Settings" to { choices("Settings",listOf(
-        "Writing and appearance" to { writingSettings() },
-        "AI connections" to { directAI.show() },
-        "Handwriting search" to { handwritingSearch() },
-        "Pair and sync" to { saved { services.sync() } }
-    )) })
-    actions.add("Ask AI" to {
-        if(textMode) askText(true)
-        else if(sheet.selected.isNotEmpty()) askSelection(doc.strokes.filter { it.id in sheet.selected })
-        else { chooseMode(Mode.LASSO);notice("Circle the handwriting, then tap Ask AI.") }
-    })
+    actions.add("Settings" to { folioSettings() })
+    actions.add("Ask Folio" to { askAi() })
     actions.add("Library and search" to { library() })
+    actions.add("Home" to { home() })
     if(!textMode) {
         actions.add((if(doc.kind==Kind.CANVAS) "Frames" else getString(R.string.page_control,page+1,doc.pages)) to { if(doc.kind==Kind.CANVAS) frames() else pagePicker() })
         actions.add("Writing tools" to { toolMenu() })
@@ -49,30 +49,28 @@ internal fun MainActivity.more() {
                 if (focusStrip != null) closeFocusStrip() else openFocusStrip()
             })
         actions.add("Share" to { sharePage() })
+        actions.add((if (markupOn) "Read only" else "Write again") to { setMarkup(!markupOn); say(if (markupOn) "The pen writes again" else "Read only. The pen marks nothing.") })
+        actions.add("Attach a PDF" to { pick(false) })
     }
+    actions.add("Quick note" to { quickCreate() })
     actions.add("Document details" to { metadata() })
     if (!textMode) actions.add("Write text" to { toggleText() })
     if (!textMode || !wideToolbar() || resources.configuration.screenWidthDp <= 860) actions.add("Split view" to { splitView() })
-    if (!textMode || resources.configuration.screenWidthDp < 470) {
+    // The header and the tray have both. Where there is no room for them, they are here.
+    val away = rooms.at != Room.WRITE
+    if (undoButton?.isShown != true && !away) {
         actions.add("Undo" to { undo() })
         actions.add("Redo" to { undo(true) })
     }
+    if (doc.kind != Kind.CANVAS && doc.pages > 1) actions.add("Continuous view" to { continuousView() })
     if (!textMode) actions.add("Page actions" to { pageMenu(sheet) })
-    actions.add("New document" to { creationPalette(overflowAnchor ?: bar) })
+    actions.add("New document" to { creationPalette(overflowAnchor ?: panel) })
     actions.add("Find in document" to { find() })
     actions.add("Export" to { exports() })
     actions.add("Writing and appearance" to { writingSettings() })
     val research = mutableListOf<Pair<String, () -> Unit>>()
     val workspace = mutableListOf<Pair<String, () -> Unit>>()
-    workspace.add("Keyboard shortcuts" to {
-        dialog("Keyboard shortcuts", label(
-            "Ctrl + N    Quick note\nCtrl + P    Library\nCtrl + T    Switch ink and text\nCtrl + F    Find\nCtrl + Shift + F    Search library\nCtrl + K    More actions\n" +
-            "Ctrl + S    Save\nCtrl + Z    Undo\nCtrl + Y or Ctrl + Shift + Z    Redo\nCtrl + C / V    Copy or paste selected ink\nEsc    Exit focus or clear selection\n\n" +
-            "You can also use the Meta key instead of Ctrl.\n\nOn a writing page\nPage Up or Down    Turn page\nCtrl + arrows    Pan\n" +
-            "Ctrl + plus or minus    Zoom\nCtrl + 0    Reset zoom\nCtrl + A    Select visible ink\n" +
-            "Enter    Page actions\n\nOn a split divider\nShift + left or right    Resize panes"
-        ))
-    })
+    workspace.add("Keyboard shortcuts" to { shortcuts() })
     research.add((if (QUEUE_TAG in doc.tags) "Remove from reading queue" else "Add to reading queue") to {
         val queued = QUEUE_TAG !in doc.tags
         edit(doc.copy(tags = if (queued) doc.tags + QUEUE_TAG else doc.tags - QUEUE_TAG))
@@ -86,11 +84,15 @@ internal fun MainActivity.more() {
     research.add("Sources and evidence" to { evidence() })
     if (textMode && doc.text.isNotBlank()) research.add("Review sources" to { sourceReview() })
     research.add("Backlinks" to { backlinks() })
+    if (doc.kind == Kind.PDF) research.add("Versions of this paper" to { paperVersions() })
+    research.add("Review queue" to { reviewQueuePanel() })
+    actions.add("Resume a project" to { resumeProject() })
+    if (textMode && editor != null) actions.add("How this sentence changed" to { sentencePast() })
     actions.add("History and recovery" to { history() })
     workspace.add("Pair and sync" to { saved { services.sync() } })
     actions.add("Research and links" to { choices("Research and links", research) })
     actions.add("Library tools" to { choices("Library tools", workspace) })
-    workspace.add("Open sample workspace" to { sample() })
+    workspace.add("Open a sample study" to { samples() })
     actions.add("Move to Trash" to {
         dialog("Move to Trash?", label("You can restore this document from Library."), "Move") {
             saved {
@@ -101,23 +103,57 @@ internal fun MainActivity.more() {
             }
         }
     })
-    choices(doc.title, actions)
+    // What is done to the page is done where the page is to be seen.
+    val onPage = listOf("Page ", "Frames", "Writing tools", "Focus", "Close focus", "Read only", "Write again", "Write text", "Split view", "Find in document", "Continuous view", "Page actions")
+    val left = actions.distinctBy { it.first }.map { (n, f) -> if (away && onPage.any { n.startsWith(it) }) n to { rooms.go(Room.WRITE); f() } else n to f }.toMutableList()
+    fun take(vararg names: String) = names.mapNotNull { n -> left.firstOrNull { it.first.startsWith(n) }?.also { left.remove(it) } }
+    val quick = take("Settings", "Find in document", if (textMode) "Export" else "Share", "Focus mode").toMutableList()
+    if (quick.size < 4) quick += take("Split view")
+    val trash = take("Move to Trash"); left.removeAll { it.first == "Ask Folio" }; val app = take("Home", "Library and search", "New document", "Resume a project", "Library tools", "Writing and appearance")
+    val about = take("Document details", "Research and links", "How this sentence changed", "History and recovery", "Export")
+    groupedMenu(doc.title, quick, listOf((if (textMode) "Draft" else "Page") to left, "Document" to about, "Folio" to app, "" to trash), near = overflowAnchor)
 }
 
 internal fun MainActivity.writingSettings() {
     choices("Writing and appearance", listOf(
         "Pen and hand" to { penSettings() },
         "Paper · ${settings.paperTone.name.lowercase()}, ${settings.paperRule.name.lowercase()}" to {
-            paperSettings(overflowAnchor ?: bar)
+            paperSettings(overflowAnchor ?: panel)
         },
         (if (scribbleErase) "Scribble to erase · on" else "Scribble to erase · off") to { toggleScribbleErase() },
         "Pen check · find missed pen touches" to { penCheck() },
         (if (settings.night) "Switch to light" else "Switch to dark") to {
-            settings.night = !settings.night
-            prefs.edit { putBoolean("night", settings.night) }
-            render()
+            shade(if (settings.night) Shade.LIGHT else Shade.DARK)
         }
     ))
+}
+
+/** Invented projects to try things on. Nothing here touches anyone's own notes. */
+internal fun MainActivity.samples() = choices("Sample studies", listOf(
+    "Memory study · link, compare, test an idea" to { study() },
+    "School record · what two totals cannot show" to { school() },
+    "Seed for the winter · handwriting that works itself out" to { saved { work({ store.season() }) { open(it) } } },
+    "A postponed report · a reason nobody recorded" to { saved { work({ store.report() }) { open(it) } } },
+    "Garden feeder · a paper, a note and a draft" to { sample() }
+))
+
+internal fun MainActivity.school() = saved {
+    work({ store.get("school-notes")?.takeIf { !it.deleted } to store.list().any { it.id == "school-matched" } }) { (notes, arrived) ->
+        if (notes == null) work({ store.school() }) { open(it) }
+        else choices("School record", listOfNotNull("Open the notes" to { open(notes) },
+            if (arrived) null else "Bring in the matched results" to { work({ store.schoolMatched() }) { it?.let { paper -> notice("“${paper.title}” arrived in ${paper.project}"); evidence?.load() } } }))
+    }
+}
+
+/** The fictional memory study. Once it is there, its corrected paper can be brought in as if it had just arrived. */
+internal fun MainActivity.study() = saved {
+    work({ store.get("study-notes")?.takeIf { !it.deleted } to store.list().any { it.id == "study-paper-a2" } }) { (notes, arrived) ->
+        if (notes == null) work({ store.study() }) { open(it) }
+        else choices("Memory study", listOfNotNull(
+            "Open the notes" to { open(notes) },
+            if (arrived) null else "Bring in the corrected paper" to { work({ store.studyCorrection() }) { it?.let { paper -> notice("“${paper.title}” arrived in ${paper.project}"); evidence?.load() } } }
+        ))
+    }
 }
 
 internal fun MainActivity.sample() = saved {
@@ -142,22 +178,11 @@ private fun MainActivity.editMetadata(protected: Boolean) {
     val name = input("Title", doc.title)
     val project = input("Project", doc.project)
     val notebook = input("Notebook", doc.notebook)
-    val tags = input("Tags, comma separated", doc.tags.joinToString(", "))
-    val pinned = CheckBox(this).apply {
-        setText(R.string.pin)
-        minHeight = dp(48)
-        isChecked = doc.pinned
-        setTextColor(colors.ink)
-    }
-    val restricted = CheckBox(this).apply {
-        setText(R.string.local_only)
-        minHeight = dp(48)
-        isChecked = doc.localOnly || protected
-        isEnabled = !protected
-        setTextColor(colors.ink)
-    }
-    box.mount(pinned)
-    box.mount(restricted)
+    val tags = input("Tags, comma separated", doc.tags.filterNot(::ownTag).joinToString(", "))
+    val pinned = switch(getString(R.string.pin), doc.pinned)
+    val restricted = switch(getString(R.string.local_only), doc.localOnly || protected).apply { isEnabled = !protected }
+    box.mount(pinned, FILL)
+    box.mount(restricted, FILL)
     if (protected) box.mount(label("Protected project. Moving this document keeps its history private.", 13, colors.accent))
     box.mount(label("Excludes future sync and paired AI. Previous copies stay on other devices. Manual library archives include private notes.", 13, colors.soft), FILL)
     val author = input("Author", doc.source.author)
@@ -170,7 +195,7 @@ private fun MainActivity.editMetadata(protected: Boolean) {
         val target = doc.copy(
             title = name.text.toString().ifBlank { doc.title },
             project = project.text.toString().ifBlank { "Inbox" }, notebook = notebook.text.toString(),
-            tags = tags.text.toString().split(',').map { it.trim() }.filter { it.isNotEmpty() },
+            tags = tags.text.toString().split(',').map { it.trim() }.filter { it.isNotEmpty() } + doc.tags.filter(::ownTag),
             pinned = pinned.isChecked, localOnly = restricted.isChecked,
             source = Source(author.text.toString(), date.text.toString(), doi.text.toString(), url.text.toString(), key.text.toString())
         )

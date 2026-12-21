@@ -1,5 +1,6 @@
 package folio.transport
 
+import folio.PeerState
 import folio.Store
 import java.io.Closeable
 import java.net.InetSocketAddress
@@ -34,8 +35,19 @@ data class SyncStatus(
 }
 
 /** The status a Mac shows for its paired tablet. The tablet starts every exchange, so the Mac only reports. */
-fun hostStatus(store: Store, paired: Boolean, listening: Int, paused: Boolean = false): SyncStatus {
-    val state = if (paired) store.peerState(TABLET) else null
+fun hostStatus(store: Store, paired: Boolean, listening: Int, paused: Boolean = false): SyncStatus =
+    hostStatus(store, if (paired) listOf(TABLET) else emptyList(), listening, paused)
+
+/**
+ * The status a Mac shows across all its paired devices. Nothing is called synced until every device
+ * has confirmed everything; the time shown is the oldest of their latest confirmations.
+ */
+fun hostStatus(store: Store, peers: List<String>, listening: Int, paused: Boolean = false): SyncStatus {
+    val states = peers.mapNotNull { store.peerState(it) }
+    val state = if (states.isEmpty()) null else PeerState(
+        pending = states.maxOf { it.pending },
+        confirmed = if (states.any { it.confirmed == 0L }) 0L else states.minOf { it.confirmed },
+        received = states.maxOf { it.received })
     val conflicts = store.conflicts().mapTo(hashSetOf()) { it.doc.id }.size
     val link = when {
         state == null -> Link.OFF
@@ -63,8 +75,11 @@ class SyncCoordinator(
     private val quiet: Long = 300,
     private val longest: Long = 2_000,
     private val retryCap: Long = 300_000,
-    private val connect: (Endpoint) -> Peer = ::Peer
+    private val connect: ((Endpoint) -> Peer)? = null,
+    /** The store's name for the Mac this coordinator syncs with. One coordinator per Mac. */
+    private val peer: String = MAC
 ) : Closeable {
+    private val open: (Endpoint) -> Peer = connect ?: { Peer(it, peer) }
     private val worker = ScheduledThreadPoolExecutor(1) { Thread(it, "Folio sync").apply { isDaemon = true } }
         .apply { removeOnCancelPolicy = true }
     private val lock = Any()
@@ -87,6 +102,8 @@ class SyncCoordinator(
     @Volatile private var link = Link.OFF
     @Volatile private var problem = ""
     private val subscription = store.onLocalChange { wake() }
+    /** A change from another Mac has to go on to this one. What this Mac sent itself is no reason to call it. */
+    private val relayed = store.onRelayed { from -> if (from != peer) wake() }
 
     /** The last status given to `status`. */
     @Volatile var latest = SyncStatus(Link.OFF)
@@ -95,7 +112,7 @@ class SyncCoordinator(
     private fun publish(next: Link = link, why: String = problem) {
         link = next
         problem = why
-        val state = runCatching { store.peerState(MAC) }.getOrNull()
+        val state = runCatching { store.peerState(peer) }.getOrNull()
         val conflicts = runCatching { store.conflicts().mapTo(hashSetOf()) { it.doc.id }.size }.getOrDefault(0)
         val shown = if (next == Link.SYNCED && conflicts > 0) Link.CONFLICT else next
         latest = SyncStatus(shown, state?.pending ?: 0, state?.confirmed ?: 0, state?.received ?: 0, conflicts,
@@ -171,11 +188,11 @@ class SyncCoordinator(
         for (place in places) {
             if (closed || paused) return
             try {
-                val unsettled = runCatching { store.flag(COMPARE_ALL + MAC) }.getOrDefault(false)
-                val peer = connect(place)
-                current = peer
-                peer.use { it.sync(store) { n -> runCatching { incoming(n) } } }
-                older = peer.olderHost
+                val unsettled = runCatching { store.flag(COMPARE_ALL + peer) }.getOrDefault(false)
+                val peerLink = open(place)
+                current = peerLink
+                peerLink.use { it.sync(store) { n -> runCatching { incoming(n) } } }
+                older = peerLink.olderHost
                 // The Mac proved itself with its certificate and accepted this tablet's credential,
                 // so the address it answered at is only where it is today.
                 if (place !== saved) runCatching { relocated(place) }
@@ -184,8 +201,8 @@ class SyncCoordinator(
                 // waiting for the next stroke. Bounded, so a change the Mac cannot take never spins.
                 // The same when a quick exchange found the two unequal: the next one compares everything.
                 // One that already compared everything is not repeated.
-                val owed = !older && ((runCatching { store.peerState(MAC)?.pending }.getOrNull() ?: 0) > 0 ||
-                    !unsettled && runCatching { store.flag(COMPARE_ALL + MAC) }.getOrDefault(false))
+                val owed = !older && ((runCatching { store.peerState(peer)?.pending }.getOrNull() ?: 0) > 0 ||
+                    !unsettled && runCatching { store.flag(COMPARE_ALL + peer) }.getOrDefault(false))
                 followUps = if (owed) followUps + 1 else 0
                 if (owed && followUps <= 2) synchronized(lock) { again = true }
                 publish(Link.SYNCED, if (older) "The Mac runs an older Folio. Notebooks with moved pages wait until it is updated." else "")
@@ -218,15 +235,15 @@ class SyncCoordinator(
 
     private fun watch(place: Endpoint) = synchronized(lock) {
         if (closed || paused || watcher?.isAlive == true) return
-        val peer = connect(place)
-        watching = peer
+        val peerLink = open(place)
+        watching = peerLink
         watcher = Thread({
             var refused = false
             try {
-                peer.watch(connected = { listening = true; worker.execute { publish() } }) { wake() }
+                peerLink.watch(connected = { listening = true; worker.execute { publish() } }) { wake() }
             } catch (_: AccessDenied) { refused = true } catch (_: Exception) { /* the link ended */ }
             listening = false
-            if (closed || paused || watching !== peer) return@Thread
+            if (closed || paused || watching !== peerLink) return@Thread
             if (refused) { denied = true; worker.execute { publish(Link.DENIED, "The Mac no longer accepts this tablet. Pair again.") } }
             else { worker.execute { publish() }; wake() }
         }, "Folio notices").apply { isDaemon = true; start() }
@@ -241,7 +258,7 @@ class SyncCoordinator(
 
     override fun close() {
         closed = true
-        subscription.close()
+        subscription.close(); relayed.close()
         stopWatching()
         runCatching { current?.close() }
         worker.shutdownNow()

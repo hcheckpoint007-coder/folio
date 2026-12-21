@@ -13,7 +13,9 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 internal enum class AiProvider(val label: String, val company: String) {
-    CHATGPT("ChatGPT", "OpenAI"), GEMINI("Gemini", "Google"), CLAUDE("Claude API", "Anthropic")
+    /** One account for models of many makers. Signed in to in the browser, for example with Google; no key is ever typed. */
+    ROUTER("OpenRouter", "OpenRouter and the model’s maker"),
+    CHATGPT("ChatGPT", "OpenAI"), GEMINI("Gemini", "Google"), CLAUDE("Claude", "Anthropic")
 }
 
 internal class AiAccount(val status: String, val authorized: Boolean = false,

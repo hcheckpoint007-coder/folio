@@ -253,7 +253,7 @@ internal class FreshInk(capacity: Int = 96) {
     }
 }
 
-private fun Path.appendOutline(s: Stroke) {
+internal fun Path.appendOutline(s: Stroke) {
     for (line in s.outlines) {
         if (line.size < 3) continue
         moveTo(line.first().x, line.first().y)
@@ -394,12 +394,17 @@ internal fun Stroke.cut(eraser: List<Point>, radius: Float, partial: Boolean): L
     return result
 }
 
-internal fun Collection<Stroke>.raster(box: RectF = extent()): Bitmap {
+/** The same ink for looking at on Folio's own surface: without a ground of its own, and light where that surface is dark. */
+internal fun Collection<Stroke>.quote(dark: Boolean): Bitmap {
+    val shown = if (dark) map { it.copy(color = paperInk(it.color, it.tool, true)) } else this
+    return shown.raster(ground = android.graphics.Color.TRANSPARENT)
+}
+internal fun Collection<Stroke>.raster(box: RectF = extent(), ground: Int = android.graphics.Color.WHITE): Bitmap {
     require(box.width().isFinite() && box.height().isFinite() && !box.isEmpty)
     val ratio = min(3f, 2048f / max(box.width(), box.height()))
     val bitmap = createBitmap(max(1, ceil(box.width() * ratio).toInt()), max(1, ceil(box.height() * ratio).toInt()), Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
-    canvas.drawColor(android.graphics.Color.WHITE)
+    canvas.drawColor(ground)
     canvas.scale(ratio, ratio)
     canvas.translate(-box.left, -box.top)
     canvas.clipRect(box)

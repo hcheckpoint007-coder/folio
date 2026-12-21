@@ -134,6 +134,26 @@ class SyncFailureTest {
         } }
     }
 
+    // 1a. The Mac has applied everything, the tablet stops before it hears so, and starts again from its disk.
+    @Test fun aTabletThatStopsAfterTheMacAppliedStillCountsItsChangesAsWaitingWhenItOpensAgain() = profiles { home ->
+        Desk(home).use { pair -> Proxy({ pair.host.port }).use { net ->
+            val expected = fill(pair)
+            net.loseReplyAfterDown = 300_000
+            assertFails { Peer(pair.through(net)).use { it.sync(pair.tab) } }
+            intact(pair.mac, expected)
+            val onMac = pair.mac.revisions(); val folder = pair.tab.root
+            pair.tab.close()
+            Store(folder).use { tab ->
+                intact(tab, expected); assertTrue(tab.sound())
+                assertEquals(30, tab.peerState(MAC)!!.pending, "nothing is called delivered that was never confirmed")
+                net.clear()
+                assertEquals(0, Peer(pair.through(net)).use { it.sync(tab) })
+                assertEquals(0, tab.peerState(MAC)!!.pending, "one more exchange settles it")
+                assertEquals(onMac, pair.mac.revisions(), "and the Mac applied nothing twice")
+            }
+        } }
+    }
+
     // 1b. The same, seen through the part of the app that syncs on its own.
     @Test fun afterTheNetworkReturnsSyncResumesByItselfAndTheStatusNeverClaimsMoreThanIsConfirmed() = profiles { home ->
         impatient {

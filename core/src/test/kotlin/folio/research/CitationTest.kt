@@ -90,3 +90,27 @@ class CitationTest {
         assertTrue("ink-1" in ids(CiteScope("starl coun")))
     }
 }
+
+class FitInsertionTest {
+    private fun put(text: String, at: Int, value: String) = text.substring(0, at) + folio.research.fitInsertion(text.substring(0, at), text.substring(at), value) + text.substring(at)
+    private val cite = "[Folio 2026, p. 1](folio://excerpt/a1)"
+
+    @org.junit.Test fun aCitationAtTheStartOfAHeadingBecomesItsOwnParagraphAndTheHeadingStays() {
+        val out = put("# The hidden denominator\n\nText.", 0, cite)
+        kotlin.test.assertEquals("$cite\n\n# The hidden denominator\n\nText.", out)
+        kotlin.test.assertTrue(out.lines().contains("# The hidden denominator"))
+        for (line in listOf("> quoted", "- item", "1. first", "| a | b |", "[graph](folio://stroke/s1)"))
+            kotlin.test.assertTrue(put(line, 0, cite).endsWith("\n\n$line"), line)
+    }
+    @org.junit.Test fun inlineTextGetsSpacesOnlyWhereItTouchesAWord() {
+        kotlin.test.assertEquals("as shown $cite here", put("as shown here", 9, cite).let { it.replace("  ", " ") })
+        kotlin.test.assertEquals("word $cite more", put("wordmore", 4, cite))
+        kotlin.test.assertEquals("end. $cite", put("end.", 4, cite))
+    }
+    @org.junit.Test fun aQuotationAlwaysGetsItsOwnParagraph() {
+        val quote = "\n> A line.\n\n$cite\n"
+        kotlin.test.assertEquals("Intro.\n\n> A line.\n\n$cite\n\nMore.", put("Intro.More.", 6, quote))
+        kotlin.test.assertEquals("> A line.\n\n$cite\n", put("", 0, quote))
+        kotlin.test.assertEquals("Intro.\n\n> A line.\n\n$cite\n\nNext", put("Intro.\n\nNext", 8, quote))
+    }
+}

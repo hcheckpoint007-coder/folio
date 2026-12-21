@@ -7,7 +7,6 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PathMeasure
 import android.graphics.Rect
-import android.transition.Fade
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -32,12 +31,15 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 internal fun MainActivity.dismissInspector(): Boolean {
+    val inks = quickInks; if (inks != null) { inks.leave(); if (inspector == null) return true }
     val window = inspector ?: return false
+    // It is closed from here on, also while it is still seen going.
+    inspector = null; inspectorAnchor = null
     window.dismiss()
     return true
 }
 
-private fun MainActivity.recentInks() =
+internal fun MainActivity.recentInks() =
     prefs.getString("recentInks", null).orEmpty().split(',').mapNotNull { it.toIntOrNull() }
 
 internal fun MainActivity.rememberInk(color: Int) {
@@ -79,7 +81,7 @@ internal fun MainActivity.inspectNib(anchor: View, index: Int, widthOnly: Boolea
         inspectNib(anchor, index, widthOnly, advanced = deeper, toggle = false)
     }
 
-    val page = panel.boundsInWindow()
+    val page = panel.boundsInWindow().apply { right -= leaf.overRight }
     val target = anchor.boundsInWindow()
     val gap = dp(8)
     page.inset(gap, gap)
@@ -141,11 +143,11 @@ internal fun MainActivity.inspectNib(anchor: View, index: Int, widthOnly: Boolea
     }.map { it.coerceIn(page.left, page.right - width) }
     val (x, y) = columns.flatMap { x -> rows.map { y -> x to y } }.minBy { (x, y) -> covered(x, y) }
 
-    val popup = PopupWindow(scroll, width, height, true).apply {
+    val popup = Popover(this, scroll, width, height, Rect(target)).apply {
+        // Between the short and the long form only the content changes.
+        still = !toggle
         setBackgroundDrawable(round(colors.surface, 20))
         elevation = dp(8).toFloat()
-        // Switching between quick and Advanced replaces the panel in place, without a second fade.
-        if (toggle) enterTransition = Fade().apply { duration = 165 }
         isOutsideTouchable = true
         setTouchModal(false)
         // The activity handles the real down, including the anchor's

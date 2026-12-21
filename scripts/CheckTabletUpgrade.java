@@ -86,7 +86,7 @@ class CheckTabletUpgrade {
 
     static void restore(File archive, File source, File empty) throws Exception {
         require(!empty.exists(), "Restore into an empty folder");
-        try (var target = new Store(empty); var input = new FileInputStream(archive)) { target.importArchive(input, false); }
+        try (var target = new Store(empty); var input = new FileInputStream(archive)) { target.importArchive(input, false, null); }
         compare(source, empty);
     }
 

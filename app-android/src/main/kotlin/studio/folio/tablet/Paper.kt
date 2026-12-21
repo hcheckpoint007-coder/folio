@@ -47,6 +47,17 @@ internal fun PdfRenderer.Page.passage(doc: Doc, region: Rect): Excerpt {
         label = (index + 1).toString(), rects = rects.ifEmpty { listOf(region) }, quote = quote, context = context)
 }
 
+/** The lines whose middle lies inside a box drawn on the page, whatever order the file keeps its words in. */
+internal fun PdfRenderer.Page.boxed(doc: Doc, region: Rect): Excerpt {
+    val lines = doc.pageText.getOrNull(index).orEmpty().ifBlank { readText() }.lines().map { it.trim() }.filter { it.isNotEmpty() }
+    val inside = lines.distinct().flatMap { line ->
+        find(line).filter { (it.left + it.right) / 2 in region.left..region.right && (it.top + it.bottom) / 2 in region.top..region.bottom }.map { line to it }
+    }.sortedWith(compareBy({ it.second.top }, { it.second.left }))
+    if (inside.isEmpty()) return passage(doc, region)
+    return Excerpt(sourceId = doc.id, hash = requireNotNull(doc.pdfHash), page = index, label = (index + 1).toString(),
+        rects = inside.map { it.second }, quote = inside.joinToString("\n") { it.first })
+}
+
 internal fun PdfRenderer.Page.find(query: String): List<Rect> {
     if (Build.VERSION.SDK_INT < 35 || query.isBlank()) return emptyList()
     return searchText(query).flatMap { result ->
@@ -245,11 +256,23 @@ internal fun flatten(
     file?.openPaper().use { pdf ->
         val out = android.graphics.pdf.PdfDocument()
         try {
+            var count = 0
             for (index in range) {
+                if (value.kind == Kind.NOTE && pdf == null) {
+                    // A long page is printed on as many sheets as it needs, divided between lines of writing.
+                    for (sheet in value.sheets(index)) {
+                        val page = out.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(PAGE_WIDTH.toInt(), PAGE_HEIGHT.toInt(), ++count).create())
+                        try {
+                            page.canvas.translate(0f, -sheet.start); page.canvas.clipRect(0f, sheet.start, PAGE_WIDTH, sheet.start + PAGE_HEIGHT)
+                            page.canvas.drawContents(value, index, sheet.start + PAGE_HEIGHT, paper, false, value.inkOn(index, sheet))
+                        } finally { out.finishPage(page) }
+                    }
+                    continue
+                }
                 pdf?.openPage(index).use { p ->
                     val w = p?.width ?: PAGE_WIDTH.toInt()
                     val h = p?.height ?: PAGE_HEIGHT.toInt()
-                    val page = out.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(w, h, index - range.first + 1).create())
+                    val page = out.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(w, h, ++count).create())
                     try {
                         val canvas = page.canvas
                         if (p != null) {

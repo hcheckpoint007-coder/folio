@@ -183,6 +183,40 @@ fun insertion(form: InsertForm, source: Doc, e: Excerpt): String? = when (form) 
     InsertForm.OBSERVATION -> if (e.comment.isBlank()) null else "${e.comment.trim()} ${citation(source, e)}"
 }
 
+private val blockStart = Regex("""^[ \t]{0,3}(#{1,6}[ \t]|>|[-*+][ \t]|\d{1,9}[.)][ \t]|\||\$\$|\[[^\]\n]*]\(folio://stroke/)""")
+
+/**
+ * `value` as it should be inserted between `before` and `after` so that it neither breaks the
+ * Markdown around it nor runs into a word. A block (it starts with a line break, like a quotation)
+ * always becomes its own paragraph. Inline text gets a space where it touches a word, and becomes its
+ * own paragraph when the caret is at the start of a heading, quotation, list item, table or figure
+ * line, which would otherwise stop being one.
+ */
+fun fitInsertion(before: String, after: String, value: String): String {
+    val lineBefore = before.substringAfterLast('\n')
+    val lineAfter = after.substringBefore('\n')
+    val block = value.startsWith("\n")
+    if (block) {
+        val body = value.trim('\n')
+        val lead = when {
+            before.isEmpty() || before.endsWith("\n\n") -> ""
+            before.endsWith("\n") -> "\n"
+            else -> "\n\n"
+        }
+        val tail = when {
+            after.isEmpty() -> "\n"
+            after.startsWith("\n\n") -> ""
+            after.startsWith("\n") -> "\n"
+            else -> "\n\n"
+        }
+        return lead + body + tail
+    }
+    if (lineBefore.isBlank() && blockStart.containsMatchIn(lineAfter)) return value + "\n\n"
+    val lead = if (before.isNotEmpty() && !before.last().isWhitespace() && !value.first().isWhitespace()) " " else ""
+    val tail = if (after.isNotEmpty() && after.first().isLetterOrDigit() && !value.last().isWhitespace()) " " else ""
+    return lead + value + tail
+}
+
 fun inkLink(stroke: Stroke): String = "[${linkText(stroke.transcript.take(60)).ifBlank { "Handwriting" }}](folio://stroke/${stroke.id})"
 fun docLink(doc: Doc): String = "[${linkText(doc.title).ifBlank { "Document" }}](folio://doc/${doc.id})"
 
@@ -225,7 +259,7 @@ class CiteIndex(private val target: Doc, docs: List<Doc>, isPrivate: (Doc) -> Bo
     init {
         val shared = !isPrivate(target)
         entries = buildList {
-            for (source in docs) {
+            for (source in docs.withoutHeld()) {
                 if (source.deleted) continue
                 val hidden = shared && isPrivate(source)
                 for (e in source.excerpts) add(Entry(Candidate(CandidateKind.PASSAGE, source, e), hidden))

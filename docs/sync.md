@@ -1,6 +1,6 @@
 # Sync between the tablet and the Mac
 
-Folio syncs one Android tablet with one Mac, directly, over the local network. There is no relay, cloud copy or account. This page describes what the code in this repository does.
+Folio syncs Android tablets with Macs, directly, over the local network. There is no relay, cloud copy or account. This page describes what the code in this repository does.
 
 ## Pairing
 
@@ -11,7 +11,9 @@ The invitation carries the Mac's address, port, a short code and a one-time secr
 
 The tablet keeps the Mac's certificate fingerprint and the shared secret, encrypted with a key held in the Android Keystore, in storage that is excluded from backups. The Mac keeps its side in the Keychain.
 
-One Mac accepts one tablet. To pair another, disconnect the first on the Mac. To unpair, use **Forget this Mac** on the tablet and **Disconnect** on the Mac; each side removes its own credential.
+A Mac can pair with several tablets and a tablet with several Macs. Each pair needs its own invitation and has its own secret and its own record of what has been received, so removing one leaves the others paired. To unpair, use **Forget this Mac** on the tablet and revoke the tablet on the Mac; each side removes its own credential.
+
+Tablets do not connect to each other, nor Macs to each other. A change from one device reaches the others through a device that both are paired with, and only while that device is reachable.
 
 ## The connection
 
@@ -40,10 +42,11 @@ When both sides changed the same note while apart:
 
 ## What is not done yet
 
-- More than one tablet per Mac, or more than one Mac per tablet.
 - Sync while Folio is in the background on Android.
 - Sync over the internet. There is code for an encrypted relay through a shared folder, but neither app uses it.
 
 ## Tests
 
-Sync is covered by the JVM tests in `core/src/test/kotlin/folio/sync/` and `folio/transport/`: convergence after concurrent edits, killed processes mid-sync and mid-save, a full disk on either side, repeated and out-of-order delivery, project privacy and a live timing test. An end-to-end run of the Mac's engine against the Android app on an emulator is in `scripts/check-live-sync.sh`; it needs a disposable emulator. None of this has been repeated between a physical tablet and a Mac for this preview.
+Going back to Folio Preview 0.8.3 or earlier on a Mac needs one new pairing, because the pairing record changed.
+
+Sync is covered by the JVM tests in `core/src/test/kotlin/folio/sync/` and `folio/transport/`: convergence after concurrent edits, killed processes mid-sync and mid-save, a full disk on either side, repeated and out-of-order delivery, project privacy and a live timing test. An end-to-end run of the Mac's engine against the Android app on an emulator is in `scripts/check-live-sync.sh`; it needs a disposable emulator. Several devices at once are covered by JVM tests and by one run on an emulator paired with two libraries on one Mac. None of this has been repeated between physical devices for this preview.

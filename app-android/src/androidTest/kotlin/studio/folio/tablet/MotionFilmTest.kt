@@ -112,10 +112,8 @@ class MotionFilmTest {
             write(1); hold()
             note("phase", "C to A by tapping the circle")
             tap(at { shelf!!.findViewWithTag("expand") }, "circle"); hold()
-            note("phase", "A to C from the palette menu")
-            tap(at { shelf!!.findViewWithTag("grip") }, "grip"); hold(700)
-            val item = minimizeItem()
-            tap(item, "Minimize"); hold()
+            note("phase", "A to C by tapping the grip")
+            tap(at { shelf!!.findViewWithTag("grip") }, "grip"); hold()
             note("phase", "C to A interrupted by writing")
             tap(at { shelf!!.findViewWithTag("expand") }, "circle"); SystemClock.sleep(110)
             write(2); hold()
@@ -133,20 +131,5 @@ class MotionFilmTest {
             flag.writeText("done")
             hold(500)
         }
-    }
-
-    /** Finds the menu row in whichever window is on top, through accessibility like a person's reader would. */
-    private fun minimizeItem(): Pair<Float, Float> {
-        ins.uiAutomation.serviceInfo = ins.uiAutomation.serviceInfo.apply {
-            flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
-        }
-        repeat(40) {
-            for (window in ins.uiAutomation.windows) {
-                val node = window.root?.findAccessibilityNodeInfosByText("Minimize")?.firstOrNull { it.text?.toString() == "Minimize" }
-                if (node != null) { val r = android.graphics.Rect(); node.getBoundsInScreen(r); return r.exactCenterX() to r.exactCenterY() }
-            }
-            SystemClock.sleep(50)
-        }
-        throw AssertionError("No Minimize item")
     }
 }

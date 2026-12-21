@@ -1,5 +1,6 @@
 package studio.folio.tablet
 
+import folio.research.withoutHeld
 import android.app.AlertDialog
 import android.widget.*
 import folio.*
@@ -12,10 +13,13 @@ internal fun MainActivity.flashMatch(query: String) {
     val index = page
     val hash = source.pdfHash ?: return
     work({ store.blob(hash).openPaper().use { pdf -> pdf.openPage(index).use { it.find(query) } } }) { rects ->
-        if (doc.id == source.id && page == index) {
-            if (sheet.readOnly) sheet.afterPaper = { sheet.locate(rects) } else sheet.locate(rects)
-        }
+        if (doc.id == source.id && page == index) locateOnPaper(rects)
     }
+}
+
+/** Marks places on the page that is open, once its paper is drawn. */
+internal fun MainActivity.locateOnPaper(rects: List<Rect>) {
+    if (sheet.readOnly) sheet.afterPaper = { sheet.locate(rects) } else sheet.locate(rects)
 }
 
 internal fun MainActivity.openPassage(source: Doc, e: Excerpt) {
@@ -124,7 +128,7 @@ internal fun MainActivity.passageDetails(source: Doc, e: Excerpt) {
 
 internal fun MainActivity.evidence() {
     val active = doc
-    work({ store.list().filter { it.project == active.project }.flatMap { s -> s.excerpts.map { s to it } } }) { pairs ->
+    work({ store.list().withoutHeld().filter { it.project == active.project }.flatMap { s -> s.excerpts.map { s to it } } }) { pairs ->
         if (pairs.isEmpty()) {
             dialog("Evidence", label("Open a PDF and choose Select passage. Drag over the text, then add your observation and claim."))
             return@work

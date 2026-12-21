@@ -74,11 +74,17 @@ class StudioTest {
                 v
             }
             val (x,y)=center(nib)
+            // The first tap offers the widths, the next one everything.
+            pen(x,y)
+            waitFor { quickInks?.open==true }
             pen(x,y)
             waitFor { inspector?.isShowing==true }
             pen(x,y)
             settle()
             act { assertNull(inspector);assertTrue(doc.strokes.isEmpty()) }
+            // The first tap offers the widths, the next one everything.
+            pen(x,y)
+            waitFor { quickInks?.open==true }
             pen(x,y)
             waitFor { inspector?.isShowing==true }
             settle()
@@ -118,10 +124,10 @@ class StudioTest {
                 val rail=shelf as ViewGroup
                 assertTrue(rail.left>=0 && rail.right<=panel.width && rail.top>=0 && rail.bottom<=panel.height)
                 assertEquals(125,sheet.zoomPercent)
-                val pen=rail.findViewWithTag<View>("favorite1")
+                val pen=rail.findViewWithTag<View>("favorite2")
                 pen.performClick()
                 assertNull(inspector)
-                assertEquals(Tool.PENCIL,settings.preset.tool)
+                assertEquals(Tool.HIGHLIGHTER,settings.preset.tool)
                 rail.findViewWithTag<View>("favorite0").performClick()
                 assertTrue(sheet.execute(PageAction.SELECT))
                 assertEquals(View.INVISIBLE,rail.visibility)
@@ -180,7 +186,7 @@ class StudioTest {
             assertSame(attached, sheet)
             assertFalse(detached)
             assertEquals(100, sheet.zoomPercent)
-            assertEquals("Inbox", titleView?.text.toString())
+            assertEquals(doc.title.ifBlank { "Untitled" }, titleView?.text.toString())
             assertNull(selectionBar)
             assertTrue(sheet.selected.isEmpty())
             assertFalse(sheet.contentDescription.contains("old selection"))
@@ -199,7 +205,7 @@ class StudioTest {
             assertFalse(detached)
             assertEquals(125, sheet.zoomPercent)
             assertTrue(sheet.contentDescription.contains("old selection"))
-            assertEquals("Tests", titleView?.text.toString())
+            assertEquals("First", titleView?.text.toString())
             assertFalse(undoButton!!.isEnabled)
             assertEquals(first.strokes,doc.strokes)
         }
@@ -210,26 +216,28 @@ class StudioTest {
         act { useComfortable(true); setDock("left") }
         settle(450)
         opaqueSwatches { shelf!!.findViewWithTag(it) }
-        // The compact rail folds them into a popover beside the ink chip.
+        // The agreed shelf opens them beside its ink.
         act { useComfortable(false) }
         settle(450)
         act { shelf!!.findViewWithTag<View>("colors").performClick() }
-        waitFor { inspector?.isShowing == true }
+        waitFor { quickInks?.open == true }
         settle(260)
-        opaqueSwatches { inspector!!.contentView.findViewWithTag(it) }
+        opaqueSwatches(close=4f) { quickInks!!.findViewWithTag(it) }
         act { dismissInspector() }
     }
 
-    private fun Session.opaqueSwatches(find: DeskFixtureActivity.(String) -> View) {
+    private fun Session.opaqueSwatches(count: Int = 6, close: Float = 0f, find: DeskFixtureActivity.(String) -> View) {
         act {
-            for (index in 0..5) {
+            for (index in 0 until count) {
                 val v = find("color$index")
                 val image = android.graphics.Bitmap.createBitmap(v.width,v.height,android.graphics.Bitmap.Config.ARGB_8888)
                 try {
                     repeat(3) {
                         image.eraseColor(android.graphics.Color.TRANSPARENT)
                         v.draw(android.graphics.Canvas(image))
-                        val center = image.getPixel(v.width/2, v.height/2)
+                        // The samples stand closer together than the keys under them.
+                        val shift = ((2.5f-index)*close*v.resources.displayMetrics.density).toInt(); val upright = (v.parent as View).let { it.height > it.width }
+                        val center = image.getPixel(v.width/2 + if (upright) 0 else shift, v.height/2 + if (upright) shift else 0)
                         assertEquals("Faded swatch $index",255,android.graphics.Color.alpha(center))
                     }
                 } finally { image.recycle() }
@@ -267,6 +275,38 @@ class StudioTest {
             assertEquals(0,doc.strokes.single().page)
             assertTrue(sheet.selected.isEmpty())
         }
+    }
+
+    @Test fun changesFromAnotherDeviceWaitForAnEraserThatIsStillDown() = launch {
+        act { edit(doc.copy(text="first")) }
+        waitFor { status?.contentDescription?.startsWith("Saved")==true && sheet.canChangePaper() }
+        var start = SystemClock.uptimeMillis()
+        fun pen(action:Int, step:Int, down:Float=.4f) = act {
+            val tool = MotionEvent.PointerProperties().apply { id=1; toolType=MotionEvent.TOOL_TYPE_STYLUS }
+            val point = MotionEvent.PointerCoords().apply { x=sheet.width*(.4f+step*.02f); y=sheet.height*down; pressure=.6f }
+            val event = MotionEvent.obtain(start,SystemClock.uptimeMillis(),action,1,arrayOf(tool),arrayOf(point),0,0,1f,1f,1,0,InputDevice.SOURCE_STYLUS,0)
+            try { assertTrue(sheet.dispatchTouchEvent(event)) } finally { event.recycle() }
+        }
+        pen(MotionEvent.ACTION_DOWN,0); pen(MotionEvent.ACTION_MOVE,2); pen(MotionEvent.ACTION_MOVE,4); pen(MotionEvent.ACTION_UP,6)
+        waitFor { doc.strokes.size==1 && sheet.canChangePaper() && status?.contentDescription?.startsWith("Saved")==true }
+        act { chooseMode(Mode.ERASE) }
+        // The eraser comes down beside the stroke and has not reached it when the other device's change arrives.
+        start = SystemClock.uptimeMillis()
+        pen(MotionEvent.ACTION_DOWN,3,.3f)
+        var synced = false
+        act { val mine=doc; work({ store.save(mine.copy(text="first\nadded on the Mac")) }) { synced=true;refresh() } }
+        waitFor { synced }
+        settle(600)
+        act {
+            assertTrue("the eraser is still down",sheet.inputActive)
+            assertFalse("an eraser is not a stroke being written",sheet.writingStroke)
+            assertEquals("the page was not replaced under the eraser","first",doc.text)
+        }
+        pen(MotionEvent.ACTION_MOVE,3,.4f); pen(MotionEvent.ACTION_MOVE,3,.5f); pen(MotionEvent.ACTION_UP,3,.5f)
+        waitFor { doc.text.endsWith("added on the Mac") && doc.strokes.isEmpty() && !sheet.inputActive }
+        waitFor { status?.contentDescription?.startsWith("Saved")==true }
+        act { val saved=store.get(doc.id)!!; assertEquals("the erasure was kept",0,saved.strokes.size); assertTrue(saved.text.endsWith("added on the Mac")) }
+        act { chooseMode(Mode.WRITE) }
     }
 
     @Test fun changesFromAnotherDeviceWaitForTheStrokeBeingWritten() = launch {

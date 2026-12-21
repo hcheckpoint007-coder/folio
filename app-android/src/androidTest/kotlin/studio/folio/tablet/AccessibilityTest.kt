@@ -116,7 +116,10 @@ class AccessibilityTest {
             scenario.ready()
             scenario.onActivity { a ->
                 val controls = a.desk.nodes().filter { it.isClickable && it !is InkPage }.toList()
-                assertTrue(controls.size >= 12)
+                // A narrow window keeps the rest of the tools behind its menu.
+                val narrow = a.resources.configuration.screenWidthDp < 600
+                assertTrue("Only ${controls.size} controls: ${controls.map { it.contentDescription ?: (it as? android.widget.TextView)?.text }}",
+                    controls.size >= if (narrow) 5 else 12)
                 assertTrue(controls.any { it.isSelected })
                 assertFalse(a.undoButton!!.isEnabled)
                 for (view in controls) {
@@ -136,7 +139,7 @@ class AccessibilityTest {
                 title.setTextSize(TypedValue.COMPLEX_UNIT_PX, title.textSize * 2)
                 a.bar.measure(View.MeasureSpec.makeMeasureSpec(a.bar.width, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
-                assertTrue("Title clipped at 200%", title.measuredHeight >= title.lineHeight)
+                assertTrue("Title clipped at 200%: ${title.measuredHeight} of ${title.lineHeight}", title.layout != null && title.layout.height <= title.measuredHeight)
             }
         }
     }

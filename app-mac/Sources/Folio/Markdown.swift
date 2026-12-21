@@ -108,7 +108,9 @@ struct Fences: Equatable {
     var body: NSFont { font(size) }
     func code(_ scale: CGFloat = 0.9) -> NSFont { .monospacedSystemFont(ofSize: size * scale, weight: .regular) }
     func heading(_ level: Int) -> NSFont {
-        switch level { case 1: font(size * 1.42, .bold); case 2: font(size * 1.2, .semibold); case 3: font(size * 1.06, .semibold); default: font(size, .semibold) }
+        // Headings are set in a serif, as on the tablet, unless the person chose a face of their own for the whole page.
+        let t = face == .system ? Typography(face: .serif, size: size) : self
+        return switch level { case 1: t.font(size * 1.6, .semibold); case 2: t.font(size * 1.25, .semibold); case 3: t.font(size * 1.1, .semibold); default: font(size, .semibold) }
     }
 }
 
@@ -255,8 +257,8 @@ extension NSAttributedString.Key {
         case .code: out.addAttributes([.font: type.code(), .backgroundColor: NSColor.quaternarySystemFill], range: span.content)
         case .link where caption: break
         case .link(let uri):
-            out.addAttribute(.foregroundColor, value: uri.hasPrefix("folio://") ? NSColor.controlAccentColor : NSColor.linkColor, range: span.content)
-            if !active { out.addAttributes([.underlineStyle: NSUnderlineStyle.single.rawValue, .underlineColor: NSColor.controlAccentColor.withAlphaComponent(0.3)], range: span.content) }
+            out.addAttribute(.foregroundColor, value: uri.hasPrefix("folio://") ? NSColor.folioAccent : NSColor.linkColor, range: span.content)
+            if !active { out.addAttributes([.underlineStyle: NSUnderlineStyle.single.rawValue, .underlineColor: NSColor.folioAccent.withAlphaComponent(0.3)], range: span.content) }
         case .math:
             if !active, let image = math?(s.substring(with: span.content), false) {
                 out.addAttributes(Self.hidden, range: span.whole)
@@ -266,7 +268,7 @@ extension NSAttributedString.Key {
             }
             out.addAttribute(.font, value: type.code(), range: span.content)
         case .footnote:
-            out.addAttributes([.font: type.font(type.size * 0.72), .baselineOffset: type.size * 0.32, .foregroundColor: NSColor.controlAccentColor], range: span.content)
+            out.addAttributes([.font: type.font(type.size * 0.72), .baselineOffset: type.size * 0.32, .foregroundColor: NSColor.folioAccent], range: span.content)
         }
         for marker in [before, after] where marker.length > 0 {
             if active { out.addAttribute(.foregroundColor, value: NSColor.tertiaryLabelColor, range: marker) }
@@ -299,7 +301,7 @@ final class FolioFragment: NSTextLayoutFragment {
             let lineY = point.y + first.midY
             switch d.block {
             case .quote: draw {
-                context.setFillColor(NSColor.controlAccentColor.withAlphaComponent(0.55).cgColor)
+                context.setFillColor(NSColor.folioAccent.withAlphaComponent(0.55).cgColor)
                 context.fill(CGRect(x: left + 2, y: point.y, width: 3, height: frame.height + spacing)) }
             case .code, .fence: draw {
                 context.setFillColor(NSColor.quaternarySystemFill.cgColor)
@@ -311,7 +313,7 @@ final class FolioFragment: NSTextLayoutFragment {
                 else { context.setStrokeColor(NSColor.secondaryLabelColor.cgColor); context.setLineWidth(1.2); context.strokeEllipse(in: dot) } }
             case .task(_, let done): draw {
                 let name = done ? "checkmark.circle.fill" : "circle"
-                let config = NSImage.SymbolConfiguration(pointSize: 15, weight: .regular).applying(.init(hierarchicalColor: done ? .controlAccentColor : .secondaryLabelColor))
+                let config = NSImage.SymbolConfiguration(pointSize: 15, weight: .regular).applying(.init(hierarchicalColor: done ? NSColor.folioAccent : .secondaryLabelColor))
                 if let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config) {
                     let box = CGRect(x: left + em - 22, y: lineY - image.size.height / 2 + 1, width: image.size.width, height: image.size.height)
                     NSGraphicsContext.saveGraphicsState()

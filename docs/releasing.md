@@ -15,6 +15,7 @@ Source is published from `main`. Binaries, when there are any, go to GitHub Rele
 - The application id is `studio.folio.tablet`. Every release must be signed with the same key as the previous one, or Android refuses the update and the person would have to uninstall, losing their notes. The key is held by the maintainer outside this repository. Never generate a replacement key for a release.
 - Increase `versionCode` in `app-android/build.gradle.kts` above every previously released code.
 - Build `:app-android:assembleRelease`, sign it outside the repository with `apksigner`, then check it with `apksigner verify --print-certs` (same certificate as the last release) and `zipalign -c -P 16 4`.
+- A build for a store takes `-Pfolio.store=true` and `-Pfolio.report.url=https://…`, the address that receives reports about generated answers. Without the address such a build has no generated answers at all. On the Mac the same is `FOLIO_STORE=1` and `FOLIO_REPORT_URL`.
 - Install it over the previous release on a test device with a library, and check that every note opens. Write down how to go back: the previous APK and an archive exported before the update.
 - Never publish a debug build as a release.
 

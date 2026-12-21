@@ -21,7 +21,7 @@ class AssistantScopeTest {
             repeat(160) {
                 val root = automation.rootInActiveWindow
                 if (root?.packageName == context.packageName) {
-                    val match = root.findAccessibilityNodeInfosByText(label).firstOrNull { it.text?.toString() == label }
+                    val match = root.findAccessibilityNodeInfosByText(label).firstOrNull { it.text?.toString() == label || it.contentDescription?.toString() == label }
                     if (match != null) return match
                 }
                 SystemClock.sleep(50)
@@ -32,7 +32,7 @@ class AssistantScopeTest {
         ActivityScenario.launch<DeskFixtureActivity>(intent).use { scenario ->
             val fragment = "in order to learn"
             val full = "Before $fragment. After"
-            find("Inbox")
+            find("Research")
             scenario.onActivity { a ->
                 a.toggleText()
                 a.editor!!.setText(full)

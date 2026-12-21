@@ -74,7 +74,12 @@ class WindowAccessibilityTest {
     private fun Node.act(action: Int = Node.ACTION_CLICK, bundle: Bundle? = null) {
         assertTrue("Control is enabled", isEnabled)
         assertTrue("Action $action is exposed", has(action))
-        assertTrue("Action $action was accepted", performAction(action, bundle))
+        val before = SystemClock.uptimeMillis()
+        if (!performAction(action, bundle)) {
+            val took = SystemClock.uptimeMillis() - before; val there = refresh(); val bounds = Rect().also { getBoundsInScreen(it) }
+            SystemClock.sleep(400); val again = refresh() && performAction(action, bundle)
+            throw AssertionError("$name refused action $action after $took ms; still there=$there visible=$isVisibleToUser enabled=$isEnabled clickable=$isClickable at $bounds; a second time, 400 ms later, accepted=$again")
+        }
     }
 
     private fun Node.enter(value: String) {
@@ -114,32 +119,31 @@ class WindowAccessibilityTest {
         find("new editable value") { it.isEditable && it.text?.toString() == "Field journal" }
         button("Save").act()
         assertEquals(main, button("Document details. Field journal").windowId)
-        find("save state") { it.name.startsWith("Saved") && "Pair and sync" in it.name }
+        find("save state") { it.name == "Document details. Field journal" && it.state.startsWith("Saved") }
         button("Undo").act()
         assertEquals(main, button("Document details. Quick note").windowId)
     }
 
     @Test fun searchExposesResultNamesSelectionAndLiveFeedback() = fixture { main ->
         button("Library and search").act()
+        button("Everything").act()
         val popup = dialog("Library", main)
         val result = find("named result") { it.name.startsWith("Quick note.") && "Inbox" in it.name && it.isClickable }
         assertEquals(popup, result.windowId)
         assertTrue(result.isSelected)
         assertTrue(result.isScreenReaderFocusable)
         field("Search notes, passages and ink").enter("nonexistentfixture")
-        button("Find").act()
         val status = find("search response") { it.name.startsWith("No matches") }
         assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, status.liveRegion)
         assertTrue(status.isHeading)
         field("Search notes, passages and ink").enter("Quick")
-        button("Find").act()
         find("single search result") { it.name == "1 result" }
         find("open matching document") { it.isClickable && it.name.startsWith("Quick note.") }.act()
         assertEquals(main, button("Library and search").windowId)
     }
 
     @Test fun pageNumberErrorStaysEditableAndCanBeCorrected() = fixture { main ->
-        button("More actions").act()
+        button("Settings and more actions").act()
         button("Page 1 of 1. Choose page").act()
         val popup = dialog("1 page", main)
         assertTrue(button("Page 1").isSelected)
@@ -150,7 +154,7 @@ class WindowAccessibilityTest {
         assertEquals(popup, invalid.windowId)
         invalid.enter("1")
         button("Go").act()
-        assertEquals(main, button("More actions").windowId)
+        assertEquals(main, button("Settings and more actions").windowId)
     }
 
     @Test fun favoriteLongPressExposesColorAndWidth() = fixture { main ->
@@ -175,15 +179,16 @@ class WindowAccessibilityTest {
 
     @Test fun displayBoundsAndEditableTextSurviveReadingMode() = fixture { main ->
         val display = Rect().also { service.rootInActiveWindow.getBoundsInScreen(it) }
-        for (name in listOf("Library and search", "More actions", "Markup")) {
+        for (name in listOf("Library and search", "Settings and more actions", "Ask Folio", "Write", "Research", "Explore")) {
             val target = button(name)
             val bounds = Rect().also { target.getBoundsInScreen(it) }
             assertTrue("$name inside display", display.contains(bounds))
             assertTrue("$name has a usable target", bounds.width() >= context.dp(44) && bounds.height() >= context.dp(44))
         }
-        button("More actions").act()
-        button("Write text").act()
-        val source = field("Markdown source. Start writing…")
+        button("Settings and more actions").act()
+        // The shelf has a tool of the same name, and its window stays the active one for a moment.
+        find("“Write text” in the menu") { it.windowId != main && it.className?.toString() == Button::class.java.name && it.name == "Write text" }.act()
+        val source = field("Start writing…")
         source.enter("Field study")
         find("updated text") { it.isEditable && it.text?.toString() == "Field study" }
         button("Reading view").act()
@@ -191,7 +196,7 @@ class WindowAccessibilityTest {
         assertEquals(main, preview.windowId)
         find("readable document") { !it.isEditable && it.text?.toString() == "Field study" }
         preview.act()
-        val editor = field("Markdown source. Start writing…")
+        val editor = field("Start writing…")
         assertEquals("Field study", editor.text.toString())
     }
 }

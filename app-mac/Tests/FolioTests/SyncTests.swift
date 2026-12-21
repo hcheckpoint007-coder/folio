@@ -56,4 +56,15 @@ import XCTest
         for secret in ["192.168", "48528", "folio-before", "Tablet connected", NSUserName()] { XCTAssertFalse(text.contains(secret), secret) }
         XCTAssertEqual(fields["changesWaiting"] as? Int, 0); XCTAssertEqual(fields["state"] as? String, "SYNCED")
     }
+
+    func testSeveralDevicesDecodeWithTheirOwnBacklogs() throws {
+        let json = #"{"status":"Paired. Waiting for the tablet.","paired":true,"listening":true,"addresses":[],"state":"WAITING","label":"1 change waiting for your devices","pending":1,"devices":[{"id":"first","name":"Galaxy Tab S10","since":0,"pending":0,"confirmed":1797590000000},{"id":"k3x9q2m7ab","name":"Pixel 9","since":1797590000000,"pending":1,"confirmed":0}]}"#
+        let s = try JSONDecoder().decode(SyncStatus.self, from: Data(json.utf8))
+        XCTAssertEqual(s.devices?.map(\.name), ["Galaxy Tab S10", "Pixel 9"])
+        XCTAssertEqual(s.devices?.last?.pending, 1)
+        XCTAssertEqual(s.link, .waiting)
+        // An older helper sends no device list; the pane then shows none.
+        let older = try JSONDecoder().decode(SyncStatus.self, from: Data(#"{"status":"Ready","paired":false,"listening":false,"addresses":[]}"#.utf8))
+        XCTAssertNil(older.devices)
+    }
 }

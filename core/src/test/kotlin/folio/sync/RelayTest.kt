@@ -71,11 +71,13 @@ class RelayTest {
             d.fromMac.push(); d.fromTab.pull(); d.fromTab.push()
             val files = d.files()
             assertEquals(3, files.size)
+            // Peer names are looked for as they would appear if leaked ("mac" in quotes): three letters on
+            // their own turn up in random ciphertext about once in a few thousand runs.
             for (file in files) {
                 assertTrue(Regex("[a-f0-9]{40}").matches(file.name), file.name)
                 assertFalse(hash.startsWith(file.name) || file.name in hash)
                 val text = String(file.readBytes(), Charsets.ISO_8859_1)
-                for (word in listOf("private", "Confidential", "Thesis", "diary", "thesis-draft", "%PDF", "AAAAAAAA", "mac", "tablet", hash, d.mac.device, d.tab.device))
+                for (word in listOf("private", "Confidential", "Thesis", "diary", "thesis-draft", "%PDF", "AAAAAAAA", "\"mac\"", "\"tablet\"", hash, d.mac.device, d.tab.device))
                     assertFalse(word in text, "${file.name} shows \"$word\"")
             }
             // Sealing the same content twice never gives the same bytes.

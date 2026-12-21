@@ -31,10 +31,19 @@ internal fun mergeNearby(found: Collection<List<InetSocketAddress>>): List<InetS
  */
 internal fun keepCaret(before: String, after: String, caret: Int): Int {
     val at = caret.coerceIn(0, before.length)
-    if (after.length >= at && after.regionMatches(0, before, 0, at)) return at
-    val tail = before.length - at
-    if (after.length >= tail && after.regionMatches(after.length - tail, before, at, tail)) return after.length - tail
-    return at.coerceAtMost(after.length)
+    val place = when {
+        after.length >= at && after.regionMatches(0, before, 0, at) -> at
+        (before.length - at).let { tail -> after.length >= tail && after.regionMatches(after.length - tail, before, at, tail) } -> after.length - (before.length - at)
+        else -> at.coerceAtMost(after.length)
+    }
+    return wholeLetter(after, place)
+}
+
+/** `i`, or the end of the letter it falls inside, so a caret never splits a Telugu syllable or an emoji. */
+internal fun wholeLetter(text: String, i: Int): Int {
+    if (i <= 0 || i >= text.length) return i.coerceIn(0, text.length)
+    val letters = java.text.BreakIterator.getCharacterInstance().apply { setText(text) }
+    return if (letters.isBoundary(i)) i else letters.following(i)
 }
 
 /** True when a remote change may replace the open document now. */
@@ -79,4 +88,15 @@ internal fun diagnosticsText(
     for ((name, value) in syncDetails(status, deferred, backup, clock)) appendLine("$name: $value")
     appendLine("Nearby Macs found: $nearby")
     append("Backups kept: $backups")
+}
+
+/** What turning on copies into a chosen folder means, in plain words. `size` writes a byte count. */
+internal fun folderPreview(documents: Int, private: Int, plan: folio.MirrorPlan, size: (Long) -> String): String {
+    fun n(count: Int, one: String, many: String = one + "s") = "$count ${if (count == 1) one else many}"
+    return buildString {
+        append("The whole library with its history: ${n(documents, "document")}, ${size(plan.bytes)} to copy now. After that, each daily backup is copied too, and the newest ${plan.keeps} are kept.")
+        if (private > 0) append(" This includes ${n(private, "private document")}.")
+        append(" The files are not encrypted: anyone who can open that folder can read them.")
+        if (plan.removes.isNotEmpty()) append(" ${n(plan.removes.size, "older copy", "older copies")} Folio made there would be removed.")
+    }
 }

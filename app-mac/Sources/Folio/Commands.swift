@@ -1,11 +1,12 @@
 import AppKit
 import PDFKit
+import os
 import UniformTypeIdentifiers
 
 /// Everything a menu, shortcut or context menu can do to the library.
 extension WorkspaceController {
     private var undoer: UndoManager { App.shared.undo }
-    private struct Imported: Decodable { let id: String?; let title: String?; let existing, trashed: Bool?; let records: Int? }
+    struct Imported: Decodable { let id: String?; let title: String?; let existing, trashed: Bool?; let records: Int? }
     private struct Bytes: Decodable { let bytes: Int }
 
     // Make -----------------------------------------------------------------------------------
@@ -106,28 +107,40 @@ extension WorkspaceController {
     }
     @objc func showInfo(_ sender: Any?) { showInspector(.info) }
     @objc func showLinks(_ sender: Any?) { showInspector(.research) }
+    @objc func showEvidence(_ sender: Any?) { showInspector(.evidence) }
+    @objc func showSentenceHistory(_ sender: Any?) {
+        guard let e = area.activeEditor else { return }; let at = e.text.selectedRange().location
+        showInspector(.evidence); let m = inspector.evidence
+        Task { if let id = inspector.session?.id { await m.load(id); m.sums.tell(start: at) } }
+    }
     @objc func showContents(_ sender: Any?) { showInspector(.contents) }
     @objc func reopenLibrary(_ sender: Any?) { perform { [self] in await library.open() } }
 
     // Files ----------------------------------------------------------------------------------
 
-    static let importTypes: [UTType] = [.pdf, .plainText, UTType(filenameExtension: "md") ?? .plainText, UTType(filenameExtension: "folio") ?? .data]
+    static let importTypes: [UTType] = [.pdf, .plainText, UTType(filenameExtension: "md") ?? .plainText, UTType(filenameExtension: "folio") ?? .data, .png, .jpeg, .heic, .webP, .gif, .tiff]
     @objc func importDocuments(_ sender: Any?) {
         guard let window = view.window else { return }
-        let panel = NSOpenPanel(); panel.allowsMultipleSelection = true; panel.allowedContentTypes = Self.importTypes; panel.prompt = "Import"; panel.message = "Choose PDF, Markdown or text files, or a Folio archive."
+        let panel = NSOpenPanel(); panel.allowsMultipleSelection = true; panel.allowedContentTypes = Self.importTypes; panel.prompt = "Import"; panel.message = "Choose PDF, image, Markdown or text files, or a Folio archive."
         panel.beginSheetModal(for: window) { [self] in if $0 == .OK { _ = importFiles(panel.urls) } }
     }
     @discardableResult func importFiles(_ files: [URL], into target: Scope? = nil) -> Bool {
         let known = files.filter { ["pdf", "md", "markdown", "txt", "folio"].contains($0.pathExtension.lowercased()) }
-        guard !known.isEmpty else { return false }
         let place = target ?? scope
+        let pictures = files.filter { ImagePaper.extensions.contains($0.pathExtension.lowercased()) }
+        if !pictures.isEmpty {
+            // A picture too large to take is named, not read into memory first.
+            let read = pictures.map { f in (f.deletingPathExtension().lastPathComponent, ((try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) > ImagePaper.maxBytes ? Data(count: ImagePaper.maxBytes + 1) : (try? Data(contentsOf: f)) ?? Data()) }
+            importPictures(read, into: place.project ?? "Inbox")
+        }
+        guard !known.isEmpty else { return !pictures.isEmpty }
         perform { [self] in
             var last: String?, failed: [String] = [], kept: [String] = []
             for (i, file) in known.enumerated() {
                 inspector.progress = known.count == 1 ? "Importing \(file.lastPathComponent)" : "Importing \(i + 1) of \(known.count)"
                 defer { inspector.progress = nil }
                 do {
-                    let r: Imported = try await library.call("import", ["path": .string(file.path), "project": .string(place.project ?? "Inbox")], timeout: 600)
+                    let r: Imported = try await Boxed.lend(file) { try await library.call("import", ["path": .string($0.path), "project": .string(place.project ?? "Inbox")], timeout: 600) }
                     if r.existing == true { kept.append(file.lastPathComponent); if r.trashed == true, let id = r.id { try await library.change([id], ["deleted": false]) } }
                     if let n = r.records { inspector.flash(n == 0 ? "Already up to date" : "Imported \(n) change\(n == 1 ? "" : "s")") }
                     last = r.id ?? last
@@ -140,10 +153,10 @@ extension WorkspaceController {
         }
         return true
     }
-    private func save(_ name: String, _ type: UTType, _ write: @escaping (URL) async throws -> Void) {
+    func save(_ name: String, _ type: UTType, _ write: @escaping (URL) async throws -> Void) {
         guard let window = view.window else { return }
         let panel = NSSavePanel(); panel.allowedContentTypes = [type]; panel.nameFieldStringValue = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-"); panel.canCreateDirectories = true
-        panel.beginSheetModal(for: window) { [self] in if $0 == .OK, let url = panel.url { perform { try await write(url); self.inspector.flash("Exported") } } }
+        panel.beginSheetModal(for: window) { [self] in if $0 == .OK, let url = panel.url { perform { try await Boxed.fetch(url) { try await write($0) }; self.inspector.flash("Exported") } } }
     }
     private func export(_ kind: String, _ suffix: String, _ type: UTType) {
         guard let s = session else { return }
@@ -292,6 +305,7 @@ extension WorkspaceController {
         perform { [self] in
             let lines: HandwritingLines = try await library.call("lines", ["id": .string(s.id), "strokes": JSON(ids)])
             let found = await Recognizer.read(lines.images.compactMap { Data(base64Encoded: $0) }, languages: nil)
+            if found.isEmpty { await sayIfUnavailable() }
             sheet(TranscriptSheet(image: Data(base64Encoded: lines.whole).flatMap(NSImage.init(data:)), text: found.isEmpty ? lines.text : found.joined(separator: "\n"), suggestions: lines.suggestions, recognized: true) { [self] text in dismissSheet(); if let text { saveTranscript(text, ids, s) } }, NSSize(width: 520, height: 420))
         }
     }
@@ -329,6 +343,10 @@ extension WorkspaceController {
             Task { await s.patch(["frames": .array(next.map(\.json))]); inspector.documentMoved() }
         }
     }
+    /// An empty transcript can still be typed into, but it must not look as if there was nothing to read.
+    private func sayIfUnavailable() async {
+        if (try? await Recognizer.works()) != true { inspector.flash("macOS text recognition isn\u{2019}t working right now. Type the words, or reopen Folio and try again.") }
+    }
     @objc func recognizePage(_ sender: Any?) {
         guard let p = area.activePages, let page = p.paper.document?.page(at: p.page) else { return }
         let s = p.session, index = p.page, map = PageMap(page), k: CGFloat = 2.5
@@ -336,6 +354,7 @@ extension WorkspaceController {
         perform { [self] in
             guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
             let found = await Recognizer.read(cg)
+            if found.isEmpty { await sayIfUnavailable() }
             sheet(TranscriptSheet(image: image, text: found.joined(separator: "\n"), suggestions: [], recognized: true, page: index + 1) { [self] text in
                 dismissSheet()
                 if let text { perform { [self] in guard await s.flush() else { return }; s.take(try await library.call("recognized", ["id": .string(s.id), "page": .int(index), "text": .string(text)])); inspector.flash("Page text saved for search") } }
@@ -395,6 +414,12 @@ extension WorkspaceController {
 
     @objc func quickOpen(_ sender: Any?) { pickNote("Open a note", "Open") { [self] id in open(id) } }
     @objc func showCommands(_ sender: Any?) { sheet(CommandSheet(commands: CommandList.all(in: view.window)) { [self] c in dismissSheet(); if let c { DispatchQueue.main.async { if !NSApp.sendAction(c.action, to: c.target, from: c.item), let t = c.found { _ = t.perform(c.action, with: c.item) } } } }, NSSize(width: 520, height: 400)) }
+    func pickPaper(_ title: String, _ papers: [NoteItem], _ then: @escaping (String) -> Void) {
+        sheet(NotePicker(title: title, action: "Link", notes: papers.sorted { $0.stamp > $1.stamp }, offersNew: false) { [self] choice in
+            dismissSheet()
+            if case .note(let id) = choice { then(id) }
+        }, NSSize(width: 460, height: 420))
+    }
     private func pickNote(_ title: String, _ action: String, drafts: Bool = false, _ then: @escaping (String) -> Void) {
         let current = session?.id
         sheet(NotePicker(title: title, action: action, notes: library.items.filter { !$0.deleted && $0.id != current && (!drafts || $0.kind == .note || $0.kind == .draft) }.sorted { $0.stamp > $1.stamp }, offersNew: drafts) { [self] choice in
@@ -420,13 +445,45 @@ import SwiftUI
 import Vision
 
 enum Recognizer {
-    static func read(_ image: CGImage, languages: [String]? = nil) async -> [String] {
-        await Task.detached(priority: .userInitiated) {
+    struct NotRead: Error {}
+    /// Each line with its place, or an error when the recognizer itself failed. A failure is not a page without words.
+    static func lines(_ image: CGImage, languages: [String]? = nil, priority: TaskPriority = .utility) async throws -> [(String, CGRect)] {
+        try await Task.detached(priority: priority) {
             let r = VNRecognizeTextRequest(); r.recognitionLevel = .accurate; r.usesLanguageCorrection = true; r.automaticallyDetectsLanguage = true
             if let languages { r.recognitionLanguages = languages }
-            try? VNImageRequestHandler(cgImage: image).perform([r])
-            return (r.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+            try VNImageRequestHandler(cgImage: image).perform([r])
+            guard let results = r.results else { throw NotRead() }
+            return results.compactMap { o in o.topCandidates(1).first.map { ($0.string, o.boundingBox) } }
         }.value
+    }
+    typealias Reader = (CGImage) async throws -> [(String, CGRect)]
+    private static let log = Logger(subsystem: "studio.folio.mac", category: "recognizer")
+    /// Recognition itself is not working: its model cannot be loaded, for a while, on first use or on a busy Mac.
+    struct Unavailable: LocalizedError { var errorDescription: String? { "macOS text recognition isn\u{2019}t working right now." } }
+    /// The same, but an empty answer is believed, and a failure blamed on the picture, only when the recognizer can read a
+    /// control picture with known words. If it cannot, no picture is at fault and the answer is Unavailable.
+    static func sure(_ image: CGImage, read: Reader = { try await Recognizer.lines($0) }) async throws -> [(String, CGRect)] {
+        var failure: Error?
+        do { let found = try await read(image); if !found.isEmpty { return found } } catch { failure = error }
+        if (try? await works(read)) == true { if let failure { throw failure }; return [] }
+        log.notice("Text recognition is unavailable: \(failure.map { String(describing: $0) } ?? "no words and no error, also for the control picture", privacy: .public)")
+        throw Unavailable()
+    }
+    /// Reads a picture with known words.
+    static func works(_ read: Reader = { try await Recognizer.lines($0) }) async throws -> Bool {
+        guard let control else { return true }
+        return try await read(control).contains { $0.0.localizedCaseInsensitiveContains("reading") }
+    }
+    static let control: CGImage? = {
+        let size = CGSize(width: 640, height: 160)
+        guard let c = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        c.setFillColor(CGColor(gray: 1, alpha: 1)); c.fill(CGRect(origin: .zero, size: size))
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: "Reading this page", attributes: [.font: NSFont.systemFont(ofSize: 60), .foregroundColor: NSColor.black]))
+        c.textPosition = CGPoint(x: 40, y: 55); CTLineDraw(line, c)
+        return c.makeImage()
+    }()
+    static func read(_ image: CGImage, languages: [String]? = nil) async -> [String] {
+        ((try? await lines(image, languages: languages, priority: .userInitiated)) ?? []).map(\.0)
     }
     static func read(_ images: [Data], languages: [String]?) async -> [String] {
         var out: [String] = []

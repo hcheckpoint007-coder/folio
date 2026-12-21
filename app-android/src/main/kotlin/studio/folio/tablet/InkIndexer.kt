@@ -213,11 +213,11 @@ internal fun MainActivity.startInkIndex() {
     handle = store.onLocalChange {
         handler.post {
             val a = owner.get()
-            if (a == null || a.isDestroyed) handle?.close() else a.inkIndexer.changed(a.doc.id)
+            if (a == null || a.isDestroyed) handle?.close() else { a.inkIndexer.changed(a.doc.id); a.scans.changed(a.doc.kind == folio.Kind.PDF) }
         }
     }
     handler.postDelayed({
-        owner.get()?.takeUnless { it.isDestroyed }?.inkIndexer?.apply { tidyLater(); sweepLibrary() }
+        owner.get()?.takeUnless { it.isDestroyed }?.let { it.inkIndexer.tidyLater(); it.inkIndexer.sweepLibrary(); it.scans.start() }
     }, 15_000)
 }
 
@@ -287,7 +287,7 @@ internal fun MainActivity.handwritingSearch() {
             if (indexer.enabled || lines > 0) controls.mount(button("Delete readings") {
                 dialog("Delete automatic readings?", label("Search will find only reviewed transcriptions until you turn a language on again. " +
                     "Your notes and transcriptions are not touched."), "Delete") { indexer.deleteAll(); refresh() }
-            }.apply { setTextColor(colors.warn) })
+            }.apply { setTextColor(colors.danger) })
         }
     }
     dialog("Handwriting search", android.widget.ScrollView(this).apply { addView(box) })

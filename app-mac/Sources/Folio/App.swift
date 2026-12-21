@@ -18,6 +18,8 @@ import SwiftUI
         return url.standardizedFileURL
     }()
     let library = Library(profile: App.profileArgument ?? URL.applicationSupportDirectory.appending(path: "Folio Preview", directoryHint: .isDirectory))
+    private(set) lazy var scans = ScanReader(library: library)
+    private(set) lazy var inkReader = InkReader(library: library)
     let undo = UndoManager()
     private(set) var windows: [WorkspaceController] = []
     private var settings: NSWindow?, shortcuts: NSWindow?
@@ -39,6 +41,8 @@ import SwiftUI
         openWindow()
         Task {
             await library.open(sample: CommandLine.arguments.contains("--sample"))
+            if ScanReader.enabled { scans.start() }
+            if InkReader.enabled { inkReader.start() }
             let files = pendingFiles; pendingFiles = []
             if !files.isEmpty { front?.importFiles(files) }
             if library.state == .ready, !UnsavedDraft.all(in: library.profile).isEmpty { front?.showRecovered(nil) }
@@ -54,6 +58,7 @@ import SwiftUI
     /// Nothing quits until writing is on disk. If that fails the person decides, and the text is kept either way.
     func applicationShouldTerminate(_ a: NSApplication) -> NSApplication.TerminateReply {
         if closing { return .terminateNow }
+        windows.forEach { $0.rememberPlace() }
         // With the library closed or restarting there is nothing to save into. Unsaved text goes into its safety copy,
         // and quitting is only offered as safe when that copy was really written.
         if library.helper == nil, library.keepDrafts() { return .terminateNow }
@@ -111,7 +116,7 @@ import SwiftUI
     }
     @objc func showShortcuts(_ sender: Any?) {
         let w = shortcuts ?? { let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 560), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: true); w.title = "Keyboard Shortcuts"; w.isReleasedWhenClosed = false; w.tabbingMode = .disallowed; w.center(); return w }()
-        w.contentViewController = NSHostingController(rootView: ShortcutList(commands: CommandList.all(enabledOnly: false).filter { !$0.shortcut.isEmpty })); w.setContentSize(NSSize(width: 460, height: 560)); shortcuts = w; w.makeKeyAndOrderFront(nil)
+        w.contentViewController = NSHostingController(rootView: ShortcutList(commands: CommandList.all(enabledOnly: false).filter { !$0.shortcut.isEmpty }).tint(.folioAccent)); w.setContentSize(NSSize(width: 460, height: 560)); shortcuts = w; w.makeKeyAndOrderFront(nil)
     }
 }
 extension WorkspaceController {

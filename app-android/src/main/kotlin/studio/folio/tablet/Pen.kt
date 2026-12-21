@@ -6,7 +6,9 @@ import androidx.ink.authoring.InProgressStrokesView
 import androidx.ink.brush.Brush
 import androidx.ink.brush.InputToolType
 import androidx.ink.brush.StockBrushes
+import androidx.ink.geometry.AffineTransform
 import androidx.ink.geometry.MutableVec
+import androidx.ink.geometry.Vec
 import androidx.ink.strokes.MutableStrokeInputBatch
 import androidx.ink.strokes.StrokeInput
 import androidx.ink.strokes.Stroke as InkStroke
@@ -24,7 +26,7 @@ internal enum class PaperTone { AUTO, WHITE, IVORY, DARK }
 internal enum class PaperRule { AUTO, PLAIN, RULED, GRID, DOTS }
 internal data class Preset(val tool: Tool, val color: Int, val width: Float)
 internal class PenSettings {
-    var preset = Preset(Tool.FOUNTAIN, 0xff202622.toInt(), 2.4f)
+    var preset = Preset(Tool.FOUNTAIN, folio.design.Inks.presets[1], 2.4f)
     var mode = Mode.WRITE
     var finger = false
     var barrel = true
@@ -40,9 +42,10 @@ internal class PenSettings {
 
     fun paperColor(kind: Kind): Int = when {
         kind == Kind.PDF || paperTone == PaperTone.WHITE -> 0xffffffff.toInt()
-        darkPaper(kind) -> 0xff202224.toInt()
-        paperTone == PaperTone.AUTO && kind == Kind.NOTE -> 0xffffffff.toInt()
-        else -> 0xfffffdf8.toInt()
+        // A paper someone chose by name looks as it did. Only the one that follows the appearance follows the palette.
+        paperTone == PaperTone.DARK -> 0xff1d201f.toInt()
+        paperTone == PaperTone.IVORY -> 0xfffcfbf8.toInt()
+        else -> folio.design.Token.PAPER.of(night)
     }
 }
 
@@ -104,6 +107,44 @@ internal fun Stroke.withOutline(gamma: Float = .65f): Stroke {
     } catch (_: IllegalArgumentException) {
         this // Nonuniform imported axes still retain a fully editable centerline.
     }
+}
+
+/**
+ * AndroidX Ink 1.0 starts two pairs of its geometry classes in halves that wait for each other:
+ * Vec with ImmutableVec, and AffineTransform with ImmutableAffineTransform. When the first stroke
+ * of a session reaches the page and the live layer's drawing thread in the same instant, each
+ * thread holds one half and the app freezes. Starting both pairs here, on one thread, before any
+ * stroke exists, leaves nothing to wait for.
+ */
+internal object InkGeometry {
+    private val started: List<Any> = listOf(Vec.ORIGIN, AffineTransform.IDENTITY)
+    fun start() = started.size
+}
+
+/**
+ * AndroidX hands strokes to the page the moment none is still being drawn, and then holds the next
+ * group back for half a second. Handwriting is bursts of short strokes, so that would be several
+ * hand-overs to a word and a wait whenever the page needs the last strokes at once. One stroke
+ * that draws nothing, far off the paper, and is not finished until the page says so keeps a burst
+ * together on the live layer. Every real stroke is still finished the moment the pen lifts.
+ */
+internal class LiveHold(private val wet: InProgressStrokesView) {
+    private val brush = Brush.createWithColorIntArgb(StockBrushes.marker(), 0, 1f, .25f)
+    private val place = Matrix()
+    private var id: InProgressStrokeId? = null
+    val held get() = id != null
+
+    fun begin() {
+        if (id != null) return
+        id = wet.startStroke(StrokeInput().also { it.update(-4096f, -4096f, 0L, InputToolType.STYLUS) }, brush, place)
+    }
+    /** Lets the live layer hand over what it has. */
+    fun end() {
+        id?.let { wet.cancelStroke(it) }
+        id = null
+    }
+    /** The live layer is not to be called. It is told with everything else when the screen is back. */
+    fun forget() { id = null }
 }
 
 /**

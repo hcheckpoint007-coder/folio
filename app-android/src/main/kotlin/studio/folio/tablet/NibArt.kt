@@ -30,16 +30,12 @@ internal class NibPose {
         unit = from.unit; depth = from.depth; scale = from.scale; footing = from.footing; loop = from.loop
     }
 
-    fun blend(from: NibPose, to: NibPose, t: Float) {
-        fun mix(a: Float, b: Float) = a + (b - a) * t
-        x = mix(from.x, to.x); y = mix(from.y, to.y)
-        // Turn through the shorter arc, so an upright tool never spins past its dock.
-        val arc = ((to.turn - from.turn + 540f) % 360f) - 180f
-        turn = from.turn + arc * t
-        mirror = to.mirror
-        unit = mix(from.unit, to.unit); depth = mix(from.depth, to.depth)
-        scale = mix(from.scale, to.scale); footing = mix(from.footing, to.footing); loop = mix(from.loop, to.loop)
-    }
+    /** The parts that move, in one fixed order. */
+    fun write(to: DoubleArray) { to[0] = x.toDouble(); to[1] = y.toDouble(); to[2] = turn.toDouble(); to[3] = unit.toDouble(); to[4] = depth.toDouble(); to[5] = scale.toDouble(); to[6] = footing.toDouble(); to[7] = loop.toDouble() }
+    fun read(from: DoubleArray) { x = from[0].toFloat(); y = from[1].toFloat(); turn = from[2].toFloat(); unit = from[3].toFloat(); depth = from[4].toFloat(); scale = from[5].toFloat(); footing = from[6].toFloat(); loop = from[7].toFloat() }
+    /** This pose as a goal, through the shorter arc, so that an upright tool never spins past its dock. */
+    fun aim(s: folio.motion.Springs) { write(s.goal); s.goal[2] = s.at[2] + ((s.goal[2] - s.at[2] + 540.0).mod(360.0)) - 180.0 }
+    companion object { const val PARTS = 8 }
 }
 
 // Artwork starts at the tip (0, 0). Barrels extend past the lip so lifting
@@ -48,9 +44,9 @@ internal class NibArt(val index: Int, val color: Int, val dark: Boolean) {
     // A highlighter's felt is brighter than the translucent mark it leaves.
     private val ink = (color or Color.BLACK).let { if (index == 2) vivid(it) else it }
     private val layers = ArrayList<Pair<Path, Paint>>()
-    private val outline = if (dark) 0x48ffffff else 0x16434343
-    private val satin = intArrayOf(0xdadada, 0xd5d5d5, 0xe4e4e4, 0xf2f2f2, 0xfafafa,
-        0xfdfdfd, 0xfafafa, 0xe9e9e9, 0xd2d2d2)
+    private val outline = if (dark) 0x48ffffff else 0x5a3c403e
+    private val satin = // Satin metal with its own shadow side, so that a barrel stands out from the light shelf.
+        intArrayOf(0xa8aba8, 0xb8bab6, 0xd5d6d1, 0xedede8, 0xf8f8f4, 0xf3f3ee, 0xdfe0da, 0xbfc1bc, 0x9c9f9b)
     // The selected tool stands in a clear ring with a raised bar inside it.
     private val selectedFoot = Path().apply {
         addRoundRect(-38f, -20.5f, 38f, -1.5f, 9.5f, 9.5f, Path.Direction.CW)
@@ -67,7 +63,7 @@ internal class NibArt(val index: Int, val color: Int, val dark: Boolean) {
     private val foot = Paint(Paint.ANTI_ALIAS_FLAG)
     private val barShade = LinearGradient(0f, -14.4f, 0f, -7.2f,
         if (dark) intArrayOf(0xff8d8f95.toInt(), 0xffd7d8dc.toInt(), 0xff85878d.toInt())
-        else intArrayOf(0xffc9c9c9.toInt(), 0xfff6f6f6.toInt(), 0xffbebebe.toInt()),
+        else intArrayOf(0xffa9aca9.toInt(), 0xfff1f1ec.toInt(), 0xff9c9f9b.toInt()),
         floatArrayOf(0f, .46f, 1f), Shader.TileMode.CLAMP)
     private var loopAt = -1
 

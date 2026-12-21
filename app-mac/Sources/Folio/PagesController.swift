@@ -42,14 +42,25 @@ final class PageMarks: @unchecked Sendable {
 final class MarkedPage: PDFPage, @unchecked Sendable {
     private let lock = NSLock()
     private var stored: PageMarks?
+    // PDFKit draws from copies it makes without running Swift's initializers: every stored value here has to be
+    // one that is valid as zeros, so an optional and never a plain array.
+    private var words: [PageRect]?
+    /// Words a search found on a scanned page, marked until the person moves on. Never part of the paper.
+    var found: [PageRect] { get { lock.withLock { words } ?? [] } set { lock.withLock { words = newValue } } }
     var marks: PageMarks? { get { lock.withLock { stored } } set { lock.withLock { stored = newValue } } }
     override func draw(with box: PDFDisplayBox, to context: CGContext) {
         super.draw(with: box, to: context)
-        guard let marks else { return }
+        let marks = marks, found = found
+        guard marks != nil || !found.isEmpty else { return }
         let map = PageMap(crop: bounds(for: .cropBox), rotation: rotation)
         context.saveGState()
         // PDFKit hands over the page as shown, with its origin at the bottom left.
         context.translateBy(x: 0, y: map.shown.height); context.scaleBy(x: 1, y: -1)
+        for r in found {
+            context.saveGState(); context.setBlendMode(.multiply)
+            context.setFillColor(CGColor(srgbRed: 1, green: 0.82, blue: 0.2, alpha: 0.55)); context.fill(r.rect(in: map.shown).insetBy(dx: -2, dy: -1)); context.restoreGState()
+        }
+        guard let marks else { context.restoreGState(); return }
         for h in marks.highlights { for r in h.rects {
             let box = r.rect(in: map.shown)
             context.saveGState()
@@ -86,8 +97,8 @@ final class PaperView: PDFView {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override func draw(_ dirty: NSRect) {
             guard let rect else { return }
-            NSColor.controlAccentColor.withAlphaComponent(0.12).setFill(); rect.fill(using: .sourceOver)
-            NSColor.controlAccentColor.setStroke(); let p = NSBezierPath(rect: rect); p.lineWidth = 1; p.stroke()
+            NSColor.folioAccent.withAlphaComponent(0.12).setFill(); rect.fill(using: .sourceOver)
+            NSColor.folioAccent.setStroke(); let p = NSBezierPath(rect: rect); p.lineWidth = 1; p.stroke()
         }
     }
     func prepare() {
@@ -241,8 +252,25 @@ final class PaperView: PDFView {
     var pageCount: Int { paper.document?.pageCount ?? session.document.pages }
     var label: String { paper.currentPage?.label ?? "\(page + 1)" }
     func go(to index: Int) { if let p = paper.document?.page(at: index) { paper.go(to: p) } }
+    /// The zoom the person chose, or nil while the page follows the width of the view.
+    var chosenZoom: CGFloat? { paper.autoScales ? nil : paper.scaleFactor }
+    /// Returns to a page and zoom. It waits for the first layout, which would otherwise go to the first page.
+    func resume(page: Int, zoom: CGFloat?) {
+        DispatchQueue.main.async { [self] in
+            if let zoom { paper.autoScales = false; paper.scaleFactor = min(paper.maxScaleFactor, max(paper.minScaleFactor, zoom)) }
+            go(to: page)
+        }
+    }
+    /// Marks where a scanned page holds the words that were searched for, and clears the last ones.
+    private func mark(_ rects: [PageRect], on index: Int?) {
+        guard let document = paper.document else { return }
+        for i in 0..<document.pageCount { if let p = document.page(at: i) as? MarkedPage, !p.found.isEmpty { p.found = []; paper.annotationsChanged(on: p) } }
+        if let index, !rects.isEmpty, let p = document.page(at: index) as? MarkedPage { p.found = rects; paper.annotationsChanged(on: p) }
+    }
     func show(_ d: Destination) {
         target = d
+        mark(d.rects ?? [], on: d.page)
+        if let first = d.rects?.first, let page = d.page, let p = paper.document?.page(at: page) { paper.go(to: PageMap(p).page(first).insetBy(dx: -120, dy: -120), on: p); return }
         if let id = d.excerpt { reveal(id) } else if let stroke = d.stroke, let page = d.page { reveal(stroke: stroke, on: page) } else if let page = d.page { go(to: page) }
     }
     func reveal(_ excerpt: String) {
@@ -317,7 +345,7 @@ final class PaperView: PDFView {
             add("Highlight", #selector(WorkspaceController.highlightSelection(_:)))
             add("Underline", #selector(WorkspaceController.underlineSelection(_:)))
             add("Highlight and Quote", #selector(WorkspaceController.quoteSelection(_:)))
-            add("Ask About Selection\u{2026}", #selector(WorkspaceController.askAboutSelection(_:)))
+            add("Ask Folio\u{2026}", #selector(WorkspaceController.askAboutSelection(_:)))
         }
         if !selectedInk.isEmpty { add("Recognize Handwriting\u{2026}", #selector(WorkspaceController.recognizeHandwriting(_:))); add("Edit Transcript\u{2026}", #selector(WorkspaceController.editTranscript(_:))) }
         if paper.area != nil { add("Export Selection as PNG\u{2026}", #selector(WorkspaceController.exportSelectionPNG(_:))) }

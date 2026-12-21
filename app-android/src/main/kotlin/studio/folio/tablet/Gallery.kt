@@ -1,5 +1,6 @@
 package studio.folio.tablet
 
+import folio.research.gist
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -53,14 +54,21 @@ private fun MainActivity.loadPreview(entry: GalleryEntry, searching: Boolean, qu
         if (item.pinned) "Pinned" else null, if (QUEUE_TAG in item.tags) "Queued" else null,
         if (item.localOnly) "Local only" else null, time).joinToString("   ·   ")
     // A document found only by this tablet's automatic reading says so, and where.
-    val automatic = if (!searching || item.deleted || hit.page != null || hit.offset != null) null
+    // What was read by machine from a page that is held back stays closed like its print.
+    val shut = item.kind == Kind.PDF && store.held().let { h -> h.holds(item.id) || item.excerpts.any { h.passage(it.id) } }
+    val automatic = if (shut || !searching || item.deleted || hit.page != null || hit.offset != null) null
         else inkMatches(item, query).firstOrNull()?.takeIf { it.target.source == folio.ink.InkSource.RECOGNIZED }
-    val page = hit.page ?: automatic?.target?.page
-    val number = (page ?: prefs.getInt("page.${item.id}", 0)).coerceIn(0, item.pages - 1)
+    // Or only by this tablet's reading of a scanned page.
+    val scanned = if (shut || !searching || item.deleted || hit.page != null || hit.offset != null || automatic != null || item.namedBy(query)) null
+        else scans.matches(item, query).firstOrNull()
+    val page = hit.page ?: automatic?.target?.page ?: scanned?.page
+    val number = (page ?: faceOf(item)).coerceIn(0, item.pages - 1)
     val image = try { preview(item, number) } catch (_: Exception) { null }
-    val snippet = automatic?.let { "Unreviewed handwriting, p. ${it.target.page + 1}: “${it.text.replace('\n', ' ').take(120)}”" } ?: hit.snippet
-    return Preview(image, item.title, path, if (automatic != null) "$detail   ·   p. ${automatic.target.page + 1}" else detail,
-        if (searching && !item.deleted) snippet else "")
+    val snippet = automatic?.let { "Unreviewed handwriting, p. ${it.target.page + 1}: “${it.text.replace('\n', ' ').take(120)}”" }
+        ?: scanned?.let { "Read from the scan, not checked, p. ${it.page + 1}: “${it.snippet.take(120)}”" } ?: hit.snippet
+    return Preview(image, item.title, path, (automatic?.target?.page ?: scanned?.page)?.let { "$detail   ·   p. ${it + 1}" } ?: detail,
+        // Words that only repeat the title tell nothing more.
+        if (searching && !item.deleted) readable(snippet).takeIf { it != item.title }.orEmpty() else "")
 }
 
 /** True when the query matches what names the document rather than anything on its pages. */
@@ -82,16 +90,28 @@ private fun LinearLayout.showPreview(value: Preview) {
 
 // The list schedules just one visible thumbnail at a time on the existing worker.
 // Never queue the whole library in front of an open or a save.
-private fun MainActivity.preview(item: Doc, number: Int): Bitmap {
-    val bitmap = createBitmap(348, 284)
+internal fun MainActivity.preview(item: Doc, number: Int, width: Int = 348, height: Int = 284): Bitmap {
+    val bitmap = createBitmap(width, height)
     val canvas = Canvas(bitmap)
+    // A small picture can give a result away before it is opened.
+    if (item.kind == Kind.PDF && store.held().covers(item, number)) { canvas.drawColor(colors.desk); val say = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = colors.soft; textSize = width / 14f }; val words = "Held back until you open it"
+        android.text.StaticLayout.Builder.obtain(words, 0, words.length, say, width * 3 / 4).setAlignment(android.text.Layout.Alignment.ALIGN_CENTER).build().let { canvas.save(); canvas.translate(width / 8f, (height - it.height) / 2f); it.draw(canvas); canvas.restore() }; return bitmap }
     val pen = Paint(Paint.ANTI_ALIAS_FLAG)
     val path = Path()
     val night = settings.darkPaper(item.kind)
     canvas.drawColor(settings.paperColor(item.kind))
-    val scale = bitmap.width / PAGE_WIDTH
+    // Handwriting is shown near enough to read: as much of the page as the writing takes, from where it begins.
+    val written = item.strokes.filter { it.page == number }
+    var around = written.takeIf { it.isNotEmpty() && item.kind != Kind.PDF }?.extent()
+    // Drawings far apart on a canvas cannot all be shown at a size that says anything: the last one stands for them.
+    if (around != null && item.kind == Kind.CANVAS && maxOf(around.width(), around.height() * width / height) > PAGE_WIDTH * 4 - 64f) around = written.maxBy { it.order }.bounds().apply { inset(-PAGE_WIDTH / 2, -PAGE_WIDTH / 2 * height / width) }
+    val wide = around?.let { maxOf(it.width() + 64f, (it.height() + 64f) * width / height).coerceIn(PAGE_WIDTH * .4f, if (item.kind == Kind.CANVAS) PAGE_WIDTH * 4 else PAGE_WIDTH) } ?: PAGE_WIDTH
+    val scale = bitmap.width / wide
     canvas.scale(scale, scale)
-    val view = RectF(0f, 0f, PAGE_WIDTH, bitmap.height / scale)
+    val fromX = if (around == null) 0f else if (item.kind == Kind.CANVAS) around.left - 32f else (around.left - 32f).coerceIn(0f, PAGE_WIDTH - wide)
+    val fromY = if (around == null) 0f else if (item.kind == Kind.CANVAS) around.top - 32f else maxOf(0f, around.top - 32f)
+    canvas.translate(-fromX, -fromY)
+    val view = RectF(fromX, fromY, fromX + wide, fromY + bitmap.height / scale)
     settings.drawRuling(canvas, item.kind, view, scale)
     if (item.kind == Kind.PDF) {
         store.blob(requireNotNull(item.pdfHash)).openPaper().use { pdf ->
@@ -111,13 +131,13 @@ private fun MainActivity.preview(item: Doc, number: Int): Bitmap {
         }
     }
     var ink = false
-    for (s in item.strokes) if (s.page == number) {
+    for (s in written) {
         trace(canvas, s, pen, path, night)
         ink = true
     }
     if (!ink && item.kind != Kind.PDF) {
         pen.color = if (night) 0xffeceef0.toInt() else 0xff283141.toInt()
-        val text = item.text.take(2048).trim()
+        val text = item.gist() ?: item.text.take(2048).trim()
         if (text.isEmpty()) {
             pen.alpha = 160
             pen.style = Paint.Style.STROKE
@@ -141,7 +161,10 @@ private fun MainActivity.preview(item: Doc, number: Int): Bitmap {
             var y = 64f
             for (line in clean.lineSequence()) {
                 font.textSize = if (line.startsWith('#')) 48f else 32f
-                val body = line.trimStart('#', ' ', '>')
+                font.isFakeBoldText = line.startsWith('#')
+                // As the draft itself shows it: no signs, a dot for a list and a box for a task.
+                val body = line.trimStart('#', ' ', '>').replace(Regex("""^[-*] \[ ] """), "☐ ").replace(Regex("""^[-*] \[[xX]] """), "☑ ").replace(Regex("""^[-*] """), "• ")
+                    .replace("**", "").replace("`", "").replace(Regex("""(?<![*\w])\*([^*]+)\*(?![*\w])"""), "$1")
                 val paragraph = StaticLayout.Builder.obtain(body, 0, body.length, font, (PAGE_WIDTH - 112f).toInt())
                     .setIncludePad(false).setMaxLines(16).build()
                 paragraph.draw(canvas)
@@ -154,23 +177,24 @@ private fun MainActivity.preview(item: Doc, number: Int): Bitmap {
     return bitmap
 }
 
-internal fun MainActivity.library(query: String = "", at: Int = -1): Unit = saved {
+internal fun MainActivity.library(query: String = "", at: Int = -1, place: String = "All documents", project: String? = null): Unit = saved {
     endInkSession()
     if (librarySheet?.isShowing == true) return@saved
-    val root = row().apply { accessibilityPaneTitle = "Library" }
-    val menu = surfacePanel(root, false)
+    val root = row(); val stage = FrameLayout(this).apply { accessibilityPaneTitle = "Library"; setBackgroundColor(colors.surface); addView(root, FrameLayout.LayoutParams(FILL, FILL)) }
+    val menu = surfacePanel(stage, false)
     librarySheet = menu
     val sidebar = column()
-    val rail = ScrollView(this).apply { addView(sidebar) }
+    val rail = ScrollView(this).apply { isVerticalScrollBarEnabled = false; setBackgroundColor(colors.desk); addView(sidebar) }
     val body = column().apply { setBackgroundColor(colors.surface) }
     root.mount(rail, dp(224), FILL)
     root.mount(body, 0, FILL, 1f)
-    val heading = label("Library", 26).apply {
+    val heading = label("Library", 30, colors.ink, true).apply {
         trimLine()
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         isAccessibilityHeading = true
     }
     val search = field("Search notes, passages and ink", query).apply {
+        background = null; setPadding(dp(20), 0, dp(20), 0); gravity = Gravity.CENTER_VERTICAL; textSize = Scale.CONTROL.toFloat(); compoundDrawablePadding = dp(10)
+        setCompoundDrawablesRelative(SignDrawable(Sign.FIND, colors.soft, dp(20)).apply { setBounds(0, 0, dp(20), dp(20)) }, null, null, null)
         imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
     }
     val summary = label("Opening library…", 13, colors.soft).apply {
@@ -185,8 +209,8 @@ internal fun MainActivity.library(query: String = "", at: Int = -1): Unit = save
     }
     var hits = emptyList<GalleryEntry>()
     var projects = emptyList<String>()
-    var scope = "All documents"
-    var folder: String? = null
+    var scope = place
+    var folder: String? = project
     var kind: Kind? = null
     var alphabetical = prefs.getBoolean("alphabetical", false)
     var dense = prefs.getBoolean("dense", false)
@@ -238,11 +262,12 @@ internal fun MainActivity.library(query: String = "", at: Int = -1): Unit = save
     val conflictsButton = button("Review conflicting copies") { menu.dismiss(); conflicts() }.apply { visibility = View.GONE }
     val empty = label("", 16, colors.soft).apply { gravity = Gravity.CENTER; visibility = View.GONE }
     fun listMode() = dense || search.text.isNotBlank()
+    var head: Crown? = null; fun crown() = head!!
     fun layout() {
         val wide = root.width - root.paddingLeft - root.paddingRight >= dp(820) * resources.configuration.fontScale
         rail.visibility = if (wide && !collapsed) View.VISIBLE else View.GONE
         val margin = dp(if (wide) 28 else 12)
-        body.setPadding(margin, dp(8), margin, 0)
+        body.setPadding(margin, crown().tall(stage.width) + dp(6), margin, 0)
         val count = if (listMode()) 1 else (grid.width / (dp(205) * resources.configuration.fontScale)).toInt().coerceIn(1, 6)
         if (grid.numColumns != count) grid.numColumns = count
     }
@@ -251,6 +276,8 @@ internal fun MainActivity.library(query: String = "", at: Int = -1): Unit = save
         heading.text = if (selecting) "${selection.size} selected" else folder ?: scope
     }
     lateinit var load: () -> Unit
+    val sortOf = listOf(null, Kind.NOTE, Kind.DRAFT, Kind.PDF, Kind.CANVAS)
+    val (sorts, sort) = well(listOf("All", "Notes", "Drafts", "PDFs", "Canvases"), "Kind of document", { sortOf.indexOf(kind) }) { n -> if (sortOf[n] != kind) { kind = sortOf[n]; position = 0; load() } }
     lateinit var navigate: () -> Unit
     lateinit var tools: () -> Unit
     fun replace(items: List<GalleryEntry>, change: (Doc) -> Doc) {
@@ -344,13 +371,15 @@ internal fun MainActivity.library(query: String = "", at: Int = -1): Unit = save
             val at = grid.firstVisiblePosition
             // Read the head at tap time. Ink is named by stroke and found again in the revision that opens.
             work({ store.galleryHit(item)?.let { hit ->
-                hit to if (q.isEmpty() || hit.offset != null || (hit.page != null && hit.ink == null)) emptyList()
-                    else inkMatches(hit.doc, q)
+                val placed = q.isEmpty() || hit.offset != null || (hit.page != null && hit.ink == null)
+                val ink = if (placed) emptyList() else inkMatches(hit.doc, q)
+                Triple(hit, ink, if (placed || ink.isNotEmpty() || hit.ink != null || hit.doc.namedBy(q)) null else scans.matches(hit.doc, q).firstOrNull())
             } }) { found ->
                 if (!active(token)) return@work
                 if (found == null) { load(); return@work }
-                val (hit, ink) = found
+                val (hit, ink, scan) = found
                 if (ink.isNotEmpty()) { openInk(hit, ink, q, at); return@work }
+                if (scan != null) { open(hit.doc, scan.page) { showScanned(scan) }; return@work }
                 if (q.isNotEmpty() && hit.offset == null && (hit.ink != null || hit.page == null && !hit.doc.namedBy(q))) {
                     // Found by an earlier reading or a stroke that has since changed. Read it again later.
                     notice("That handwriting changed since it was found. Opening the note without a highlight.")
@@ -376,10 +405,10 @@ internal fun MainActivity.library(query: String = "", at: Int = -1): Unit = save
             val image = ImageView(this@library).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
                 clipToOutline = true
-                background = round(colors.desk, 8)
-                elevation = dp(2).toFloat()
+                background = round(colors.paper, Corner.CONTROL)
+                foreground = round(0, Corner.CONTROL, if (active) colors.accent else colors.rule).apply { if (active) setStroke(dp(2), this@library.colors.accent) }
             }
-            entry.mount(image, if (compact) dp(80) else FILL, dp(if (compact) 62 else 154))
+            entry.mount(image, if (compact) dp(80) else FILL, dp(if (compact) 62 else 168))
             val info = column()
             info.setPadding(if (compact) dp(16) else 0, if (compact) 0 else dp(12), 0, 0)
             info.mount(label("Loading…", 16).apply {
@@ -389,14 +418,16 @@ internal fun MainActivity.library(query: String = "", at: Int = -1): Unit = save
             info.mount(label("", 13, if (active) colors.accent else colors.soft).apply { trimLine() }, FILL)
             info.mount(label("", 13, colors.soft).apply { trimLine() }, FILL)
             if (search.text.isNotBlank() && scope != "Trash")
-                info.mount(label("", 14).apply { setLines(2) }, FILL)
+                info.mount(label("", 14).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, dp(4), 0, 0) }, FILL)
+            // Rows are told apart by a hairline, as on every other list.
+            if (compact) entry.foreground = android.graphics.drawable.LayerDrawable(arrayOf(android.graphics.drawable.ColorDrawable(colors.rule))).apply { setLayerGravity(0, Gravity.BOTTOM or Gravity.FILL_HORIZONTAL); setLayerHeight(0, dp(1)); setLayerInset(0, dp(12), 0, dp(12), 0) }
             entry.mount(info, FILL)
             entry.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
             thumbnails[item.head]?.let {
                 image.tag = item
                 entry.showPreview(it)
             }
-            entry.clickable(if (active) colors.selected else 0) { choose(item) }
+            entry.clickable(if (active && selecting) colors.selected else 0) { choose(item) }
             entry.isFocusable = false
             entry.setOnLongClickListener { organize(listOf(item)); true }
             entry.accessibilityDelegate = object : View.AccessibilityDelegate() {
@@ -430,8 +461,8 @@ internal fun MainActivity.library(query: String = "", at: Int = -1): Unit = save
         .map { it to { visit("All documents", it) } }
     navigate = {
         sidebar.removeAllViews()
-        sidebar.setPadding(dp(16), dp(16), dp(16), dp(16))
-        sidebar.mount(label("Folio", 25, colors.ink, true).apply { setPadding(dp(12), 0, 0, dp(24)) })
+        sidebar.setPadding(dp(12), crown().tall(stage.width) + dp(6), dp(12), dp(16))
+        sidebar.mount(signed(button("Home") { menu.dismiss(); home() }.apply { gravity = Gravity.CENTER_VERTICAL; setTextColor(colors.ink); typeface = Typeface.DEFAULT }, Sign.HOME, colors.soft).apply { compoundDrawablePadding = dp(12) }, FILL)
         for ((i, location) in locations().withIndex()) {
             if (i == 5) sidebar.mount(label("Projects", 13, colors.soft).apply {
                 isAccessibilityHeading = true
@@ -443,7 +474,8 @@ internal fun MainActivity.library(query: String = "", at: Int = -1): Unit = save
                     setTextColor(colors.ink)
                     typeface = Typeface.DEFAULT
                 }
-                if (i >= 5) setPadding(dp(24), dp(4), dp(8), dp(4))
+                signed(this, if (i >= 5) (if (location.first.equals("Inbox", true)) Sign.INBOX else Sign.FOLDER) else listOf(Sign.LIBRARY, Sign.PIN, Sign.BOOK, Sign.BOX, Sign.TRASH)[i], if (isSelected) colors.accent else if (i >= 5) (if (settings.night) androidx.core.graphics.ColorUtils.blendARGB(clothFor(location.first), android.graphics.Color.WHITE, .45f) else clothFor(location.first)) else colors.soft)
+                compoundDrawablePadding = dp(12)
             }, FILL)
         }
         sidebar.mount(View(this), 1, dp(16))
@@ -496,40 +528,11 @@ internal fun MainActivity.library(query: String = "", at: Int = -1): Unit = save
                 adapter.notifyDataSetChanged()
             })
         } else {
-            actions.mount(primary("New") { quickCreate() }.apply {
-                contentDescription = "New quick note in Inbox"
-                setOnLongClickListener { creationPalette(this); true }
-            })
-            lateinit var disclosure: View
-            disclosure = icon(Icon.DOWN) { creationPalette(disclosure) }.apply {
-                contentDescription = "Creation options"
-                tooltipText = contentDescription
-            }
-            actions.mount(disclosure)
+            Unit
         }
         filters.removeAllViews()
         // What is shown, how it is shown, then what can be done with it.
-        val kinds = row().apply {
-            background = round(colors.desk, 14)
-            setPadding(dp(2), 0, dp(2), 0)
-        }
-        for ((k, name) in listOf(null to "All", Kind.NOTE to "Notes", Kind.DRAFT to "Drafts", Kind.PDF to "PDFs", Kind.CANVAS to "Canvases")) {
-            kinds.mount(button(name, k == kind) {
-                if (k == kind) return@button
-                kind = k
-                position = 0
-                load()
-            }.apply {
-                contentDescription = if (k == null) "All types" else "$name only"
-                background = android.graphics.drawable.InsetDrawable(background, dp(1), dp(4), dp(1), dp(4))
-                setPadding(dp(12), dp(4), dp(12), dp(4))
-                if (!isSelected) {
-                    typeface = Typeface.DEFAULT
-                    setTextColor(colors.soft)
-                }
-            })
-        }
-        filters.mount(kinds)
+        (sorts.parent as? ViewGroup)?.removeView(sorts); filters.mount(sorts, dp(430)); sort.aim(sortOf.indexOf(kind))
         filters.mount(View(this), dp(12), 1, 1f)
         fun setting(name: String, value: String, next: String, action: () -> Unit) = button("$name: $value", action = action).apply {
             contentDescription = "$name, $value. Change to $next"
@@ -556,8 +559,7 @@ internal fun MainActivity.library(query: String = "", at: Int = -1): Unit = save
             selection.clear()
             tools()
             adapter.notifyDataSetChanged()
-        })
-        filters.mount(button("Searches") { searches() })
+        }.apply { if (!selecting) { typeface = Typeface.DEFAULT; setTextColor(colors.ink) } })
     }
     load = {
         val q = search.text.toString().trim()
@@ -588,7 +590,8 @@ internal fun MainActivity.library(query: String = "", at: Int = -1): Unit = save
                     handwriting.lines(id).any { line -> line.currentIn(current) && terms.all { line.text.contains(it, ignoreCase = true) } }
                 }
             }.getOrDefault(emptySet())
-            store.gallery(options.copy(recognized = local))
+            val read = if (q.isEmpty() || trash) emptySet() else runCatching { scans.documents(terms) }.getOrDefault(emptySet())
+            store.gallery(options.copy(recognized = local + read))
         }, failure = {
             if (active(token)) summary.setText(R.string.gallery_retry)
         }) { result ->
@@ -604,7 +607,7 @@ internal fun MainActivity.library(query: String = "", at: Int = -1): Unit = save
                     hits.isEmpty() && q.isNotEmpty() -> getString(R.string.no_results)
                     hits.isEmpty() -> "No documents"
                     q.isNotEmpty() && hits.size == 100 -> getString(R.string.first_results)
-                    else -> resources.getQuantityString(R.plurals.library_results, hits.size, hits.size)
+                    else -> resources.getQuantityString(if (q.isEmpty()) R.plurals.library_documents else R.plurals.library_results, hits.size, hits.size)
                 }
                 empty.text = when {
                     q.isNotEmpty() && trash -> "Search Trash by title."
@@ -621,8 +624,7 @@ internal fun MainActivity.library(query: String = "", at: Int = -1): Unit = save
         }
     }
 
-    val top = row()
-    top.mount(icon(Icon.SPLIT) {
+    fun browse() {
         if (root.width - root.paddingLeft - root.paddingRight < dp(820) * resources.configuration.fontScale)
             choices("Browse", locations() + ("Open sample workspace" to { sample() }))
         else {
@@ -630,15 +632,16 @@ internal fun MainActivity.library(query: String = "", at: Int = -1): Unit = save
             prefs.edit { putBoolean("collapsed", collapsed) }
             layout()
         }
-    }.apply { contentDescription = "Browse library"; tooltipText = contentDescription })
+    }
+    val seek = Glass(this, folio.design.Glass.Surface.NAVIGATION).apply { addView(search, FrameLayout.LayoutParams(FILL, FILL)) }
+    val fresh = Ring(this, "New quick note in Inbox", Sign.PLUS) { quickCreate() }.apply { setOnLongClickListener { creationPalette(this); true } }
+    val others = Ring(this, "More in the library", Sign.DOTS, 2.6f) { }
+    others.setOnClickListener { choices("Library", listOf("New of another kind" to { creationPalette(fresh) }, "Inbox: what was shared with Folio" to { menu.dismiss(); captureInbox() }, "Searches" to { searches() }, "Places and projects" to { browse() }, "Settings" to { folioSettings() }), near = others) }
+    head = Crown(this, Ring(this, "Back to the page", Sign.BACK) { menu.dismiss() }, seek, listOf(others, fresh)).also { stage.addView(it, FrameLayout.LayoutParams(FILL, WRAP)) }
+    val top = row().apply { gravity = Gravity.CENTER_VERTICAL }
     top.mount(heading, 0, WRAP, 1f)
     top.mount(actions)
-    top.mount(icon(Icon.CLOSE) { menu.dismiss() })
     body.mount(top, FILL)
-    val line = row()
-    line.mount(search, 0, WRAP, 1f)
-    line.mount(icon(Icon.SEARCH) { submit() })
-    body.mount(line, FILL)
     search.setOnEditorActionListener { _, _, _ -> submit(); true }
     search.doAfterTextChanged {
         ++serial

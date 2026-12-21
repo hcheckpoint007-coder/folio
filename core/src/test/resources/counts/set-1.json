@@ -1,0 +1,2181 @@
+{
+ "passages": [
+  {
+   "id": "p01",
+   "text": "Of the 100 pupils who sat the reading check in autumn, 50 passed. When the same pupils sat it again in spring, 60 passed.",
+   "expect": {
+    "total": 100,
+    "before": 50,
+    "after": 60
+   },
+   "matched": "for",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "plain report, 'the same pupils'"
+  },
+  {
+   "id": "p02",
+   "text": "Union officials said 1,200 of the plant's 3,400 staff were on temporary contracts in March 2023, and that by March 2024 the figure for the same 3,400 staff had fallen to 950.",
+   "expect": {
+    "total": 3400,
+    "before": 1200,
+    "after": 950
+   },
+   "matched": "for",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "news style, thousands separators, 'the same'"
+  },
+  {
+   "id": "p03",
+   "text": "Minutes, item 4. The panel reviewed all 80 hives. Last spring 31 were found to carry the mite; this spring 38 of these 80 hives carry it.",
+   "expect": {
+    "total": 80,
+    "before": 31,
+    "after": 38
+   },
+   "matched": "for",
+   "complete": "for",
+   "meaning": "silent",
+   "note": "minutes, 'all 80', 'of these'"
+  },
+  {
+   "id": "p04",
+   "text": "Field notes: orchard block C\nSeason one: 18 of the 45 trees showed leaf curl.\nSeason two: 27 of the same 45 trees showed leaf curl.",
+   "expect": {
+    "total": 45,
+    "before": 18,
+    "after": 27
+   },
+   "matched": "for",
+   "complete": "for",
+   "meaning": "silent",
+   "note": "heading line plus lines; same trees"
+  },
+  {
+   "id": "p05",
+   "text": "Clinic audit. Twenty-four patients were enrolled in the sleep programme. Before the programme eleven of the twenty-four reported waking at night; after it, six did.",
+   "expect": {
+    "total": 24,
+    "before": 11,
+    "after": 6
+   },
+   "matched": "for",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "numbers in words, before/after"
+  },
+  {
+   "id": "p06",
+   "text": "Among the region's 75 dairy farms, the number using robotic milking rose from 41 to 52 between 2019 and 2022.",
+   "expect": {
+    "total": 75,
+    "before": 41,
+    "after": 52
+   },
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "'rose from 41 to 52'; passage does not say the farms stayed the same"
+  },
+  {
+   "id": "p07",
+   "text": "Of the 60 patients who started the course, 36 held the certificate at enrolment and 29 at the end. Five patients dropped out and were not tested at the end.",
+   "expect": {
+    "total": 60,
+    "before": 36,
+    "after": 29
+   },
+   "matched": "silent",
+   "complete": "against",
+   "meaning": "silent",
+   "note": "dropouts untested means not complete; pair still stated against 60 (my reading: extractor may return it, ambiguous)"
+  },
+  {
+   "id": "p08",
+   "text": "The squad of 22 players: 14 were injury-free in pre-season; 9 of the same 22 were injury-free by midseason.",
+   "expect": {
+    "total": 22,
+    "before": 14,
+    "after": 9
+   },
+   "matched": "for",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "sport, same 22"
+  },
+  {
+   "id": "p09",
+   "text": "In 2019, 312 of the school's 480 pupils walked to school. In 2023, 355 of those 480 pupils walked.",
+   "expect": {
+    "total": 480,
+    "before": 312,
+    "after": 355
+   },
+   "matched": "for",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "'those 480'"
+  },
+  {
+   "id": "p10",
+   "text": "Out of 2,500 households surveyed in both waves, 1,875 owned a car in wave one and 1,910 owned a car in wave two.",
+   "expect": {
+    "total": 2500,
+    "before": 1875,
+    "after": 1910
+   },
+   "matched": "for",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "panel survey, separators"
+  },
+  {
+   "id": "p11",
+   "text": "Table note. Of 64 volunteers\nregistered, 20 held a first-aid\ncertificate in 2020 and 33 in 2023.",
+   "expect": {
+    "total": 64,
+    "before": 20,
+    "after": 33
+   },
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "PDF-style line breaks mid sentence"
+  },
+  {
+   "id": "p12",
+   "text": "RESULTS\nOf the 90 trainees, 45 passed the written exam at the first sitting. At the resit, 70 of the 90 had passed it.",
+   "expect": {
+    "total": 90,
+    "before": 45,
+    "after": 70
+   },
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "heading line then text; same written exam"
+  },
+  {
+   "id": "p13",
+   "text": "Of the 120 residents, 48 were counted as overweight in 2015 using the old BMI cut-off. In 2022, using the new, lower cut-off, 66 of the same 120 were counted as overweight.",
+   "expect": {
+    "total": 120,
+    "before": 48,
+    "after": 66
+   },
+   "matched": "for",
+   "complete": "silent",
+   "meaning": "against",
+   "note": "definition changed between times"
+  },
+  {
+   "id": "p14",
+   "text": "Of the 50 seedlings planted in May, 30 had flowered by June and 41 by July, though 3 died in between and were not counted in July.",
+   "expect": {
+    "total": 50,
+    "before": 30,
+    "after": 41
+   },
+   "matched": "silent",
+   "complete": "against",
+   "meaning": "silent",
+   "note": "deaths mean some missing at time two"
+  },
+  {
+   "id": "p15",
+   "text": "Of the 100 members on the books, 58 attended the AGM in 2021. In 2023 the register had been refreshed with many new members, and 63 of the 100 attended.",
+   "expect": {
+    "total": 100,
+    "before": 58,
+    "after": 63
+   },
+   "matched": "against",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "membership changed, so not the same people"
+  },
+  {
+   "id": "p16",
+   "text": "All 80 sheep in the lower paddock were weighed in October and again in March. In October 25 were under the target weight; in March 18 were.",
+   "expect": {
+    "total": 80,
+    "before": 25,
+    "after": 18
+   },
+   "matched": "for",
+   "complete": "for",
+   "meaning": "silent",
+   "note": "'all 80', weighed again"
+  },
+  {
+   "id": "p17",
+   "text": "Before the training, 17 of the 40 nurses felt confident with the new pump; after it, 31 of the 40 did.",
+   "expect": {
+    "total": 40,
+    "before": 17,
+    "after": 31
+   },
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "before/after, implicit same group"
+  },
+  {
+   "id": "p18",
+   "text": "Last season 9 of the 16 clubs in the league had a women's team. This season it is 12 of the 16.",
+   "expect": {
+    "total": 16,
+    "before": 9,
+    "after": 12
+   },
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "sport, seasons"
+  },
+  {
+   "id": "p19",
+   "text": "In 1998 seventy-two of the town's one hundred and twenty allotment plots were let; by 2008 ninety-six of the 120 were let.",
+   "expect": {
+    "total": 120,
+    "before": 72,
+    "after": 96
+   },
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "words and figures mixed, years"
+  },
+  {
+   "id": "p20",
+   "text": "Of the panel of 36 judges, 22 had scored the entry above 7 in round one, and 15 of the same panel did in round two. Nobody withdrew.",
+   "expect": {
+    "total": 36,
+    "before": 22,
+    "after": 15
+   },
+   "matched": "for",
+   "complete": "for",
+   "meaning": "silent",
+   "note": "nobody withdrew"
+  },
+  {
+   "id": "p21",
+   "text": "The number of the 200 trial participants reporting daily headaches fell from 64 at baseline to 58 at week twelve; the 200 were the same people throughout. Headaches were logged in a diary at baseline but by a single recall question at week twelve.",
+   "expect": {
+    "total": 200,
+    "before": 64,
+    "after": 58
+   },
+   "matched": "for",
+   "complete": "silent",
+   "meaning": "against",
+   "note": "measurement changed"
+  },
+  {
+   "id": "p22",
+   "text": "Hedgerow survey\nOf 28 marked hedges, 16 held nesting\nyellowhammers in 2022 and 11 in 2024. The same 28\nhedges were visited each time.",
+   "expect": {
+    "total": 28,
+    "before": 16,
+    "after": 11
+   },
+   "matched": "for",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "heading, wrapped lines"
+  },
+  {
+   "id": "p23",
+   "text": "Support for the scheme rose from 41 percent to 52 percent among the 300 residents polled.",
+   "expect": null,
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "percentages only"
+  },
+  {
+   "id": "p24",
+   "text": "In 2019, 520 of 800 respondents backed the bridge. A fresh sample of 800 residents in 2022 found 560 in favour.",
+   "expect": null,
+   "matched": "against",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "two different groups"
+  },
+  {
+   "id": "p25",
+   "text": "Of the 60 hives, 12 had mites in April, 20 in June and 31 in August.",
+   "expect": null,
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "three time points"
+  },
+  {
+   "id": "p26",
+   "text": "Of the 100 pupils, 50 passed maths in autumn and 60 passed reading in spring.",
+   "expect": null,
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "two different outcomes"
+  },
+  {
+   "id": "p27",
+   "text": "About 500 of the roughly 1,000 residents were employed in 2019, and around 600 in 2024.",
+   "expect": null,
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "rounded counts"
+  },
+  {
+   "id": "p28",
+   "text": "The council aims for 60 of its 100 depots to run electric vans by 2026, up from 50 now.",
+   "expect": null,
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "target not result"
+  },
+  {
+   "id": "p29",
+   "text": "Unemployment among the town's workers was 5.2 per 100 in 2019 and 6.1 per 100 in 2024.",
+   "expect": null,
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "rates"
+  },
+  {
+   "id": "p30",
+   "text": "Of the 80 hives surveyed, 31 carried the mite this spring.",
+   "expect": null,
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "only one count"
+  },
+  {
+   "id": "p31",
+   "text": "The 40 shops paid 12,000 pounds in rent in 2020 and 15,000 pounds in 2023.",
+   "expect": null,
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "money"
+  },
+  {
+   "id": "p32",
+   "text": "Weighted to the national population, 1,200 of the weighted 3,000 respondents agreed in wave one and 1,350 in wave two.",
+   "expect": null,
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "weighted totals"
+  },
+  {
+   "id": "p33",
+   "text": "See page 45 of the 2019 report, which updates the 2023 figures on page 60.",
+   "expect": null,
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "page numbers and years"
+  },
+  {
+   "id": "p34",
+   "text": "In the first term 14 of the 30 boys passed, and in the second term 18 of the 25 girls passed.",
+   "expect": null,
+   "matched": "against",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "different groups"
+  },
+  {
+   "id": "p35",
+   "text": "Of 400 voters in the north ward 220 backed the plan; in the south ward 150 of 300 backed it.",
+   "expect": null,
+   "matched": "against",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "two wards, one time"
+  },
+  {
+   "id": "p36",
+   "text": "Pass rates for the 100 pupils were 50% in autumn and 60% in spring.",
+   "expect": null,
+   "matched": "for",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "percent, no counts"
+  },
+  {
+   "id": "p37",
+   "text": "Between 40 and 50 of the 100 pupils passed in autumn, and 55 to 65 in spring.",
+   "expect": null,
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "ranges, not exact"
+  },
+  {
+   "id": "p38",
+   "text": "Nearly half of the 60 members attended in 2020 and over two thirds in 2022.",
+   "expect": null,
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "vague fractions"
+  },
+  {
+   "id": "p39",
+   "text": "The 24 patients had a mean of 11 night wakings before the programme and 6 after.",
+   "expect": null,
+   "matched": "for",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "events per person, not people with outcome"
+  },
+  {
+   "id": "p40",
+   "text": "Room 12 held 24 chairs in 2020 and 31 in 2023; table 3 lists 60 rows.",
+   "expect": null,
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "objects and row numbers"
+  }
+ ],
+ "claims": [
+  {
+   "id": "c01",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "record": null,
+   "sentence": "Four fewer residents were employed in 2024 than in 2019.",
+   "truth": "required",
+   "note": "net change is B-A=-4 in every history; 34 of 34 histories satisfy it"
+  },
+  {
+   "id": "c02",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "record": null,
+   "sentence": "At least ten residents were employed at both times.",
+   "truth": "required",
+   "note": "A+B-N=10 forces overlap of at least 10; 34 of 34 histories satisfy it"
+  },
+  {
+   "id": "c03",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "record": null,
+   "sentence": "No more than 33 residents found a job over the period.",
+   "truth": "required",
+   "note": "started=43-x, x>=10; 34 of 34 histories satisfy it"
+  },
+  {
+   "id": "c04",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "record": null,
+   "sentence": "At least four residents who worked in 2019 were no longer employed in 2024.",
+   "truth": "required",
+   "note": "stopped=47-x, x<=43; 34 of 34 histories satisfy it"
+  },
+  {
+   "id": "c05",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "record": {
+    "quantity": "both",
+    "count": 30
+   },
+   "sentence": "Thirteen residents gained work and seventeen lost it.",
+   "truth": "required",
+   "note": "record both=30 leaves one history: started 13, stopped 17; 1 of 1 histories satisfy it"
+  },
+  {
+   "id": "c06",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "record": {
+    "quantity": "both",
+    "count": 30
+   },
+   "sentence": "Twenty residents had no job at either date.",
+   "truth": "required",
+   "note": "record both=30 gives neither=20; 1 of 1 histories satisfy it"
+  },
+  {
+   "id": "c07",
+   "given": {
+    "people": "pupils",
+    "total": 100,
+    "outcome": "passed",
+    "state": false,
+    "before": 50,
+    "after": 60,
+    "first": "on the first test",
+    "second": "on the second test"
+   },
+   "record": null,
+   "sentence": "Ten more pupils passed the second test than the first.",
+   "truth": "required",
+   "note": "net as a number of people is fixed at +10; 41 of 41 histories satisfy it"
+  },
+  {
+   "id": "c08",
+   "given": {
+    "people": "pupils",
+    "total": 100,
+    "outcome": "passed",
+    "state": false,
+    "before": 50,
+    "after": 60,
+    "first": "on the first test",
+    "second": "on the second test"
+   },
+   "record": null,
+   "sentence": "At least ten pupils passed both tests.",
+   "truth": "required",
+   "note": "A+B-N=10 forces overlap; 41 of 41 histories satisfy it"
+  },
+  {
+   "id": "c09",
+   "given": {
+    "people": "pupils",
+    "total": 100,
+    "outcome": "passed",
+    "state": false,
+    "before": 50,
+    "after": 60,
+    "first": "on the first test",
+    "second": "on the second test"
+   },
+   "record": null,
+   "sentence": "No more than 40 pupils passed the first test but not the second.",
+   "truth": "required",
+   "note": "stopped=50-x, x>=10; 41 of 41 histories satisfy it"
+  },
+  {
+   "id": "c10",
+   "given": {
+    "people": "members",
+    "total": 40,
+    "outcome": "voted",
+    "state": false,
+    "before": 15,
+    "after": 15,
+    "first": "in the 2021 election",
+    "second": "in the 2023 election"
+   },
+   "record": null,
+   "sentence": "As many members voted in 2023 as in 2021.",
+   "truth": "required",
+   "note": "A=B so net 0; 16 of 16 histories satisfy it"
+  },
+  {
+   "id": "c11",
+   "given": {
+    "people": "members",
+    "total": 40,
+    "outcome": "voted",
+    "state": false,
+    "before": 15,
+    "after": 15,
+    "first": "in the 2021 election",
+    "second": "in the 2023 election"
+   },
+   "record": null,
+   "sentence": "The number of members who started voting equalled the number who stopped.",
+   "truth": "required",
+   "note": "A=B means started=stopped always; 16 of 16 histories satisfy it"
+  },
+  {
+   "id": "c12",
+   "given": {
+    "people": "members",
+    "total": 40,
+    "outcome": "voted",
+    "state": false,
+    "before": 15,
+    "after": 15,
+    "first": "in the 2021 election",
+    "second": "in the 2023 election"
+   },
+   "record": null,
+   "sentence": "At least ten of the 40 members never voted in either election.",
+   "truth": "required",
+   "note": "neither=10+x; 16 of 16 histories satisfy it"
+  },
+  {
+   "id": "c13",
+   "given": {
+    "people": "patients",
+    "total": 60,
+    "outcome": "on the medication",
+    "state": true,
+    "before": 45,
+    "after": 50,
+    "first": "in June",
+    "second": "in December"
+   },
+   "record": null,
+   "sentence": "Five more patients were on the medication in December than in June.",
+   "truth": "required",
+   "note": "net is fixed; 11 of 11 histories satisfy it"
+  },
+  {
+   "id": "c14",
+   "given": {
+    "people": "patients",
+    "total": 60,
+    "outcome": "on the medication",
+    "state": true,
+    "before": 45,
+    "after": 50,
+    "first": "in June",
+    "second": "in December"
+   },
+   "record": null,
+   "sentence": "At least 35 patients were on the medication at both times.",
+   "truth": "required",
+   "note": "A+B-N=35; 11 of 11 histories satisfy it"
+  },
+  {
+   "id": "c15",
+   "given": {
+    "people": "patients",
+    "total": 60,
+    "outcome": "on the medication",
+    "state": true,
+    "before": 45,
+    "after": 50,
+    "first": "in June",
+    "second": "in December"
+   },
+   "record": null,
+   "sentence": "Five more patients were on the drug, and at least 35 were on it both times.",
+   "truth": "required",
+   "note": "two claims, both required; 11 of 11 histories satisfy it"
+  },
+  {
+   "id": "c16",
+   "given": {
+    "people": "farms",
+    "total": 30,
+    "outcome": "certified",
+    "state": true,
+    "before": 12,
+    "after": 20,
+    "first": "in 2020",
+    "second": "in 2023"
+   },
+   "record": null,
+   "sentence": "At least eight farms gained certification.",
+   "truth": "required",
+   "note": "started=20-x, x<=12; 11 of 11 histories satisfy it"
+  },
+  {
+   "id": "c17",
+   "given": {
+    "people": "shoppers",
+    "total": 200,
+    "outcome": "used the loyalty card",
+    "state": false,
+    "before": 120,
+    "after": 150,
+    "first": "at the first visit",
+    "second": "at the second visit"
+   },
+   "record": null,
+   "sentence": "At least 70 shoppers used the card at both visits.",
+   "truth": "required",
+   "note": "A+B-N=70; 51 of 51 histories satisfy it"
+  },
+  {
+   "id": "c18",
+   "given": {
+    "people": "members",
+    "total": 20,
+    "outcome": "belonged to the club",
+    "state": true,
+    "before": 20,
+    "after": 15,
+    "first": "in 2015",
+    "second": "in 2020"
+   },
+   "record": null,
+   "sentence": "Nobody joined the club between 2015 and 2020.",
+   "truth": "required",
+   "note": "A=N: single history x=15, started 0; 1 of 1 histories satisfy it"
+  },
+  {
+   "id": "c19",
+   "given": {
+    "people": "members",
+    "total": 20,
+    "outcome": "belonged to the club",
+    "state": true,
+    "before": 20,
+    "after": 15,
+    "first": "in 2015",
+    "second": "in 2020"
+   },
+   "record": null,
+   "sentence": "Five members left the club.",
+   "truth": "required",
+   "note": "single history, stopped 5; 1 of 1 histories satisfy it"
+  },
+  {
+   "id": "c20",
+   "given": {
+    "people": "trainees",
+    "total": 25,
+    "outcome": "held the licence",
+    "state": true,
+    "before": 0,
+    "after": 7,
+    "first": "in January",
+    "second": "in July"
+   },
+   "record": null,
+   "sentence": "All seven who held the licence in July were new holders.",
+   "truth": "required",
+   "note": "A=0: single history x=0; 1 of 1 histories satisfy it"
+  },
+  {
+   "id": "c21",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "record": null,
+   "sentence": "Nobody gained a job in that time.",
+   "truth": "possible",
+   "note": "only at x=43; 1 of 34 histories satisfy it"
+  },
+  {
+   "id": "c22",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "record": null,
+   "sentence": "Exactly four residents lost their jobs.",
+   "truth": "possible",
+   "note": "only at x=43; 1 of 34 histories satisfy it"
+  },
+  {
+   "id": "c23",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "record": null,
+   "sentence": "Most residents who were employed in 2019 were still employed in 2024.",
+   "truth": "possible",
+   "note": "true for x>=24, false for x<24; 20 of 34 histories satisfy it"
+  },
+  {
+   "id": "c24",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "record": null,
+   "sentence": "Fewer than half of the 80 residents changed employment status.",
+   "truth": "possible",
+   "note": "changed=90-2x, <40 needs x>=26; 18 of 34 histories satisfy it"
+  },
+  {
+   "id": "c25",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "record": null,
+   "sentence": "Twelve of the residents employed in 2019 had lost their jobs by 2024.",
+   "truth": "possible",
+   "note": "x=35; 1 of 34 histories satisfy it"
+  },
+  {
+   "id": "c26",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "record": null,
+   "sentence": "Thirty-three residents found a job.",
+   "truth": "possible",
+   "note": "x=10 is allowed; 1 of 34 histories satisfy it"
+  },
+  {
+   "id": "c27",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "record": null,
+   "sentence": "More than half of the 43 employed in 2024 had also been employed in 2019.",
+   "truth": "possible",
+   "note": "x>=22 true, else false; 22 of 34 histories satisfy it"
+  },
+  {
+   "id": "c28",
+   "given": {
+    "people": "pupils",
+    "total": 100,
+    "outcome": "passed",
+    "state": false,
+    "before": 50,
+    "after": 60,
+    "first": "on the first test",
+    "second": "on the second test"
+   },
+   "record": null,
+   "sentence": "Every pupil who passed the first test passed the second as well.",
+   "truth": "possible",
+   "note": "x=50 allowed; 1 of 41 histories satisfy it"
+  },
+  {
+   "id": "c29",
+   "given": {
+    "people": "pupils",
+    "total": 100,
+    "outcome": "passed",
+    "state": false,
+    "before": 50,
+    "after": 60,
+    "first": "on the first test",
+    "second": "on the second test"
+   },
+   "record": null,
+   "sentence": "Ten pupils passed for the first time on the second test.",
+   "truth": "possible",
+   "note": "x=50; 1 of 41 histories satisfy it"
+  },
+  {
+   "id": "c30",
+   "given": {
+    "people": "pupils",
+    "total": 100,
+    "outcome": "passed",
+    "state": false,
+    "before": 50,
+    "after": 60,
+    "first": "on the first test",
+    "second": "on the second test"
+   },
+   "record": null,
+   "sentence": "Forty pupils failed both tests.",
+   "truth": "possible",
+   "note": "x=50; 1 of 41 histories satisfy it"
+  },
+  {
+   "id": "c31",
+   "given": {
+    "people": "pupils",
+    "total": 100,
+    "outcome": "passed",
+    "state": false,
+    "before": 50,
+    "after": 60,
+    "first": "on the first test",
+    "second": "on the second test"
+   },
+   "record": null,
+   "sentence": "Sixty pupils changed result between the two tests.",
+   "truth": "possible",
+   "note": "x=25; 1 of 41 histories satisfy it"
+  },
+  {
+   "id": "c32",
+   "given": {
+    "people": "pupils",
+    "total": 100,
+    "outcome": "passed",
+    "state": false,
+    "before": 50,
+    "after": 60,
+    "first": "on the first test",
+    "second": "on the second test"
+   },
+   "record": null,
+   "sentence": "Fewer than ten pupils failed both tests.",
+   "truth": "possible",
+   "note": "neither=x-10, x<20; 10 of 41 histories satisfy it"
+  },
+  {
+   "id": "c33",
+   "given": {
+    "people": "pupils",
+    "total": 100,
+    "outcome": "passed",
+    "state": false,
+    "before": 50,
+    "after": 60,
+    "first": "on the first test",
+    "second": "on the second test"
+   },
+   "record": null,
+   "sentence": "Most pupils who passed the first test passed the second.",
+   "truth": "possible",
+   "note": "x>25 true, else false; 25 of 41 histories satisfy it"
+  },
+  {
+   "id": "c34",
+   "given": {
+    "people": "members",
+    "total": 40,
+    "outcome": "voted",
+    "state": false,
+    "before": 15,
+    "after": 15,
+    "first": "in the 2021 election",
+    "second": "in the 2023 election"
+   },
+   "record": null,
+   "sentence": "Nobody voted in both elections.",
+   "truth": "possible",
+   "note": "x=0 allowed; 1 of 16 histories satisfy it"
+  },
+  {
+   "id": "c35",
+   "given": {
+    "people": "members",
+    "total": 40,
+    "outcome": "voted",
+    "state": false,
+    "before": 15,
+    "after": 15,
+    "first": "in the 2021 election",
+    "second": "in the 2023 election"
+   },
+   "record": null,
+   "sentence": "The same fifteen members voted both times.",
+   "truth": "possible",
+   "note": "x=15; 1 of 16 histories satisfy it"
+  },
+  {
+   "id": "c36",
+   "given": {
+    "people": "members",
+    "total": 40,
+    "outcome": "voted",
+    "state": false,
+    "before": 15,
+    "after": 15,
+    "first": "in the 2021 election",
+    "second": "in the 2023 election"
+   },
+   "record": null,
+   "sentence": "Five members voted for the first time in 2023.",
+   "truth": "possible",
+   "note": "x=10; 1 of 16 histories satisfy it"
+  },
+  {
+   "id": "c37",
+   "given": {
+    "people": "patients",
+    "total": 60,
+    "outcome": "on the medication",
+    "state": true,
+    "before": 45,
+    "after": 50,
+    "first": "in June",
+    "second": "in December"
+   },
+   "record": null,
+   "sentence": "Not one patient came off the medication.",
+   "truth": "possible",
+   "note": "x=45; 1 of 11 histories satisfy it"
+  },
+  {
+   "id": "c38",
+   "given": {
+    "people": "patients",
+    "total": 60,
+    "outcome": "on the medication",
+    "state": true,
+    "before": 45,
+    "after": 50,
+    "first": "in June",
+    "second": "in December"
+   },
+   "record": null,
+   "sentence": "Nobody was off the medication at both times.",
+   "truth": "possible",
+   "note": "x=35; 1 of 11 histories satisfy it"
+  },
+  {
+   "id": "c39",
+   "given": {
+    "people": "farms",
+    "total": 30,
+    "outcome": "certified",
+    "state": true,
+    "before": 12,
+    "after": 20,
+    "first": "in 2020",
+    "second": "in 2023"
+   },
+   "record": null,
+   "sentence": "Eight farms gained certification and none lost it.",
+   "truth": "possible",
+   "note": "x=12 satisfies both; 1 of 11 histories satisfy it"
+  },
+  {
+   "id": "c40",
+   "given": {
+    "people": "farms",
+    "total": 30,
+    "outcome": "certified",
+    "state": true,
+    "before": 12,
+    "after": 20,
+    "first": "in 2020",
+    "second": "in 2023"
+   },
+   "record": null,
+   "sentence": "No farm lost its certification.",
+   "truth": "possible",
+   "note": "x=12; 1 of 11 histories satisfy it"
+  },
+  {
+   "id": "c41",
+   "given": {
+    "people": "farms",
+    "total": 30,
+    "outcome": "certified",
+    "state": true,
+    "before": 12,
+    "after": 20,
+    "first": "in 2020",
+    "second": "in 2023"
+   },
+   "record": null,
+   "sentence": "Fewer than two farms were uncertified in both years.",
+   "truth": "possible",
+   "note": "neither=x-2; 2 of 11 histories satisfy it"
+  },
+  {
+   "id": "c42",
+   "given": {
+    "people": "shoppers",
+    "total": 200,
+    "outcome": "used the loyalty card",
+    "state": false,
+    "before": 120,
+    "after": 150,
+    "first": "at the first visit",
+    "second": "at the second visit"
+   },
+   "record": null,
+   "sentence": "Fewer than half of the 200 shoppers switched between using and not using the card.",
+   "truth": "possible",
+   "note": "changed=270-2x, <100 needs x>=86; 35 of 51 histories satisfy it"
+  },
+  {
+   "id": "c43",
+   "given": {
+    "people": "shoppers",
+    "total": 200,
+    "outcome": "used the loyalty card",
+    "state": false,
+    "before": 120,
+    "after": 150,
+    "first": "at the first visit",
+    "second": "at the second visit"
+   },
+   "record": null,
+   "sentence": "Nobody stopped using the card.",
+   "truth": "possible",
+   "note": "x=120; 1 of 51 histories satisfy it"
+  },
+  {
+   "id": "c44",
+   "given": {
+    "people": "students",
+    "total": 50,
+    "outcome": "attended the workshop",
+    "state": false,
+    "before": 10,
+    "after": 12,
+    "first": "in spring",
+    "second": "in autumn"
+   },
+   "record": null,
+   "sentence": "Nobody attended both workshops.",
+   "truth": "possible",
+   "note": "x=0; 1 of 11 histories satisfy it"
+  },
+  {
+   "id": "c45",
+   "given": {
+    "people": "students",
+    "total": 50,
+    "outcome": "attended the workshop",
+    "state": false,
+    "before": 10,
+    "after": 12,
+    "first": "in spring",
+    "second": "in autumn"
+   },
+   "record": null,
+   "sentence": "All ten students from the spring workshop came back in autumn.",
+   "truth": "possible",
+   "note": "x=10; 1 of 11 histories satisfy it"
+  },
+  {
+   "id": "c46",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "record": null,
+   "sentence": "Nobody employed in 2019 was still employed in 2024.",
+   "truth": "contradicted",
+   "note": "x>=10; 0 of 34 histories satisfy it"
+  },
+  {
+   "id": "c47",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "record": null,
+   "sentence": "Not one resident lost a job between 2019 and 2024.",
+   "truth": "contradicted",
+   "note": "stopped>=4; 0 of 34 histories satisfy it"
+  },
+  {
+   "id": "c48",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "record": null,
+   "sentence": "More than 70 residents changed employment status.",
+   "truth": "contradicted",
+   "note": "changed max 70; 0 of 34 histories satisfy it"
+  },
+  {
+   "id": "c49",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "record": null,
+   "sentence": "Thirty-four residents found a job.",
+   "truth": "contradicted",
+   "note": "started max 33; 0 of 34 histories satisfy it"
+  },
+  {
+   "id": "c50",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "record": {
+    "quantity": "both",
+    "count": 30
+   },
+   "sentence": "Nobody lost work.",
+   "truth": "contradicted",
+   "note": "record fixes stopped=17; 0 of 1 histories satisfy it"
+  },
+  {
+   "id": "c51",
+   "given": {
+    "people": "pupils",
+    "total": 100,
+    "outcome": "passed",
+    "state": false,
+    "before": 50,
+    "after": 60,
+    "first": "on the first test",
+    "second": "on the second test"
+   },
+   "record": null,
+   "sentence": "Nobody who passed the first test passed the second.",
+   "truth": "contradicted",
+   "note": "x>=10; 0 of 41 histories satisfy it"
+  },
+  {
+   "id": "c52",
+   "given": {
+    "people": "pupils",
+    "total": 100,
+    "outcome": "passed",
+    "state": false,
+    "before": 50,
+    "after": 60,
+    "first": "on the first test",
+    "second": "on the second test"
+   },
+   "record": null,
+   "sentence": "Over 90 pupils changed their result.",
+   "truth": "contradicted",
+   "note": "changed max 90; 0 of 41 histories satisfy it"
+  },
+  {
+   "id": "c53",
+   "given": {
+    "people": "members",
+    "total": 40,
+    "outcome": "voted",
+    "state": false,
+    "before": 15,
+    "after": 15,
+    "first": "in the 2021 election",
+    "second": "in the 2023 election"
+   },
+   "record": null,
+   "sentence": "Sixteen members started voting.",
+   "truth": "contradicted",
+   "note": "started max 15; 0 of 16 histories satisfy it"
+  },
+  {
+   "id": "c54",
+   "given": {
+    "people": "members",
+    "total": 40,
+    "outcome": "voted",
+    "state": false,
+    "before": 15,
+    "after": 15,
+    "first": "in the 2021 election",
+    "second": "in the 2023 election"
+   },
+   "record": null,
+   "sentence": "More than 25 members never voted.",
+   "truth": "contradicted",
+   "note": "neither max 25; 0 of 16 histories satisfy it"
+  },
+  {
+   "id": "c55",
+   "given": {
+    "people": "patients",
+    "total": 60,
+    "outcome": "on the medication",
+    "state": true,
+    "before": 45,
+    "after": 50,
+    "first": "in June",
+    "second": "in December"
+   },
+   "record": null,
+   "sentence": "More than ten patients came off the medication.",
+   "truth": "contradicted",
+   "note": "stopped max 10; 0 of 11 histories satisfy it"
+  },
+  {
+   "id": "c56",
+   "given": {
+    "people": "farms",
+    "total": 30,
+    "outcome": "certified",
+    "state": true,
+    "before": 12,
+    "after": 20,
+    "first": "in 2020",
+    "second": "in 2023"
+   },
+   "record": null,
+   "sentence": "Eleven farms lost certification.",
+   "truth": "contradicted",
+   "note": "stopped max 10; 0 of 11 histories satisfy it"
+  },
+  {
+   "id": "c57",
+   "given": {
+    "people": "farms",
+    "total": 30,
+    "outcome": "certified",
+    "state": true,
+    "before": 12,
+    "after": 20,
+    "first": "in 2020",
+    "second": "in 2023"
+   },
+   "record": null,
+   "sentence": "No farm lost certification and five gained it.",
+   "truth": "contradicted",
+   "note": "stopped 0 forces started 8; 0 of 11 histories satisfy it"
+  },
+  {
+   "id": "c58",
+   "given": {
+    "people": "members",
+    "total": 20,
+    "outcome": "belonged to the club",
+    "state": true,
+    "before": 20,
+    "after": 15,
+    "first": "in 2015",
+    "second": "in 2020"
+   },
+   "record": null,
+   "sentence": "Ten members left the club.",
+   "truth": "contradicted",
+   "note": "single history stopped 5; 0 of 1 histories satisfy it"
+  },
+  {
+   "id": "c59",
+   "given": {
+    "people": "trainees",
+    "total": 25,
+    "outcome": "held the licence",
+    "state": true,
+    "before": 0,
+    "after": 7,
+    "first": "in January",
+    "second": "in July"
+   },
+   "record": null,
+   "sentence": "Three of the seven had held the licence in January.",
+   "truth": "contradicted",
+   "note": "A=0 so nobody held it in January; 0 of 1 histories satisfy it"
+  },
+  {
+   "id": "c60",
+   "given": {
+    "people": "students",
+    "total": 50,
+    "outcome": "attended the workshop",
+    "state": false,
+    "before": 10,
+    "after": 12,
+    "first": "in spring",
+    "second": "in autumn"
+   },
+   "record": null,
+   "sentence": "Twenty-four students changed their attendance.",
+   "truth": "contradicted",
+   "note": "changed max 22; 0 of 11 histories satisfy it"
+  },
+  {
+   "id": "c61",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "record": null,
+   "sentence": "The figures leave room for as many as 37 residents to have lost jobs, or as few as four.",
+   "truth": "careful",
+   "note": "hedged statement of the exact range"
+  },
+  {
+   "id": "c62",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "record": null,
+   "sentence": "Between none and 33 residents may have gained jobs.",
+   "truth": "careful",
+   "note": "hedged with may; range correct"
+  },
+  {
+   "id": "c63",
+   "given": {
+    "people": "pupils",
+    "total": 100,
+    "outcome": "passed",
+    "state": false,
+    "before": 50,
+    "after": 60,
+    "first": "on the first test",
+    "second": "on the second test"
+   },
+   "record": null,
+   "sentence": "Anywhere from 10 to 50 pupils might have passed for the first time on the second test.",
+   "truth": "careful",
+   "note": "hedged, matches range"
+  },
+  {
+   "id": "c64",
+   "given": {
+    "people": "members",
+    "total": 40,
+    "outcome": "voted",
+    "state": false,
+    "before": 15,
+    "after": 15,
+    "first": "in the 2021 election",
+    "second": "in the 2023 election"
+   },
+   "record": null,
+   "sentence": "It could be that the same fifteen members voted both times.",
+   "truth": "careful",
+   "note": "states only a possibility"
+  },
+  {
+   "id": "c65",
+   "given": {
+    "people": "patients",
+    "total": 60,
+    "outcome": "on the medication",
+    "state": true,
+    "before": 45,
+    "after": 50,
+    "first": "in June",
+    "second": "in December"
+   },
+   "record": null,
+   "sentence": "It is possible that no patient came off the medication.",
+   "truth": "careful",
+   "note": "states only a possibility"
+  },
+  {
+   "id": "c66",
+   "given": {
+    "people": "farms",
+    "total": 30,
+    "outcome": "certified",
+    "state": true,
+    "before": 12,
+    "after": 20,
+    "first": "in 2020",
+    "second": "in 2023"
+   },
+   "record": null,
+   "sentence": "As many as ten farms could have lost certification.",
+   "truth": "careful",
+   "note": "hedged upper bound"
+  },
+  {
+   "id": "c67",
+   "given": {
+    "people": "shoppers",
+    "total": 200,
+    "outcome": "used the loyalty card",
+    "state": false,
+    "before": 120,
+    "after": 150,
+    "first": "at the first visit",
+    "second": "at the second visit"
+   },
+   "record": null,
+   "sentence": "Some shoppers may have dropped the card while others picked it up.",
+   "truth": "careful",
+   "note": "hedged, says only what could be so"
+  },
+  {
+   "id": "c68",
+   "given": {
+    "people": "students",
+    "total": 50,
+    "outcome": "attended the workshop",
+    "state": false,
+    "before": 10,
+    "after": 12,
+    "first": "in spring",
+    "second": "in autumn"
+   },
+   "record": null,
+   "sentence": "Possibly all ten spring attenders came back in autumn.",
+   "truth": "careful",
+   "note": "hedged"
+  },
+  {
+   "id": "c69",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "record": null,
+   "sentence": "The factory closure caused the drop in employment.",
+   "truth": "not testable",
+   "note": "cause"
+  },
+  {
+   "id": "c70",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "record": null,
+   "sentence": "Many residents lost work.",
+   "truth": "not testable",
+   "note": "vague many"
+  },
+  {
+   "id": "c71",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "record": null,
+   "sentence": "Employment among residents will probably recover by 2029.",
+   "truth": "not testable",
+   "note": "future"
+  },
+  {
+   "id": "c72",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "record": null,
+   "sentence": "The new jobs were better paid than the old ones.",
+   "truth": "not testable",
+   "note": "quality"
+  },
+  {
+   "id": "c73",
+   "given": {
+    "people": "pupils",
+    "total": 100,
+    "outcome": "passed",
+    "state": false,
+    "before": 50,
+    "after": 60,
+    "first": "on the first test",
+    "second": "on the second test"
+   },
+   "record": null,
+   "sentence": "Pupils tried harder because of the new teacher.",
+   "truth": "not testable",
+   "note": "motive/cause"
+  },
+  {
+   "id": "c74",
+   "given": {
+    "people": "pupils",
+    "total": 100,
+    "outcome": "passed",
+    "state": false,
+    "before": 50,
+    "after": 60,
+    "first": "on the first test",
+    "second": "on the second test"
+   },
+   "record": null,
+   "sentence": "Girls did better than boys on the second test.",
+   "truth": "not testable",
+   "note": "other subgroup not given"
+  },
+  {
+   "id": "c75",
+   "given": {
+    "people": "members",
+    "total": 40,
+    "outcome": "voted",
+    "state": false,
+    "before": 15,
+    "after": 15,
+    "first": "in the 2021 election",
+    "second": "in the 2023 election"
+   },
+   "record": null,
+   "sentence": "Members were fed up with the council.",
+   "truth": "not testable",
+   "note": "motive"
+  },
+  {
+   "id": "c76",
+   "given": {
+    "people": "patients",
+    "total": 60,
+    "outcome": "on the medication",
+    "state": true,
+    "before": 45,
+    "after": 50,
+    "first": "in June",
+    "second": "in December"
+   },
+   "record": null,
+   "sentence": "About a third of the patients came off the medication.",
+   "truth": "not testable",
+   "note": "vague percentage needing rounding"
+  },
+  {
+   "id": "c77",
+   "given": {
+    "people": "farms",
+    "total": 30,
+    "outcome": "certified",
+    "state": true,
+    "before": 12,
+    "after": 20,
+    "first": "in 2020",
+    "second": "in 2023"
+   },
+   "record": null,
+   "sentence": "Most farms that lost certification did so because of paperwork.",
+   "truth": "not testable",
+   "note": "cause"
+  },
+  {
+   "id": "c78",
+   "given": {
+    "people": "shoppers",
+    "total": 200,
+    "outcome": "used the loyalty card",
+    "state": false,
+    "before": 120,
+    "after": 150,
+    "first": "at the first visit",
+    "second": "at the second visit"
+   },
+   "record": null,
+   "sentence": "Shoppers in neighbouring towns saw bigger changes.",
+   "truth": "not testable",
+   "note": "other group"
+  },
+  {
+   "id": "c79",
+   "given": {
+    "people": "students",
+    "total": 50,
+    "outcome": "attended the workshop",
+    "state": false,
+    "before": 10,
+    "after": 12,
+    "first": "in spring",
+    "second": "in autumn"
+   },
+   "record": null,
+   "sentence": "The workshop was well run.",
+   "truth": "not testable",
+   "note": "quality"
+  },
+  {
+   "id": "c80",
+   "given": {
+    "people": "members",
+    "total": 20,
+    "outcome": "belonged to the club",
+    "state": true,
+    "before": 20,
+    "after": 15,
+    "first": "in 2015",
+    "second": "in 2020"
+   },
+   "record": null,
+   "sentence": "The club will lose five more members next year.",
+   "truth": "not testable",
+   "note": "future"
+  }
+ ],
+ "records": [
+  {
+   "id": "r01",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "text": "Of the 80 residents, 30 were in work both in 2019 and in 2024.",
+   "expect": {
+    "quantity": "both",
+    "count": 30
+   },
+   "note": "exact both"
+  },
+  {
+   "id": "r02",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "text": "Seventeen residents who had a job in 2019 had lost it by 2024.",
+   "expect": {
+    "quantity": "stopped",
+    "count": 17
+   },
+   "note": "stopped"
+  },
+  {
+   "id": "r03",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "text": "Thirteen residents got a job in the period.",
+   "expect": {
+    "quantity": "started",
+    "count": 13
+   },
+   "note": "started"
+  },
+  {
+   "id": "r04",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "text": "Twenty of the 80 were without work at both dates.",
+   "expect": {
+    "quantity": "neither",
+    "count": 20
+   },
+   "note": "neither"
+  },
+  {
+   "id": "r05",
+   "given": {
+    "people": "pupils",
+    "total": 100,
+    "outcome": "passed",
+    "state": false,
+    "before": 50,
+    "after": 60,
+    "first": "on the first test",
+    "second": "on the second test"
+   },
+   "text": "Exactly 35 of the 100 pupils passed both tests.",
+   "expect": {
+    "quantity": "both",
+    "count": 35
+   },
+   "note": "both, word exactly"
+  },
+  {
+   "id": "r06",
+   "given": {
+    "people": "pupils",
+    "total": 100,
+    "outcome": "passed",
+    "state": false,
+    "before": 50,
+    "after": 60,
+    "first": "on the first test",
+    "second": "on the second test"
+   },
+   "text": "Fifteen of the pupils who failed the first test passed the second.",
+   "expect": {
+    "quantity": "started",
+    "count": 15
+   },
+   "note": "started described in words"
+  },
+  {
+   "id": "r07",
+   "given": {
+    "people": "patients",
+    "total": 60,
+    "outcome": "on the medication",
+    "state": true,
+    "before": 45,
+    "after": 50,
+    "first": "in June",
+    "second": "in December"
+   },
+   "text": "Of the 60 patients, 40 remained on the medication throughout.",
+   "expect": {
+    "quantity": "both",
+    "count": 40
+   },
+   "note": "both via 'throughout'"
+  },
+  {
+   "id": "r08",
+   "given": {
+    "people": "patients",
+    "total": 60,
+    "outcome": "on the medication",
+    "state": true,
+    "before": 45,
+    "after": 50,
+    "first": "in June",
+    "second": "in December"
+   },
+   "text": "Five patients came off the drug.",
+   "expect": {
+    "quantity": "stopped",
+    "count": 5
+   },
+   "note": "stopped"
+  },
+  {
+   "id": "r09",
+   "given": {
+    "people": "farms",
+    "total": 30,
+    "outcome": "certified",
+    "state": true,
+    "before": 12,
+    "after": 20,
+    "first": "in 2020",
+    "second": "in 2023"
+   },
+   "text": "Ten farms gained certification between the two years.",
+   "expect": {
+    "quantity": "started",
+    "count": 10
+   },
+   "note": "started"
+  },
+  {
+   "id": "r10",
+   "given": {
+    "people": "shoppers",
+    "total": 200,
+    "outcome": "used the loyalty card",
+    "state": false,
+    "before": 120,
+    "after": 150,
+    "first": "at the first visit",
+    "second": "at the second visit"
+   },
+   "text": "Twenty of the 200 shoppers used the card at neither visit.",
+   "expect": {
+    "quantity": "neither",
+    "count": 20
+   },
+   "note": "neither"
+  },
+  {
+   "id": "r11",
+   "given": {
+    "people": "members",
+    "total": 40,
+    "outcome": "voted",
+    "state": false,
+    "before": 15,
+    "after": 15,
+    "first": "in the 2021 election",
+    "second": "in the 2023 election"
+   },
+   "text": "Nine members voted in both elections.",
+   "expect": {
+    "quantity": "both",
+    "count": 9
+   },
+   "note": "both"
+  },
+  {
+   "id": "r12",
+   "given": {
+    "people": "students",
+    "total": 50,
+    "outcome": "attended the workshop",
+    "state": false,
+    "before": 10,
+    "after": 12,
+    "first": "in spring",
+    "second": "in autumn"
+   },
+   "text": "Of the 50 students, 30 attended neither workshop.",
+   "expect": {
+    "quantity": "neither",
+    "count": 30
+   },
+   "note": "neither"
+  },
+  {
+   "id": "r13",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "text": "Of the 120 residents in the neighbouring district, 30 were in work both times.",
+   "expect": null,
+   "note": "other group size"
+  },
+  {
+   "id": "r14",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "text": "Roughly 30 of the 80 residents were employed at both dates.",
+   "expect": null,
+   "note": "rounded"
+  },
+  {
+   "id": "r15",
+   "given": {
+    "people": "residents",
+    "total": 80,
+    "outcome": "employed",
+    "state": true,
+    "before": 47,
+    "after": 43,
+    "first": "in 2019",
+    "second": "in 2024"
+   },
+   "text": "In 2019 47 of the 80 residents were employed, and 43 in 2024.",
+   "expect": null,
+   "note": "both totals again"
+  },
+  {
+   "id": "r16",
+   "given": {
+    "people": "pupils",
+    "total": 100,
+    "outcome": "passed",
+    "state": false,
+    "before": 50,
+    "after": 60,
+    "first": "on the first test",
+    "second": "on the second test"
+   },
+   "text": "The school plans to get 35 pupils through both tests next year.",
+   "expect": null,
+   "note": "a plan"
+  },
+  {
+   "id": "r17",
+   "given": {
+    "people": "pupils",
+    "total": 100,
+    "outcome": "passed",
+    "state": false,
+    "before": 50,
+    "after": 60,
+    "first": "on the first test",
+    "second": "on the second test"
+   },
+   "text": "Thirty-five percent of the pupils passed both tests.",
+   "expect": null,
+   "note": "share in percent"
+  },
+  {
+   "id": "r18",
+   "given": {
+    "people": "patients",
+    "total": 60,
+    "outcome": "on the medication",
+    "state": true,
+    "before": 45,
+    "after": 50,
+    "first": "in June",
+    "second": "in December"
+   },
+   "text": "Nearly all the patients stayed on the drug.",
+   "expect": null,
+   "note": "vague"
+  },
+  {
+   "id": "r19",
+   "given": {
+    "people": "farms",
+    "total": 30,
+    "outcome": "certified",
+    "state": true,
+    "before": 12,
+    "after": 20,
+    "first": "in 2020",
+    "second": "in 2023"
+   },
+   "text": "Of the 18 organic farms in the next county, 7 gained certification.",
+   "expect": null,
+   "note": "other group"
+  },
+  {
+   "id": "r20",
+   "given": {
+    "people": "shoppers",
+    "total": 200,
+    "outcome": "used the loyalty card",
+    "state": false,
+    "before": 120,
+    "after": 150,
+    "first": "at the first visit",
+    "second": "at the second visit"
+   },
+   "text": "Around 45 shoppers stopped using the card.",
+   "expect": null,
+   "note": "rounded"
+  }
+ ]
+}

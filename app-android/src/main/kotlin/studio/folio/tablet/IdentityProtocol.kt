@@ -124,6 +124,7 @@ internal object IdentityProtocol {
         .retryOnConnectionFailure(false).callTimeout(15, TimeUnit.SECONDS).build()
 
     private fun fetch(url: String, body: FormBody? = null): String {
+        folio.assistant.Outside.check()
         val request = Request.Builder().url(url).apply {
             // A rotating refresh token and authorization code must never be replayed.
             if (body != null) post(object : RequestBody() {

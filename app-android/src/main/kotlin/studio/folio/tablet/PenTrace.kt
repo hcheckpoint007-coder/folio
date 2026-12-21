@@ -4,14 +4,16 @@ import android.os.SystemClock
 import android.view.MotionEvent
 
 /**
- * A short record of what happened to pen contacts, for finding where one was lost. Debug builds
- * only, and only while switched on. It holds counts and transitions: never a coordinate, a
+ * A short record of what happened to pen contacts, for finding where one was lost. Debug and
+ * Trial builds only, never the release that holds real notebooks, and only while switched on. It holds counts and transitions: never a coordinate, a
  * pressure, note text, a title or an identifier of a note.
  */
 internal object PenTrace {
     /** Where a contact can stop. A healthy stroke passes every stage once. */
     enum class Stage { WINDOW, CANVAS, ACCEPTED, WET, COMMITTED, DRY }
 
+    /** False in the release build: there the record cannot be started at all. */
+    val available = BuildConfig.DEBUG || BuildConfig.TRIAL
     @Volatile var on = false
         private set
     /** Transitions with relative times are kept only in debug builds. The pen check counts only. */
@@ -24,8 +26,9 @@ internal object PenTrace {
     private val reasons = LinkedHashMap<String, Int>()
     private var started = 0L
 
-    @Synchronized fun start(detail: Boolean = BuildConfig.DEBUG) {
-        if (detail && !BuildConfig.DEBUG) return
+    /** Counts are always allowed (the pen check). Transitions with times only in debug and trial builds. */
+    @Synchronized fun start(detail: Boolean = available) {
+        if (detail && !available) return
         detailed = detail
         ring.fill(null); next = 0; total = 0
         counts.fill(0); reasons.clear()

@@ -20,10 +20,34 @@ import XCTest
         let again = try await opened(); let back: NoteDocument = try await again.call("open", ["id": .string(d.id)])
         XCTAssertEqual(back.text, text); XCTAssertEqual(back.title, "Attention and memory"); XCTAssertEqual(again.conflictCount, 0); _ = await again.close()
     }
+    /// A save that has begun keeps its library until it is done. It once asked one that was already gone for the place of the safety copy.
+    func testASaveOutlivesWhoeverHeldTheLibrary() async throws {
+        for n in 1...8 {
+            var l: Library? = try await opened("alone\(n)"); weak var gone = l
+            let d = try await l!.create(title: "Alone", in: .all); let s = try await l!.session(d.id); let e = Editor(""); s.attach(e)
+            e.liveText = "kept to the end"; s.typed(in: e)
+            let saving = Task { await s.flush() }; for _ in 0..<n { await Task.yield() }; l = nil
+            let ok = await saving.value; XCTAssertTrue(ok); XCTAssertEqual(s.document.text, "kept to the end"); _ = gone
+        }
+    }
     func testTypingDuringSavesNeverLosesOrDuplicates() async throws {
         let l = try await opened(); let d = try await l.create(title: "Fast", in: .all); let s = try await l.session(d.id); let e = Editor(""); s.attach(e)
         for i in 1...60 { e.liveText += "\(i),"; s.typed(in: e); if i % 7 == 0 { Task { await s.flush() } }; if i == 30 { try await l.change([d.id], ["pinned": true], add: ["reading-queue"]) }; try await Task.sleep(for: .milliseconds(4)) }
         let ok = await s.flush(); XCTAssertTrue(ok); XCTAssertEqual(s.document.text, e.liveText); XCTAssertTrue(s.document.pinned); XCTAssertEqual(l.conflictCount, 0); _ = await l.close()
+    }
+    /// Several callers wait for the same save. Whoever is woken first must not keep the others from finishing: that froze the app.
+    func testManyWhoWaitForOneSaveAllComeThrough() async throws {
+        let l = try await opened(); let d = try await l.create(title: "Busy", in: .all); let s = try await l.session(d.id); let e = Editor(""); s.attach(e)
+        let alive = DispatchWorkItem { fputs("SAVE FROZE: callers of one save never came back\n", stderr); exit(9) }; DispatchQueue.global().asyncAfter(deadline: .now() + 60, execute: alive); defer { alive.cancel() }
+        for i in 1...120 { e.liveText += "\(i),"; s.typed(in: e); let first = Task { await s.flush() }; let rest = (0..<4).map { n in Task { for _ in 0..<n { await Task.yield() }; return await s.flush() } }; for t in [first] + rest { let ok = await t.value; XCTAssertTrue(ok) } }
+        XCTAssertEqual(s.document.text, e.liveText); XCTAssertEqual(l.conflictCount, 0); _ = await l.close()
+    }
+    /// A change that is refused is told as refused to whoever made it, also when somebody else waited for the same save and was woken first.
+    func testARefusedChangeIsNeverToldAsSaved() async throws {
+        let l = try await opened(); let d = try await l.create(title: "Refused", in: .all); let s = try await l.session(d.id); let e = Editor(""); s.attach(e)
+        for _ in 1...25 { let change = Task { await s.patch(["frames": .array([.string("not a frame")])]) }; let others = (0..<3).map { n in Task { for _ in 0..<n { await Task.yield() }; return await s.flush() } }; let ok = await change.value; XCTAssertFalse(ok); for o in others { let there = await o.value; XCTAssertTrue(there, "The words are on disk") }; if case .failed = s.save {} else { XCTFail("It says \(s.save) although the change was refused") }
+            let again = await s.flush(); XCTAssertTrue(again); XCTAssertEqual(s.save, .saved) }
+        _ = await l.close()
     }
     func testAKilledLibraryComesBackWithTheUnsavedText() async throws {
         let l = try await opened(); let d = try await l.create(title: "Crash", text: "saved", in: .all); let s = try await l.session(d.id); let e = Editor("saved"); s.attach(e)

@@ -51,7 +51,7 @@ private struct AppearancePane: View {
 }
 
 private struct AssistantPane: View { let library: Library
-    @State private var provider = Provider(rawValue: Preferences.store.string(forKey: "provider") ?? "") ?? .claude
+    @State private var provider = Provider.starting
     @State private var model = ""
     @State private var key = ""
     @State private var saved = false
@@ -60,50 +60,87 @@ private struct AssistantPane: View { let library: Library
     @State private var local: [String]?
     @State private var usage: [String] = []
     @State private var asksRemove = false
+    @State private var plan: [(id: String, name: String)] = []
     private struct Models: Decodable { let models: [String] }
     private struct Usage: Decodable { let rows: [String] }
+    @State private var strict = !OutsideAI.allowed
+    @State private var neverSpend = Preferences.neverSpend
     var body: some View { Form {
+        Section {
+            Toggle("Never contact AI services", isOn: Binding(get: { strict }, set: { on in Task { if on { await OutsideAI.set(false, library); strict = true } else { strict = !(await OutsideAI.ask(library)) } } }))
+            Toggle("Never spend additional money", isOn: Binding(get: { neverSpend }, set: { neverSpend = $0; Preferences.neverSpend = $0 }))
+        } footer: { Text(strict ? "Folio makes no request to any AI service: no questions, no sign-in refreshes, no model lists. Looking in your own papers and a model on this Mac still work." : "Folio contacts the account you connect only when you press Send, Sign In or Check.").foregroundStyle(.secondary) }
         Section {
             Picker("Service", selection: $provider) { ForEach(Provider.allCases) { Text($0.name).tag($0) } }
             if provider.cloud {
-                if saved { LabeledContent("API key") { HStack { Text("Saved in your keychain").foregroundStyle(.secondary); Button("Remove\u{2026}") { asksRemove = true } } } }
+                if provider == .plan { if saved { LabeledContent("Account") { HStack { Text("Using ChatGPT plan").foregroundStyle(.secondary); Link("Manage usage", destination: PlanAccount.manage); Button("Sign Out\u{2026}") { asksRemove = true } } } } else { PlanButton(library: library) { saved = KeyStore.has(.plan); Task { await planModels() } } } }
+                else if provider == .router { if saved { LabeledContent("Account") { HStack { Text("Connected").foregroundStyle(.secondary); Button("Disconnect\u{2026}") { asksRemove = true } } } } else { RouterButton(library: library) { saved = KeyStore.has(.router) } } }
+                else if saved { LabeledContent("API key") { HStack { Text("Saved in your keychain").foregroundStyle(.secondary); Button("Remove\u{2026}") { asksRemove = true } } } }
                 else { SecureField("API key", text: $key).onSubmit(save); HStack { if let page = provider.keyPage { Link("Get a key from \(provider.company)", destination: page) }; Spacer(); Button("Save Key", action: save).disabled(key.trimmingCharacters(in: .whitespaces).isEmpty) } }
-                TextField("Model", text: $model, prompt: Text("Model name")).onSubmit { provider.model = model }
+                if provider == .plan { if saved, !plan.isEmpty { Picker("Model", selection: $model) { ForEach(plan, id: \.id) { Text($0.name).tag($0.id) } } } }
+                else if provider == .router, let local, !local.isEmpty { Picker("Model", selection: $model) { ForEach(local.contains(model) ? local : [model] + local, id: \.self) { Text($0 == "openrouter/free" ? "Free models, picked automatically" : $0).tag($0) } } }
+                else { TextField("Model", text: $model, prompt: Text("Model name")).onSubmit { provider.model = model } }
             } else if provider == .ollama {
                 if let local, !local.isEmpty { Picker("Model", selection: $model) { ForEach(local, id: \.self) { Text($0).tag($0) } } } else { Text(local == nil ? "Looking for Ollama\u{2026}" : "Ollama isn\u{2019}t running on this Mac, or has no models installed.").foregroundStyle(.secondary) }
             }
-            if let problem { Text(problem).foregroundStyle(.red) }
-        } footer: { Text(provider.cloud ? "Only the selection you choose to ask about is sent. A saved key isn\u{2019}t checked until you send a question. \(provider.company) bills your key." : provider == .ollama ? "Questions stay on this Mac." : "Shows sample answers so you can try the flow. Nothing is sent.").font(.callout).foregroundStyle(.secondary) }
+            if let problem { Text(problem).foregroundStyle(.folioDanger) }
+        } footer: { Text(provider == .plan ? "Only the selection you choose to ask about is sent, to OpenAI. It counts toward your ChatGPT plan\u{2019}s limits. Plus and Pro plans can be used this way." : provider == .router ? "Only the selection you choose to ask about is sent. It goes to OpenRouter, which passes it to the model\u{2019}s maker. OpenRouter is a separate account with its own billing, never a Claude or Gemini subscription. Free models have a daily limit; others are charged to your OpenRouter account." : provider.cloud ? "Only the selection you choose to ask about is sent. A saved key isn\u{2019}t checked until you send a question. \(provider.company) bills your key." : provider == .ollama ? "Questions stay on this Mac." : "Shows sample answers so you can try the flow. Nothing is sent.").font(.callout).foregroundStyle(.secondary) }
         Section { Picker("Longest answer", selection: $limit) { Text("Short").tag(512); Text("Medium").tag(1024); Text("Long").tag(4096) }.onChange(of: limit) { Preferences.store.set(limit, forKey: "answerLimit") }
             LabeledContent("Usage on this Mac") { HStack { Text(summary).foregroundStyle(.secondary); if !usage.isEmpty { Button("Clear") { Task { let _: Nothing? = try? await library.call("usageClear"); usage = [] } } } } } }
     }
     .task(id: provider) { Preferences.store.set(provider.rawValue, forKey: "provider"); model = provider.model; key = ""; problem = nil; saved = provider.cloud && KeyStore.has(provider)
         if provider == .ollama { let m: Models? = try? await library.call("models", timeout: 8); local = m?.models ?? []; if !(local ?? []).contains(model) { model = local?.first ?? "" } }
-        if let u: Usage = try? await library.call("usage") { usage = u.rows } }
+        if let u: Usage = try? await library.call("usage") { usage = u.rows }
+        if provider == .plan, saved, OutsideAI.allowed { await planModels() }
+        if provider == .router { local = nil; let m: Models? = try? await library.call("routerModels", timeout: 25); if provider == .router { local = m?.models } } }
     .onChange(of: model) { if !model.isEmpty { provider.model = model.trimmingCharacters(in: .whitespaces) } }
-    .alert("Remove the \(provider.name) key?", isPresented: $asksRemove) { Button("Remove", role: .destructive) { KeyStore.remove(provider); saved = KeyStore.has(provider) }; Button("Cancel", role: .cancel) {} } message: { Text("It\u{2019}s deleted from this Mac\u{2019}s keychain. It stays valid until you revoke it with \(provider.company).") }
+    .alert(provider == .plan ? "Sign out of ChatGPT in Folio?" : provider == .router ? "Disconnect the AI account?" : "Remove the \(provider.name) key?", isPresented: $asksRemove) { Button(provider == .plan ? "Sign Out" : "Remove", role: .destructive) { if provider == .plan { Task { await PlanAccount.signOut(library); saved = false; plan = []; model = "" } } else { KeyStore.remove(provider) }; saved = KeyStore.has(provider) }; Button("Cancel", role: .cancel) {} } message: { Text(provider == .plan ? "The sign-in is ended at OpenAI and deleted from this Mac\u{2019}s keychain. If Folio can\u{2019}t reach OpenAI, or isn\u{2019}t allowed to contact AI services, end it in ChatGPT under Settings." : provider == .router ? "The connection is deleted from this Mac\u{2019}s keychain. To end it at OpenRouter too, delete the key named Folio at openrouter.ai/settings/keys." : "It\u{2019}s deleted from this Mac\u{2019}s keychain. It stays valid until you revoke it with \(provider.company).") }
     }
+    private func planModels() async { do { plan = try await PlanAccount.models(library); if provider == .plan { model = plan.contains { $0.id == Provider.plan.model } ? Provider.plan.model : plan.first?.id ?? "" }; problem = nil } catch { if provider == .plan { problem = error.localizedDescription } } }
     private var summary: String { let n = usage.reduce(into: (0, 0)) { t, r in let c = r.split(separator: "\t", omittingEmptySubsequences: false); if c.count >= 5 { t.0 += Int(c[3]) ?? 0; t.1 += Int(c[4]) ?? 0 } }; return usage.isEmpty ? "None" : "\(usage.count) answer\(usage.count == 1 ? "" : "s"), \(n.0.formatted()) tokens in, \(n.1.formatted()) out" }
-    private func save() { let k = key.trimmingCharacters(in: .whitespacesAndNewlines); guard !k.isEmpty else { return }; do { try KeyStore.save(k, for: provider); key = ""; saved = true; problem = nil } catch { problem = error.localizedDescription } }
+    private func save() { let k = key.trimmingCharacters(in: .whitespacesAndNewlines); guard !k.isEmpty else { return }; do { try KeyStore.save(k, for: provider); key = ""; saved = true; problem = nil } catch { problem = error.localizedDescription; return }
+        // A saved key is not permission to use it. Saying no keeps the key and contacts no one.
+        Task { strict = !(await OutsideAI.ask(library)) } }
 }
 
 private struct TabletPane: View { let library: Library
     @State private var problem: String?
     @State private var asks = false
+    @State private var renaming: SyncStatus.Device?
+    @State private var newName = ""
+    @State private var revoking: SyncStatus.Device?
     @State private var address = ""
     var body: some View { let s = library.sync
         Form {
             Section { LabeledContent("Status", value: s?.status ?? "Unavailable")
                 if let i = s?.invitation { LabeledContent("Invitation") { HStack { Text(i).font(.caption.monospaced()).lineLimit(2).truncationMode(.middle).textSelection(.enabled); Button("Copy") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(i, forType: .string); for kind in ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"] { NSPasteboard.general.setString("", forType: NSPasteboard.PasteboardType(kind)) } } } }; if let f = s?.fingerprint { LabeledContent("Check on the tablet") { Text(f).font(.caption.monospaced()).lineLimit(2).textSelection(.enabled) } } }
                 if let a = s?.addresses, a.count > 1 { Picker("Network address", selection: $address) { ForEach(a, id: \.self) { Text($0).tag($0) } } }
-                HStack { Spacer(); if s?.paired ?? false { Button("Disconnect\u{2026}") { asks = true } }; Button("New Invitation") { run("invite", ["address": .string(address.isEmpty ? s?.addresses.first ?? "" : address)]) }.disabled(s?.addresses.isEmpty ?? true) }
-                if let problem { Text(problem).foregroundStyle(.red) }
+                HStack { Spacer(); if s?.paired ?? false { Button((s?.devices?.count ?? 1) > 1 ? "Disconnect All\u{2026}" : "Disconnect\u{2026}") { asks = true } }; Button("New Invitation") { run("invite", ["address": .string(address.isEmpty ? s?.addresses.first ?? "" : address)]) }.disabled(s?.addresses.isEmpty ?? true) }
+                if let problem { Text(problem).foregroundStyle(.folioDanger) }
             } footer: { Text("Your Mac and tablet talk directly on your own network. An invitation works once and ends after five minutes. Notes marked \u{201c}Keep on this Mac\u{201d} never sync.").font(.callout).foregroundStyle(.secondary) }
+            if let devices = s?.devices, !devices.isEmpty {
+                Section {
+                    ForEach(devices) { d in
+                        LabeledContent {
+                            HStack(spacing: 12) {
+                                Button("Rename\u{2026}") { newName = d.name; renaming = d }
+                                Button("Revoke\u{2026}") { revoking = d }
+                            }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(d.name)
+                                Text(d.pending > 0 ? "\(d.pending) waiting \u{00b7} last confirmed \(SyncDiagnostics.when(d.confirmed))" : "Last confirmed \(SyncDiagnostics.when(d.confirmed))")
+                                    .font(.callout).foregroundStyle(.secondary)
+                            }
+                        }.accessibilityElement(children: .contain)
+                    }
+                } header: { Text("Paired devices") } footer: { Text("Each device has its own key and its own record of what it has received. Revoking one leaves the others paired.").font(.callout).foregroundStyle(.secondary) }
+            }
             if let s, s.state != nil, s.paired || s.upgradeBackup != nil {
                 Section {
                     if s.paired {
                         LabeledContent("Sync", value: s.text)
-                        LabeledContent("Last confirmed by the tablet", value: SyncDiagnostics.when(s.confirmed))
+                        LabeledContent((s.devices?.count ?? 1) > 1 ? "Last confirmed by every device" : "Last confirmed by the tablet", value: SyncDiagnostics.when(s.confirmed))
                         LabeledContent("Changes waiting", value: (s.pending ?? 0).formatted())
                         LabeledContent("Last change received", value: SyncDiagnostics.when(s.received))
                         LabeledContent("Conflicts", value: (s.conflicts ?? 0).formatted())
@@ -121,6 +158,15 @@ private struct TabletPane: View { let library: Library
                 } header: { Text("Diagnostics") } footer: { Text("A change counts as synced only once the tablet confirms it holds it. Exported diagnostics hold counts, times and versions only, never note titles, text, addresses or keys.").font(.callout).foregroundStyle(.secondary) }
             }
         }.onAppear { address = s?.addresses.first ?? "" }
+        .alert("Rename this device?", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Name", text: $newName)
+            Button("Rename") { if let d = renaming { run("renameDevice", ["id": .string(d.id), "name": .string(newName)]) }; renaming = nil }
+            Button("Cancel", role: .cancel) { renaming = nil }
+        } message: { Text("The name is only a label on this Mac.") }
+        .alert("Revoke \(revoking?.name ?? "this device")?", isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } })) {
+            Button("Revoke", role: .destructive) { if let d = revoking { run("revokeDevice", ["id": .string(d.id)]) }; revoking = nil }
+            Button("Cancel", role: .cancel) { revoking = nil }
+        } message: { Text("It can no longer connect to this Mac. Its notes stay on it. Other paired devices are not affected.") }
         .alert("Disconnect the tablet?", isPresented: $asks) { Button("Disconnect", role: .destructive) { run("revoke", [:]) }; Button("Cancel", role: .cancel) {} } message: { Text("Notes already on both devices stay there. You\u{2019}ll need a new invitation to connect again.") }
     }
     private func run(_ op: String, _ p: JSON) { Task { do { library.setSync(try await library.call(op, p)); problem = nil } catch { problem = error.localizedDescription } } }
@@ -154,14 +200,42 @@ enum SyncDiagnostics {
     }
 }
 
-private struct BackupList: Decodable { let folder: String; let last: Double; let due: Bool; let items: [Item]
+private struct BackupList: Decodable { let folder: String; let last: Double; let due: Bool; let items: [Item]; var missing: [String]? = nil; var verified: String? = nil; var place: Place? = nil
+    struct Place: Decodable { let folder: String; let last: Double; let error: String }
     struct Item: Decodable, Hashable { let name: String; let time: Double; let size: Double }
+}
+/// What the first copy into a chosen folder would do, in plain words.
+struct PlacePlan: Decodable {
+    let bytes: Double, files: Int, keeps: Int, removes: [String], documents: Int, free: Double
+    let `private`: Int
+    var preview: String {
+        func size(_ b: Double) -> String { ByteCountFormatter.string(fromByteCount: Int64(b), countStyle: .file) }
+        var s = "The whole library with its history: \(documents) document\(documents == 1 ? "" : "s"), \(size(bytes)) to copy now. After that, each daily backup is copied too, and the newest \(keeps) are kept."
+        if `private` > 0 { s += " This includes \(`private`) private document\(`private` == 1 ? "" : "s"), and the files are not encrypted: anyone who can open that folder can read them." }
+        else { s += " The files are not encrypted: anyone who can open that folder can read them." }
+        if !removes.isEmpty { s += " \(removes.count) older cop\(removes.count == 1 ? "y" : "ies") Folio made there would be removed." }
+        if free < bytes { s += " There may not be enough space: \(size(free)) is free." }
+        return s
+    }
 }
 private struct Restored: Decodable { let records: Int; let folder: String }
 private struct DataPane: View { let library: Library
     @State private var note: String?
     @State private var busy = false
     @State private var backups: BackupList?
+    @State private var readScans = ScanReader.enabled
+    @State private var readInk = InkReader.enabled
+    @ObservedObject private var recognition = RecognitionHealth.shared
+    @State private var checking = false
+    @State private var checkNote = ""
+    private struct Checked: Decodable { let ok: Bool; let summary: String }
+    private func checkCopy() {
+        checking = true; checkNote = "Checking\u{2026}"
+        Task { do { let r: Checked = try await library.call("checkBackup", ["name": .string(chosen)], timeout: 900)
+                    checkNote = (r.ok ? "Whole. " : "Not whole. ") + r.summary; await load() }
+               catch { checkNote = (error as? HelperError)?.message ?? "The check did not finish." }
+               checking = false }
+    }
     @State private var chosen = ""
     var body: some View { Form {
         Section { LabeledContent("Library") { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([library.profile]) } }
@@ -172,20 +246,71 @@ private struct DataPane: View { let library: Library
             LabeledContent("Location") { HStack { Text(backups?.folder ?? "\u{2014}").lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(backups?.folder ?? ""); Button("Show in Finder") { reveal() }.disabled(backups == nil) } }
             LabeledContent("Last backup", value: backups.map { SyncDiagnostics.when($0.last).replacingOccurrences(of: "Never", with: "None yet") } ?? "\u{2014}")
             LabeledContent("Back up") { Button("Back Up Now") { backUp() } }
+            if let place = backups?.place {
+                LabeledContent("Also copied to") { HStack { Text(place.folder).lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(place.folder); Button("Stop Copying") { stopCopying() } } }
+                if place.error.isEmpty { Text("Last copied there: \(SyncDiagnostics.when(place.last)).").font(.caption).foregroundStyle(.secondary) }
+                else { Label("Not copied: \(place.error). Folio tries again every hour.", systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.secondary) }
+            // In the sandbox the library process could not reach that folder again after a restart.
+            } else if !Boxed.on { LabeledContent("Second copy") { Button("Copy to a Folder\u{2026}") { choosePlace() }.disabled(busy)
+                .help("Also copies each backup to a folder you choose, such as an external drive. You see what would be copied first.") } }
+            if let missing = backups?.missing, !missing.isEmpty {
+                Label("Left out because the PDF file is missing: \(missing.joined(separator: ", ")). Import the PDF again to include it.", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.secondary).font(.callout)
+            }
             if let items = backups?.items, !items.isEmpty {
                 Picker("Restore from", selection: $chosen) { ForEach(items, id: \.name) { Text(SyncDiagnostics.when($0.time)).tag($0.name) } }
-                LabeledContent("Restore") { Button("Restore Copy\u{2026}") { restore() }.disabled(chosen.isEmpty) }
+                LabeledContent("Check") { Button("Check This Copy") { checkCopy() }.disabled(chosen.isEmpty || checking)
+                    .help("Restores the copy into a temporary folder, compares it with this library and deletes the temporary folder. The library is not changed.") }
+                if !checkNote.isEmpty { Text(checkNote).font(.callout).foregroundStyle(.secondary).textSelection(.enabled) }
+                if let v = backups?.verified { Text("Last copy checked and found whole: \(items.first { $0.name == v }.map { SyncDiagnostics.when($0.time) } ?? v). Daily rotation keeps it.").font(.caption).foregroundStyle(.secondary) }
+                if !Boxed.on { LabeledContent("Restore") { Button("Restore Copy\u{2026}") { restore() }.disabled(chosen.isEmpty) } }
             }
-        } header: { Text("Backups") } footer: { Text("Folio makes a dated copy of this library once a day and keeps the seven newest, beside the library folder. Restoring puts a copy in a new, empty folder you choose. This library is never changed. This library is never changed by a restore.").font(.callout).foregroundStyle(.secondary) }
+        } header: { Text("Backups") } footer: { Text("Folio makes a dated copy of this library once a day and keeps the seven newest, beside the library folder. Restoring puts a copy in a new, empty folder you choose. A restore never changes this library.").font(.callout).foregroundStyle(.secondary) }
+        Section {
+            Toggle("Read scanned pages on this Mac", isOn: Binding(get: { ScanReader.enabled }, set: { ScanReader.enabled = $0; readScans = $0 }))
+                .help("Pages with no text of their own are read with on-device text recognition, one at a time. Readings stay on this Mac: they are not synced, backed up or written into the PDF.")
+            if readScans { LabeledContent("Scanned page readings") { Button("Forget Readings") { run("readingsClear", "Readings forgotten. Pages are read again while this is on.") } } }
+            Toggle("Read handwriting on this Mac", isOn: Binding(get: { InkReader.enabled }, set: { InkReader.enabled = $0; readInk = $0 }))
+                .help("Handwriting nobody has transcribed is read with on-device text recognition, a few lines at a time, so search can find it. Readings stay on this Mac and can be wrong. Apple\u{2019}s recognizer does not read Telugu.")
+            if readInk { LabeledContent("Handwriting readings") { Button("Forget Readings") { run("inkClear", "Readings forgotten. Handwriting is read again while this is on.") } } }
+            if readScans || readInk, let message = recognition.message {
+                Label(message, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.secondary)
+            }
+        }
         Section { LabeledContent("Search index") { Button("Rebuild") { run("reindex", "Search index rebuilt.") } }
             LabeledContent("Sample notes") { Button("Add Samples") { run("sample", "Samples added.") } }
+            LabeledContent("Demo study") { Button("Add Demo Study") { run("demo", "Demo study added in Cognitive Science, AI Research and Writing.") }.help("Adds invented notes, a paper and a draft for trying Folio. Your own notes are not changed.") }
+            LabeledContent("Memory study") { Button("Add Memory Study") { run("study", "Memory study added. Open \u{201c}What lasts\u{201d} and choose Go \u{203a} Show Evidence.") }
+                Button("Deliver Its Correction") { run("studyCorrection", "A corrected paper arrived in Memory study.") } }.help("Two invented papers, handwritten notes and a draft for trying how evidence is linked and corrected. Your own notes are not changed.")
+            LabeledContent("School record") { Button("Add School Record") { run("school", "School record added. Open \u{201c}Letter to parents\u{201d} and choose Go \u{203a} Show Evidence.") }
+                Button("Deliver Matched Results") { run("schoolMatched", "The matched results arrived in School record.") } }.help("Invented totals from two tests, a handwritten claim and a letter, for trying what two totals can and cannot show.")
+            LabeledContent("Seed for the winter") { Button("Add It") { run("season", "Added. Open \u{201c}Seed for the winter\u{201d} and choose Go \u{203a} Show Evidence.") } }.help("Handwriting that works itself out, with one value from a paper.")
+            LabeledContent("A postponed report") { Button("Add It") { run("report", "Added. Open \u{201c}Why the report was late\u{201d} and choose Go \u{203a} Show Evidence.") } }.help("Two invented passages and a draft that gives a reason neither of them records.")
             if busy { ProgressView().controlSize(.small) } else if let note { Text(note).foregroundStyle(.secondary) }
         }
     }.disabled(busy).task { await load() } }
-    private func run(_ op: String, _ done: String) { busy = true; Task { do { if op == "sample" { await library.reload(try await library.call(op, timeout: 120)) } else { let _: Nothing = try await library.call(op, timeout: 600) }; note = done } catch { note = error.localizedDescription }; busy = false } }
+    private func run(_ op: String, _ done: String) { busy = true; Task { do { if ["sample", "demo", "study", "studyCorrection", "school", "schoolMatched", "report", "season"].contains(op) { await library.reload(try await library.call(op, timeout: 120)) } else { let _: Nothing = try await library.call(op, timeout: 600) }; note = done } catch { note = error.localizedDescription }; busy = false } }
     private func load() async { if let b: BackupList = try? await library.call("backups") { adopt(b) } }
     private func adopt(_ b: BackupList) { backups = b; if !b.items.contains(where: { $0.name == chosen }) { chosen = b.items.first?.name ?? "" } }
     private func backUp() { busy = true; Task { do { adopt(try await library.call("backup", timeout: 900)); note = "Backup written." } catch { note = error.localizedDescription }; busy = false } }
+    private func stopCopying() { Task { do { adopt(try await library.call("backupPlaceOff")); note = "Copying stopped. The copies already there were kept." } catch { note = error.localizedDescription } } }
+    private func choosePlace() {
+        let panel = NSOpenPanel(); panel.canChooseFiles = false; panel.canChooseDirectories = true; panel.canCreateDirectories = true
+        panel.prompt = "Choose"; panel.message = "Choose where Folio also keeps its backups. It makes a folder of its own there."
+        guard panel.runModal() == .OK, let into = panel.url else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let p: PlacePlan = try await library.call("backupPlacePlan", ["into": .string(into.path)], timeout: 900)
+                let alert = NSAlert(); alert.messageText = "Copy backups to \u{201c}\(into.lastPathComponent)\u{201d}?"; alert.informativeText = p.preview
+                alert.addButton(withTitle: "Copy Backups Here"); alert.addButton(withTitle: "Cancel")
+                guard alert.runModal() == .alertFirstButtonReturn else { return }
+                adopt(try await library.call("backupPlaceSet", ["into": .string(into.path)], timeout: 3600))
+                note = backups?.place.map { $0.error.isEmpty ? "Copied and checked." : "Not copied: \($0.error)." }
+            } catch { note = error.localizedDescription }
+        }
+    }
     private func reveal() {
         guard let b = backups else { return }
         let folder = URL(fileURLWithPath: b.folder, isDirectory: true)

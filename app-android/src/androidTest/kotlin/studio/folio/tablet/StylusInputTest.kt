@@ -24,6 +24,7 @@ class StylusInputTest {
         private val start = SystemClock.uptimeMillis() - 400
         private var time = start
         val pen = 7
+        val eraser = 9
         val finger = 2
         val palm = 4
         val barrel = MotionEvent.BUTTON_STYLUS_PRIMARY
@@ -36,7 +37,8 @@ class StylusInputTest {
             val props = Array(points.size) { index ->
                 MotionEvent.PointerProperties().apply {
                     id = points[index].first
-                    toolType = if (id == pen) MotionEvent.TOOL_TYPE_STYLUS else MotionEvent.TOOL_TYPE_FINGER
+                    toolType = if (id == pen) MotionEvent.TOOL_TYPE_STYLUS else if (id == eraser) MotionEvent.TOOL_TYPE_ERASER
+                        else MotionEvent.TOOL_TYPE_FINGER
                 }
             }
             val coords = Array(points.size) { index ->
@@ -48,7 +50,7 @@ class StylusInputTest {
                 }
             }
             time += 10
-            val source = if (points.any { it.first == pen }) InputDevice.SOURCE_STYLUS else InputDevice.SOURCE_TOUCHSCREEN
+            val source = if (points.any { it.first == pen || it.first == eraser }) InputDevice.SOURCE_STYLUS else InputDevice.SOURCE_TOUCHSCREEN
             val e = MotionEvent.obtain(start, time, action, points.size, props, coords, 0, buttons,
                 1f, 1f, 0, 0, source, flags)
             try {
@@ -268,6 +270,7 @@ class StylusInputTest {
     }
 
     @Test fun aHundredTapsLeaveAHundredDotsOnThePageAndAfterReopening() = inPhases({
+        PenTrace.start()
         for (n in 0 until 100) {
             val at = (n % 10 - 5) * 44f
             val down = (n / 10 - 5) * 44f
@@ -287,6 +290,16 @@ class StylusInputTest {
                 (-2..2).any { ox -> (-2..2).any { oy -> bitmap.getPixel(cx + ox, cy + oy) != paper } }
             }.also { bitmap.recycle() }
         }
+        // Each contact is counted once at every stage between the canvas and the dry page.
+        val stages = PenTrace.Stage.entries.drop(1).associateWith { PenTrace.reached(it) }
+        val report = PenTrace.report()
+        PenTrace.stop()
+        println("PEN 100 taps: " + stages.entries.joinToString(" ") { "${it.key.name.lowercase()}=${it.value}" } + " lost=${PenTrace.lost()}")
+        for ((stage, n) in stages) assertEquals("Contacts that reached $stage", 100, n)
+        assertTrue("No contact was dropped", PenTrace.lost().isEmpty())
+        // Positions and pressures are fractions. Past the version line the report holds whole numbers only.
+        assertTrue("The report holds no positions", report.lineSequence().drop(1).none { Regex("""\d\.\d""").containsMatchIn(it) })
+        assertTrue("The report lists the transitions", report.contains("ACTION_DOWN") && report.contains("ACTION_UP"))
         assertEquals("Every dot is drawn on the page", 100, dots())
         page.show(activity.doc.copy(), 0, force = true)
         assertEquals("Every dot is drawn after the note is opened again", 100, dots())
@@ -301,7 +314,7 @@ class StylusInputTest {
         pause(3000)
         // A knuckle too small to be told from a finger lands, slides, and then the pen comes down.
         send(MotionEvent.ACTION_DOWN, finger to 200f, dy = 100f)
-        for (step in 1..6) send(MotionEvent.ACTION_MOVE, finger to 200f, dy = 100f + step * 20f)
+        for (step in 1..6) send(MotionEvent.ACTION_MOVE, finger to 200f, dy = 100f + step * 8f)
         assertNotEquals("The slide did move the page", start, box())
         send(secondDown, finger to 200f, pen to -100f, dy = 220f)
         assertEquals("The page is back where the writer left it", start, box())
@@ -312,6 +325,54 @@ class StylusInputTest {
         send(MotionEvent.ACTION_UP, pen to 0f, dy = 220f)
         assertEquals("The stroke survives the hand", 1, activity.doc.strokes.size)
         assertEquals(start, box())
+    }
+
+    @Test fun aFingerThatScrollsThePageKeepsItsScrollWhenThePenLandsUnlessItWasAPalm() = exercise {
+        send(MotionEvent.ACTION_DOWN, finger to 0f, dy = 300f)
+        for (step in 1..6) send(MotionEvent.ACTION_MOVE, finger to 0f, dy = 300f - step * 60f)
+        send(MotionEvent.ACTION_UP, finger to 0f, dy = -60f)
+        pause(3000)
+        val start = box()
+        // A scroll by a contact the system then withdraws as a palm is undone, whatever its length.
+        send(MotionEvent.ACTION_DOWN, finger to 200f, dy = 0f)
+        for (step in 1..6) send(MotionEvent.ACTION_MOVE, finger to 200f, dy = step * 30f)
+        assertNotEquals(start, box())
+        send(MotionEvent.ACTION_UP, finger to 200f, dy = 180f, flags = MotionEvent.FLAG_CANCELED)
+        assertEquals("A palm's scroll is undone", start, box())
+        pause(3000)
+        // The same scroll by a finger, far longer than a hand settling, still down when the pen lands.
+        send(MotionEvent.ACTION_DOWN, finger to 200f, dy = 0f)
+        for (step in 1..6) send(MotionEvent.ACTION_MOVE, finger to 200f, dy = step * 30f)
+        val scrolled = box()
+        assertNotEquals(start, scrolled)
+        send(secondDown, finger to 200f, pen to -100f, dy = 180f)
+        assertEquals("The scroll is kept", scrolled, box())
+        send(MotionEvent.ACTION_MOVE, finger to 200f, pen to -60f, dy = 180f)
+        send(secondUp, finger to 200f, pen to -20f, dy = 180f)
+        send(MotionEvent.ACTION_UP, finger to 200f, dy = 180f)
+        assertEquals(1, activity.doc.strokes.size)
+        assertEquals("And it does not jump while the pen writes", scrolled, box())
+    }
+
+    @Test fun theEraserEndOfAPenErasesAndLeavesTheChosenToolAlone() = exercise {
+        send(MotionEvent.ACTION_DOWN, pen to -100f)
+        send(MotionEvent.ACTION_MOVE, pen to 0f)
+        send(MotionEvent.ACTION_UP, pen to 100f)
+        assertEquals(1, activity.doc.strokes.size)
+        val chosen = page.settings.mode
+        pause(600)
+        // The other end of the pen reports itself as an eraser. It crosses the stroke.
+        send(MotionEvent.ACTION_DOWN, eraser to 0f, dy = -60f)
+        send(MotionEvent.ACTION_MOVE, eraser to 0f, dy = 0f)
+        send(MotionEvent.ACTION_MOVE, eraser to 0f, dy = 60f)
+        send(MotionEvent.ACTION_UP, eraser to 0f, dy = 60f)
+        assertEquals("The eraser end removed the stroke", 0, activity.doc.strokes.size)
+        assertEquals("The chosen tool is still the pen", chosen, page.settings.mode)
+        pause(600)
+        send(MotionEvent.ACTION_DOWN, pen to -100f, dy = 120f)
+        send(MotionEvent.ACTION_MOVE, pen to 0f, dy = 120f)
+        send(MotionEvent.ACTION_UP, pen to 100f, dy = 120f)
+        assertEquals("And the pen writes again without choosing anything", 1, activity.doc.strokes.size)
     }
 
     @Test fun aPenContactAfterOneThatNeverEndedKeepsBothStrokes() = exercise {

@@ -35,7 +35,7 @@ final class InkCanvas: NSView {
         for sheet in sheets where sheet.frame.insetBy(dx: -20, dy: -20).intersects(dirty) {
             context.saveGState()
             context.setShadow(offset: CGSize(width: 0, height: -1), blur: 5, color: NSColor.black.withAlphaComponent(dark ? 0.5 : 0.16).cgColor)
-            context.setFillColor((dark ? NSColor(white: 0.15, alpha: 1) : .white).cgColor); context.fill(sheet.frame)
+            context.setFillColor(NSColor.folioPaper.cgColor); context.fill(sheet.frame)
             context.restoreGState()
             context.saveGState()
             context.clip(to: sheet.frame)
@@ -45,15 +45,15 @@ final class InkCanvas: NSView {
             for shape in sheet.shapes where shape.box.intersects(visible) {
                 shape.draw(in: context, dark: dark)
                 if shape.link != nil || accent.contains(shape.id) {
-                    context.setStrokeColor(NSColor.controlAccentColor.withAlphaComponent(0.7).cgColor); context.setLineWidth(1.5 / sheet.scale)
+                    context.setStrokeColor(NSColor.folioAccent.withAlphaComponent(0.7).cgColor); context.setLineWidth(1.5 / sheet.scale)
                     context.setLineDash(phase: 0, lengths: shape.link == nil ? [] : [3, 3]); context.stroke(shape.box.insetBy(dx: -5, dy: -5)); context.setLineDash(phase: 0, lengths: [])
                 }
             }
             context.restoreGState()
         }
         if let s = selection {
-            context.setFillColor(NSColor.controlAccentColor.withAlphaComponent(0.1).cgColor); context.fill(s.rect)
-            context.setStrokeColor(NSColor.controlAccentColor.cgColor); context.setLineWidth(1); context.stroke(s.rect)
+            context.setFillColor(NSColor.folioAccent.withAlphaComponent(0.1).cgColor); context.fill(s.rect)
+            context.setStrokeColor(NSColor.folioAccent.cgColor); context.setLineWidth(1); context.stroke(s.rect)
         }
     }
     private func sheet(at point: CGPoint) -> Int? { sheets.firstIndex { $0.frame.contains(point) } }
@@ -200,8 +200,8 @@ final class ZoomScrollView: NSScrollView {
             if let page: InkPage = try? await session.library.call("ink", .object(p)) { pages.append((i, page)) }
         }
         canvas.show(pages)
-        if let target { canvas.accent = [target]; DispatchQueue.main.async { self.reveal(target) } }
-        if !sized { sized = true; DispatchQueue.main.async { self.fit() } }
+        if let target { canvas.accent = Set(group).union([target]); DispatchQueue.main.async { self.reveal(target) } }
+        if !sized { sized = true; DispatchQueue.main.async { self.fit(); self.settle() } }
         pageChanged?()
     }
     func showFrame(_ index: Int?) { frameIndex = index; sized = false; Task { await load() } }
@@ -211,7 +211,21 @@ final class ZoomScrollView: NSScrollView {
         if target == nil { canvas.scroll(CGPoint(x: 0, y: 0)) }
     }
     var page: Int { let middle = scroll.contentView.bounds.midY; return canvas.sheets.firstIndex { $0.frame.maxY >= middle } ?? 0 }
+    var chosenZoom: CGFloat { scroll.magnification }
+    private var waiting: (page: Int, zoom: CGFloat?)?
+    /// Returns to a page and zoom, once the ink has been read and first fitted.
+    func resume(page: Int, zoom: CGFloat?) { waiting = (page, zoom); if sized, !canvas.sheets.isEmpty { settle() } }
+    private func settle() {
+        guard let place = waiting else { return }
+        waiting = nil
+        if let zoom = place.zoom { scroll.magnification = min(scroll.maxMagnification, max(scroll.minMagnification, zoom)) }
+        go(to: place.page)
+    }
     func go(to page: Int) { guard canvas.sheets.indices.contains(page) else { return }; canvas.scroll(CGPoint(x: 0, y: canvas.sheets[page].frame.minY - 24)) }
+    /// Goes to ink found while this note is already open.
+    func find(_ stroke: String, _ others: [String]) { target = stroke; group = others; reveal(stroke) }
+    /// The rest of the ink a search found with the target, marked with it.
+    var group: [String] = [] { didSet { if let target, !canvas.sheets.isEmpty { canvas.accent = Set(group).union([target]); canvas.needsDisplay = true } } }
     func reveal(_ stroke: String) {
         for s in canvas.sheets { if let shape = s.shapes.first(where: { $0.id == stroke }) {
             let y = (shape.box.minY - s.world.minY) * s.scale + s.frame.minY
@@ -228,7 +242,7 @@ final class ZoomScrollView: NSScrollView {
             add("Recognize Handwriting\u{2026}", #selector(WorkspaceController.recognizeHandwriting(_:)))
             add("Edit Transcript\u{2026}", #selector(WorkspaceController.editTranscript(_:)))
             add("Insert Drawing in a Draft", #selector(WorkspaceController.insertDrawing(_:)))
-            add("Ask About Selection\u{2026}", #selector(WorkspaceController.askAboutSelection(_:)))
+            add("Ask Folio\u{2026}", #selector(WorkspaceController.askAboutSelection(_:)))
             menu.addItem(.separator())
             let copy = menu.addItem(withTitle: "Copy", action: #selector(InkCanvas.copy(_:)), keyEquivalent: ""); copy.target = canvas
             add("Export Selection as SVG\u{2026}", #selector(WorkspaceController.exportSelectionSVG(_:)))

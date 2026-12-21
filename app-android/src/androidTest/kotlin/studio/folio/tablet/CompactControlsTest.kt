@@ -177,6 +177,8 @@ class CompactControlsTest {
         if (!shelf!!.findViewWithTag<View>(tag).isSelected) shelf!!.findViewWithTag<View>(tag).performClick()
         val nib = shelf!!.findViewWithTag<View>(tag)
         nib.performClick()
+        // On the agreed shelf the widths come first, and one more tap shows the rest.
+        if (quickInks?.open == true) nib.performClick()
         return nib
     }
 
@@ -250,11 +252,11 @@ class CompactControlsTest {
                 val bar = shelf as Palette
                 val cross = bar.dp(min(bar.width, bar.height))
                 report("dock.$dock", "${bar.size()} cross=${"%.1f".format(cross)}dp")
-                assertTrue("$dock cross-axis $cross", cross in 64f..72f)
-                if (dock == "left" || dock == "right") assertTrue("rail narrower than 96dp", cross < 96f)
+                assertTrue("$dock cross-axis $cross", cross in (SHELF - 1f)..(SHELF + 1f))
+                if (dock == "left" || dock == "right") assertTrue("the rail is the same shelf, turned", cross <= SHELF + 1f)
                 assertTrue(bar.left >= 0 && bar.top >= 0 && bar.right <= panel.width && bar.bottom <= panel.height)
                 checkTargets("dock.$dock", bar)
-                // Visible artwork of a resting tool, from an offscreen draw.
+                // Visible artwork of a resting tool, from an offscreen draw. The eraser reaches from 25 dp to the rim that cuts it off.
                 for (tag in listOf<Any>("eraser", Mode.LASSO, Mode.RULER)) {
                     val tip = bar.findViewWithTag<View>(tag) ?: continue
                     val image = Bitmap.createBitmap(tip.width, tip.height, Bitmap.Config.ARGB_8888)
@@ -266,7 +268,7 @@ class CompactControlsTest {
                         }
                         val along = tip.dp(if (dock == "left" || dock == "right") x1 - x0 + 1 else y1 - y0 + 1)
                         report("nib.$dock.$tag", "%.1fdp".format(along))
-                        assertTrue("$tag art $along dp on $dock", along in 24f..40f)
+                        assertTrue("$tag art $along dp on $dock", along in (if (tag == "eraser") 78.5f..81.5f else 18f..40f))
                     } finally { image.recycle() }
                 }
                 minimize(true)
@@ -276,7 +278,7 @@ class CompactControlsTest {
             act {
                 val bubble = shelf as Palette
                 report("mini.$dock", bubble.size())
-                assertTrue("bubble ${bubble.size()}", bubble.dp(bubble.width) in 48f..56f && bubble.width == bubble.height)
+                assertTrue("bubble ${bubble.size()}", bubble.dp(bubble.width) in (MINI - 1f)..(MINI + 1f) && bubble.width == bubble.height)
                 checkTargets("mini.$dock", bubble)
                 minimize(false)
             }
@@ -290,7 +292,7 @@ class CompactControlsTest {
         val h = panel.height
         val hit = dp(48)
         val full = if (split == null) min(desk.height, h + dp(32)) else h
-        val safeTop = max(bar.height - dp(6), dp(if (focusMode) 4 else 62))
+        val safeTop = header?.tall ?: dp(4)
         return when (dock) {
             "mini" -> max(hit, (min(w * .0645f, full * .103f)).roundToInt()).coerceAtMost(min(w, h))
             "left", "right" -> max(hit * 2, (w * .0776f).roundToInt()).coerceAtMost(dp(128))
@@ -310,7 +312,7 @@ class CompactControlsTest {
                     val cross = min(bar.width, bar.height)
                     report("${if (comfortable) "comfortable" else "compact"}.$dock", bar.size())
                     if (comfortable) assertEquals("$dock", comfortableSize(dock), cross)
-                    else assertEquals("$dock", dp(if (dock == "left") RAIL else SHELF), cross)
+                    else assertEquals("$dock", dp(SHELF), cross)
                 }
             }
             act { minimize(true) }
@@ -421,10 +423,10 @@ class CompactControlsTest {
                     val now = Rect().also { bar.getGlobalVisibleRect(it) }
                     val cross = bar.dp(min(bar.width, bar.height))
                     when (expected) {
-                        "mini" -> assertTrue("$name round $round bubble ${bar.size()}", bar.width == bar.height && cross in 48f..56f)
-                        "bottom" -> assertTrue("$name round $round shelf ${bar.size()}", bar.width > bar.height && cross in 64f..72f)
+                        "mini" -> assertTrue("$name round $round bubble ${bar.size()}", bar.width == bar.height && cross in (MINI - 1f)..(MINI + 1f))
+                        "bottom" -> assertTrue("$name round $round shelf ${bar.size()}", bar.width > bar.height && cross in (SHELF - 1f)..(SHELF + 1f))
                         else -> {
-                            assertTrue("$name round $round rail ${bar.size()}", bar.height > bar.width && cross in 64f..72f)
+                            assertTrue("$name round $round rail ${bar.size()}", bar.height > bar.width && cross in (SHELF - 1f)..(SHELF + 1f))
                             assertEquals(expected == "left", bar.left < panel.width / 2)
                         }
                     }

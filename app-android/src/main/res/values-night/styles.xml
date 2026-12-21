@@ -1,0 +1,11 @@
+<resources>
+    <!-- What is seen for a moment before Folio draws itself, so that a dark room stays dark. -->
+    <style name="Theme.Folio" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#A6C5FF</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#101216</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

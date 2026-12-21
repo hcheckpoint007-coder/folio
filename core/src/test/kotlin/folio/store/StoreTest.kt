@@ -1,5 +1,6 @@
 package folio
 
+import folio.research.opening
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
@@ -139,6 +140,58 @@ class StoreTest {
             assertEquals(3, it.history(base.id).size)
         }
         Store(tablet).use { assertEquals(copy, it.get(base.id)) }
+    }
+
+    /** Handwritten notes are heavy to read, so a short list asks for few. They must be the first of the long one. */
+    @Test fun aShortListIsTheTopOfTheLongOne() = profiles { home ->
+        for (fallback in listOf(false, true)) Store(File(home, "short-$fallback"), fallback).use { store ->
+            for (i in 0 until 20) store.save(Doc(id = "n$i", title = "Quartz $i", pinned = i == 7, strokes = listOf(Stroke(id = "s$i", transcript = "quartz vein $i"))))
+            val all = store.search("quartz").map { it.doc.id to it.snippet }
+            assertEquals(20, all.size)
+            assertEquals(all.take(3), store.search("quartz", 3).map { it.doc.id to it.snippet })
+        }
+    }
+
+    /** A listing remembers what it has read. It must still be what a store opened afresh would say, after every kind of change. */
+    @Test fun aListingThatRemembersSaysWhatAFreshOneSays() = profiles { home ->
+        for (fallback in listOf(false, true)) {
+            val root = File(home, "listing-$fallback"); var store = Store(root, fallback)
+            fun same(what: String) {
+                val (now, trash) = store.list() to store.list(true); assertEquals(now, store.list(), what); store.close()
+                store = Store(root, fallback); assertEquals(store.list(), now, what); assertEquals(store.list(true), trash, what)
+            }
+            try {
+                for (i in 0 until 30) store.save(Doc(id = "n$i", title = "Note $i", project = "P${i % 3}", strokes = listOf(Stroke(id = "s$i", samples = listOf(Sample(i.toFloat(), 1f), Sample(2f, 3f))))))
+                store.list(); same("first")
+                store.list(); var d = store.get("n3")!!
+                for (k in 0 until 80) { d = store.save(d.copy(strokes = d.strokes + Stroke(id = "more$k", order = k.toLong(), samples = listOf(Sample(k.toFloat(), 1f), Sample(2f, 3f)))), d).doc; if (k % 9 == 0) assertEquals(d, store.list().single { it.id == "n3" }) }
+                same("after writing"); store.list()
+                store.save(store.get("n4")!!.copy(deleted = true)); same("in the trash"); store.list(); store.list(true)
+                store.save(store.get("n4")!!.copy(deleted = false, pinned = true)); same("back again"); store.list()
+                store.protectProject("P1"); assertTrue(store.list().filter { it.project == "P1" }.let { l -> l.isNotEmpty() && l.all { it.localOnly } }, "privacy holds at once"); same("protected")
+            } finally { store.close() }
+        }
+    }
+
+    /** What is held back is found from the predictions alone, whatever is saved, opened, moved to the trash or brought back. */
+    @Test fun whatIsHeldBackIsTheSameAsFromTheWholeLibrary() = profiles { home ->
+        for (fallback in listOf(false, true)) Store(File(home, "held-$fallback"), fallback).use { store ->
+            fun same(what: String, some: Boolean) {
+                val whole = folio.research.Held(store.list()); val now = store.held()
+                assertEquals(some, !now.none, what); assertEquals(whole.none, now.none, what)
+                for (id in listOf("a", "b", "c")) { assertEquals(whole.holds(id), now.holds(id), "$what $id"); assertEquals(whole.passage(id), now.passage(id), "$what passage $id") }
+            }
+            for (i in 0 until 5) store.save(Doc(id = "n$i", tags = listOf("folio-prediction-like"), strokes = listOf(Stroke(id = "s$i"))))
+            same("without any", false)
+            val day = java.time.LocalDate.of(2026, 12, 20)
+            val made = folio.research.prediction("I expect more", "", "", emptyList(), listOf("folio://doc/a" to "A", "folio://excerpt/b" to "B"), null, day, "Inbox", false)
+            val told = store.save(made.copy(id = "p", tags = listOf("x") + made.tags + "y")).doc
+            same("one", true); assertTrue(store.held().holds("a")); assertTrue(store.held().passage("b"))
+            store.save(Doc(id = "n0", text = "more")); same("after another save", true)
+            store.save(told.copy(deleted = true)); same("in the trash", false)
+            store.save(told.copy(pinned = true)); same("back again", true)
+            store.save(told.opening(day, "")); same("opened", false)
+        }
     }
 
     @Test fun bothSearchEnginesFindUnicodeMetadataAnchorsAndReindex() = profiles { home ->

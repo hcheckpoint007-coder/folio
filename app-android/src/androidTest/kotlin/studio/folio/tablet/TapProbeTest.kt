@@ -68,4 +68,42 @@ class TapProbeTest {
         SystemClock.sleep(800)
         println("TAPS leaving straight after writing: $rounds rounds without a crash")
     }
+
+    /**
+     * The way people leave: taps, the page hands them over, and the app goes to the background at once
+     * (home, recents, screen off), then comes back. Six times in one screen. A crash ends the process.
+     */
+    @Test fun aHundredTapsThenHomeAndBack() {
+        var saved = 0
+        ActivityScenario.launch(FixtureActivity::class.java).use { scenario ->
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            scenario.onActivity { a -> a.doc = Doc(); a.page.show(a.doc, 0) }
+            SystemClock.sleep(500)
+            repeat(6) { round ->
+                for (n in 0 until 100) scenario.onActivity { a ->
+                    val x = a.page.width / 2f + (n % 10 - 5) * 44f; val y = a.page.height / 2f + (n / 10 - 5) * 44f + round * 6f
+                    val down = SystemClock.uptimeMillis()
+                    for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                        val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_STYLUS })
+                        val coords = arrayOf(MotionEvent.PointerCoords().apply { this.x = x; this.y = y; pressure = .6f })
+                        val e = MotionEvent.obtain(down, down + if (action == MotionEvent.ACTION_UP) 6 else 0, action, 1, props, coords,
+                            0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_STYLUS, 0)
+                        try { a.page.dispatchTouchEvent(e) } finally { e.recycle() }
+                    }
+                }
+                val end = SystemClock.uptimeMillis() + 8000
+                var ready = false
+                while (!ready && SystemClock.uptimeMillis() < end) { scenario.onActivity { ready = it.page.canChangePaper() }; if (!ready) SystemClock.sleep(10) }
+                // Straight to the background, inside the half second after the hand-over, and back.
+                scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+                SystemClock.sleep(150L * round)
+                scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+                SystemClock.sleep(200)
+                scenario.onActivity { saved = it.doc.strokes.size }
+                println("TAPS home round=$round saved=$saved settled=$ready")
+            }
+        }
+        SystemClock.sleep(800)
+        println("TAPS home and back finished without a crash, saved=$saved of 600")
+    }
 }

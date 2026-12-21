@@ -45,6 +45,26 @@ class SyncLogicTest {
         assertEquals(0, keepCaret("", "", 0))
     }
 
+    @Test fun aRemoteChangeNeverLeavesTheCaretInsideATeluguLetter() {
+        // The caret followed ల; the Mac added the vowel sign ు to it. The caret stays after the whole letter లు.
+        assertEquals(4, keepCaret("తెల", "తెలు", 3))
+        // Both sides changed: the same offset would fall between న and its vowel sign ా.
+        assertEquals(2, keepCaret("abcdef", "నా తెలుగు", 1))
+        // Text typed before the caret on the other device: the caret keeps its place in the words after it.
+        assertEquals(12, keepCaret("తెలుగు వ్రాత", "మా తెలుగు వ్రాత", 9))
+        // English is unchanged, and an emoji is never split.
+        assertEquals(5, keepCaret("hello world", "hello world, again", 5))
+        assertEquals(3, wholeLetter("a\uD83D\uDE00b", 2))
+        assertEquals(0, wholeLetter("", 0))
+    }
+
+    @Test fun theFolderPreviewNamesScopePrivateContentAndRetention() {
+        val text = folderPreview(12, 1, folio.MirrorPlan("c", 3, 5_000, listOf("a", "b"), 7)) { "$it B" }
+        for (part in listOf("12 documents, 5000 B", "newest 7", "1 private document.", "not encrypted", "2 older copies")) assertTrue(part, part in text)
+        val small = folderPreview(1, 0, folio.MirrorPlan("c", 1, 5, emptyList(), 7)) { "$it B" }
+        assertTrue("1 document," in small && "not encrypted" in small && "private" !in small && "older cop" !in small)
+    }
+
     @Test fun refreshWaitsForStrokeAndComposition() {
         assertTrue(mayRefresh(stroke = false, composing = false))
         assertFalse(mayRefresh(stroke = true, composing = false))

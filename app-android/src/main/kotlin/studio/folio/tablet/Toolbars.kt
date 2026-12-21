@@ -12,84 +12,8 @@ internal fun MainActivity.wideToolbar() = with(resources.configuration) {
     screenWidthDp >= 740 + (fontScale - 1f).coerceAtLeast(0f) * 240
 }
 
-internal fun MainActivity.topBar() {
-    val width = resources.configuration.screenWidthDp
-    val wide = wideToolbar()
-    val tiny = width < 500
-    val inset = dp(if (wide) 12 else 2)
-    bar.setPadding(inset, dp(3), inset, dp(3))
-    bar.mount(icon(Icon.LIBRARY) { library() })
-    titleView = label(doc.title, if (wide) 18 else 16).apply {
-        trimLine()
-        setPadding(dp(4),0,dp(10),0)
-        minHeight = dp(48)
-        // Reserve the trailing actions even for long titles and large system fonts.
-        val scale = resources.configuration.fontScale.coerceAtLeast(1f)
-        val commands = 3 + (if (width >= 388 || textMode && width >= 340) 1 else 0) +
-            (if (width >= 470 || textMode && width >= 392) 1 else 0) +
-            (if (!textMode && width >= 412) 1 else 0) +
-            (if (wide && width > 860) 2 else 0) + (if (wide && !textMode && width >= 880) 2 else 0)
-        val saveWidth = if (width >= 640 || textMode && width >= 590)
-            (if (wide) 136 else 66) * scale + 18 else 0f
-        val pageWidth = if (textMode) 0 else if (tiny) 52 else 88
-        maxWidth = dp((width - 48*commands - saveWidth - pageWidth - if(wide) 28 else 4).toInt().coerceIn(48,440))
-        contentDescription = getString(R.string.open_details, doc.title)
-        clickable { metadata() }
-    }
-    bar.mount(requireNotNull(titleView))
-    if (!textMode) {
-        val pages = if (doc.kind == Kind.CANVAS) "Frames" else "${page + 1} / ${doc.pages}"
-        bar.mount(label(pages,13,colors.soft).apply {
-            minWidth = dp(48)
-            gravity = Gravity.CENTER
-            trimLine()
-            minHeight = dp(48)
-            setPadding(dp(6),0,dp(6),0)
-            maxWidth = dp(88)
-            if (doc.kind != Kind.CANVAS) contentDescription = getString(R.string.page_control,page+1,doc.pages)
-            clickable { if (doc.kind == Kind.CANVAS) frames() else pagePicker() }
-        }, if (tiny) dp(52) else WRAP)
-    }
-    bar.mount(View(this),0,1,1f)
-    status = label("",13,colors.soft).apply {
-        minHeight = dp(48)
-        setWidth(ceil(paint.measureText(if(wide) "Saved on this tablet" else "Saving…")).toInt()+dp(18))
-        gravity = Gravity.CENTER
-        clickable { statusAction() }
-    }
-    if (width >= 640 || textMode && width >= 590) bar.mount(requireNotNull(status))
-    if (wide && !textMode && width >= 880) {
-        creationAnchor = icon(Icon.PLUS) { quickCreate() }.apply {
-            setOnLongClickListener { creationPalette(it); true }
-        }
-        val pair = row()
-        pair.mount(requireNotNull(creationAnchor))
-        pair.mount(icon(Icon.DOWN) { creationPalette(requireNotNull(creationAnchor)) })
-        bar.mount(pair)
-        bar.mount(View(this).apply { setBackgroundColor(colors.rule) }, 1, dp(20))
-    }
-    if (!textMode && width >= 412) bar.mount(icon(Icon.TEXT) { toggleText() })
-    if (wide && width > 860) {
-        bar.mount(icon(Icon.SEARCH) { find() })
-        bar.mount(icon(Icon.SPLIT, split != null) { splitView() })
-        bar.mount(View(this).apply { setBackgroundColor(colors.rule) }, 1, dp(20))
-    }
-    undoButton = icon(Icon.UNDO) { undo() }
-    redoButton = icon(Icon.REDO) { undo(true) }
-    if (width >= 388 || textMode && width >= 340) bar.mount(requireNotNull(undoButton))
-    if (width >= 470 || textMode && width >= 392) bar.mount(requireNotNull(redoButton))
-    bar.mount(icon(Icon.FOCUS) { toggleFocus() })
-    overflowAnchor = icon(Icon.MENU) { more() }
-    bar.mount(requireNotNull(overflowAnchor))
-}
-
-
 internal fun MainActivity.bottomBar() {
     bottom.setPadding(dp(8),0,dp(8),0)
-    val capture = icon(Icon.PLUS) { quickCreate() }
-    capture.setOnLongClickListener { creationPalette(it); true }
-    bottom.mount(capture)
-    bottom.mount(icon(Icon.DOWN) { creationPalette(capture) })
     bottom.mount(icon(Icon.WRITE) { toggleText() })
     bottom.mount(icon(Icon.PREVIEW,preview) {
         rememberCursor()
@@ -100,10 +24,9 @@ internal fun MainActivity.bottomBar() {
     bottom.mount(button("Outline") { outline() })
     bottom.mount(button("Insert") { insert() })
     bottom.mount(icon(Icon.ASK) { choices("Ask about selected text",listOf(
-        "Ask AI" to { askText(true) }, "Offline or Mac" to { askText() }
+        "Ask Folio" to { askText(true) }, "Offline or Mac" to { askText() }
     )) })
-    bottom.mount(View(this),0,1,1f)
-    count = label("",13,colors.soft)
+    count = label("",13,colors.soft).apply { setPadding(dp(8),0,dp(12),0) }
     bottom.mount(requireNotNull(count))
     updateWordCount()
 }
@@ -134,6 +57,9 @@ internal fun MainActivity.chooseMode(mode: Mode) {
     if (mode != Mode.LASSO) clearSelection()
     if (mode == Mode.CUT || mode == Mode.ERASE) prefs.edit { putBoolean("partial",mode == Mode.CUT) }
     settings.mode = mode
+    // Choosing a tool that marks the page is a request to write. With Markup off the pen would do
+    // nothing, so Markup comes back on, visibly, through its own button.
+    if (!textMode && !markupOn && mode != Mode.PAN) setMarkup(true)
     sheet.invalidate()
     penShelf()
 }
@@ -162,20 +88,20 @@ internal fun MainActivity.positionMenu() {
 
 internal fun MainActivity.toolMenu() {
     val index = prefs.getInt("favorite",0)
-    val items = mutableListOf<Pair<String,()->Unit>>()
-    items.add((if(collapsed) "Expand palette" else "Minimize palette") to { minimize(!collapsed) })
-    items.add((if(autoHide) "Auto-minimize · On" else "Auto-minimize · Off") to { toggleAuto() })
-    items.add("Palette position" to { positionMenu() })
+    val items = mutableListOf<Pair<String,()->Unit>>(); val pens = mutableListOf<Pair<String,()->Unit>>(); val view = mutableListOf<Pair<String,()->Unit>>(); val tray = mutableListOf<Pair<String,()->Unit>>()
+    tray.add((if(collapsed) "Expand palette" else "Minimize palette") to { minimize(!collapsed) })
+    tray.add((if(autoHide) "Auto-minimize · On" else "Auto-minimize · Off") to { toggleAuto() })
+    tray.add("Palette position" to { positionMenu() })
     if (copiedInk != null) items.add("Paste ink" to { pasteSelection() })
     for (i in 0..3) {
         val preset = favorite(i)
-        items += "Favorite ${i+1} · ${preset.tool.name.lowercase()}" to {
+        pens += "Favorite ${i+1} · ${preset.tool.name.lowercase()}" to {
             prefs.edit { putInt("favorite",i) }
             settings.preset = preset
             chooseMode(Mode.WRITE)
         }
     }
-    items.add("Edit favorite ${index+1}" to { customize(index) })
+    pens.add("Edit favorite ${index+1}" to { customize(index) })
     items.add("Lasso" to { chooseMode(Mode.LASSO) })
     items.add("Ruler" to { chooseMode(Mode.RULER) })
     items.add("Pan with pen" to { chooseMode(Mode.PAN) })
@@ -183,14 +109,28 @@ internal fun MainActivity.toolMenu() {
     items.add("Eraser" to { chooseMode(Mode.ERASE) })
     items.add("Pen and hand" to { penSettings() })
     items.add("Write text" to { toggleText() })
-    items.add("Undo" to { undo() })
-    items.add("Redo" to { undo(true) })
-    items.add("Fit handwriting" to {
+    view.add("Undo" to { undo() })
+    view.add("Redo" to { undo(true) })
+    view.add("Fit handwriting" to {
         val strokes = doc.strokes.filter { it.page == page }
         if (strokes.isEmpty()) sheet.resetView() else sheet.focus(strokes.extent())
     })
-    items.add("Reset zoom · ${sheet.zoomPercent}%" to { sheet.resetView() })
-    choices("Writing tools", items)
+    view.add("Reset zoom · ${sheet.zoomPercent}%" to { sheet.resetView() })
+    // Debug and Trial builds only. Counts where pen contacts stop, with no positions, text or names.
+    if (PenTrace.available) {
+        tray.add((if (PenTrace.on) "Stop pen diagnostics" else "Record pen diagnostics") to {
+            if (PenTrace.on) PenTrace.stop() else PenTrace.start()
+            notice(if (PenTrace.on) "Recording pen diagnostics. Write, then share the report from this menu." else "Pen diagnostics stopped.")
+        })
+        tray.add("Share pen diagnostics" to {
+            startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(android.content.Intent.EXTRA_SUBJECT, "Folio pen diagnostics")
+                putExtra(android.content.Intent.EXTRA_TEXT, PenTrace.report())
+            }, "Share pen diagnostics"))
+        })
+    }
+    groupedMenu("Writing tools", emptyList(), listOf("Tools" to items, "Pens" to pens, "View" to view, "Pen tray" to tray), near = shelf?.takeIf { it.isShown })
 }
 
 private fun MainActivity.manageFavorite(index: Int) {
@@ -299,14 +239,7 @@ internal fun MainActivity.customize(index: Int) {
 internal fun MainActivity.penSettings() {
     val box = column()
     fun toggle(caption: String, active: Boolean, change: (Boolean) -> Unit) {
-        box.mount(CheckBox(this).apply {
-            text = caption
-            textSize = 16f
-            minHeight = dp(48)
-            setTextColor(colors.ink)
-            buttonTintList = android.content.res.ColorStateList.valueOf(colors.accent)
-            isChecked = active
-            setOnCheckedChangeListener { _, checked -> change(checked) }
+        box.mount(switch(caption, active).apply { setOnCheckedChangeListener { _, checked -> change(checked) }
         }, FILL)
     }
     toggle("Write with a finger", settings.finger) { settings.finger = it; prefs.edit { putBoolean("finger", it) } }

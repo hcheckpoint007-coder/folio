@@ -354,4 +354,47 @@ class SyncUpgradeTest {
             assertEquals(listOf("ok"), store.db().strings("PRAGMA integrity_check"))
         }
     }
+
+    /** Neither device has met the other since before the upgrade, and each has work the other has not seen from both sides of it. */
+    @Test fun twoDevicesThatUpgradeApartWhileOfflineLoseNothingAndAgreeOnEverySheet() = profiles { home ->
+        val macRoot = File(home, "mac"); val tabRoot = File(home, "tab")
+        Store(macRoot).use { mac -> Store(tabRoot).use { tab ->
+            mac.save(Doc(id = "book", title = "Book", pages = 3, strokes = (0..2).map { Stroke(id = "base$it", page = it, order = it.toLong()) }))
+            mac.deliver(tab)
+            // Apart, still on the old release.
+            val m = mac.get("book")!!; mac.save(m.copy(strokes = m.strokes + Stroke(id = "macOld", page = 2, order = 10)), m)
+            mac.save(Doc(id = "macNote", text = "Mac, before"))
+            val t = tab.get("book")!!; tab.save(t.copy(strokes = t.strokes + Stroke(id = "tabOld", page = 1, order = 11)), t)
+            tab.save(Doc(id = "tabNote", text = "Tablet, before"))
+        } }
+        rewindToFormat2(macRoot); rewindToFormat2(tabRoot)
+        Store(macRoot).use { mac -> Store(tabRoot).use { tab ->
+            for (store in listOf(mac, tab)) assertEquals("before-format-3.sqlite", store.upgradeBackup)
+            val names = mac.pageIds(mac.get("book")!!)
+            assertEquals(3, names.toSet().size)
+            assertEquals(names, tab.pageIds(tab.get("book")!!), "Each device names the old sheets by itself, and alike")
+            // Apart, on the new release: the Mac moves the second sheet to the front, the tablet writes on it.
+            mac.save(mac.changePages(mac.get("book")!!, PageEdit.MOVE, 1, 0))
+            val t = tab.get("book")!!; tab.save(t.copy(strokes = t.strokes + Stroke(id = "tabNew", page = 1, order = 12)), t)
+            settle(mac, tab)
+            val revisions = listOf(mac.revisions(), tab.revisions())
+            for (store in listOf(mac, tab)) {
+                assertTrue(store.conflicts().isEmpty(), "Independent edits merge without asking")
+                val book = store.get("book")!!
+                assertEquals(3, book.pages)
+                assertEquals(listOf(names[1], names[0], names[2]), store.pageIds(book))
+                assertEquals(setOf("base0", "base1", "base2", "macOld", "tabOld", "tabNew"), book.strokes.map { it.id }.toSet())
+                assertEquals(6, book.strokes.size, "Nothing arrives twice")
+                for ((stroke, sheet) in mapOf("base0" to 0, "base1" to 1, "base2" to 2, "macOld" to 2, "tabOld" to 1, "tabNew" to 1))
+                    assertEquals(names[sheet], store.sheetOf("book", stroke), stroke)
+                assertEquals("Mac, before", store.get("macNote")!!.text)
+                assertEquals("Tablet, before", store.get("tabNote")!!.text)
+                assertTrue(store.sound())
+            }
+            assertEquals(mac.get("book"), tab.get("book"))
+            assertEquals(mac.inventory(), tab.inventory())
+            settle(mac, tab)
+            assertEquals(revisions, listOf(mac.revisions(), tab.revisions()), "Syncing again changes nothing")
+        } }
+    }
 }

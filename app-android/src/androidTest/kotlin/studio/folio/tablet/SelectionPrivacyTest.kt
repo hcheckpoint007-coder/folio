@@ -48,19 +48,22 @@ class SelectionPrivacyTest {
                 assertEquals(updated.strokes,host.doc.strokes)
                 assertTrue(host.directAI.choices().isEmpty())
                 host.askSelection(listOf(selected))
-                val dialog=requireNotNull(host.selectionDialog)
-                assertTrue(dialog.isShowing)
-                val texts=mutableListOf<String>()
-                fun fields(view:android.view.View) {
-                    if(view is android.widget.EditText) texts.add(view.text.toString())
-                    if(view is android.view.ViewGroup) for(i in 0 until view.childCount) fields(view.getChildAt(i))
+            }
+            // Asking opens beside the page once what was written is saved.
+            val end=android.os.SystemClock.uptimeMillis()+8000
+            var open=false
+            while(!open && android.os.SystemClock.uptimeMillis()<end) { run.onActivity { open=it.evidence?.step is EvidencePanel.Step.Ask };android.os.SystemClock.sleep(40) }
+            assertTrue(open)
+            run.onActivity { host ->
+                val fields=mutableListOf<String>();val offered=mutableListOf<String>()
+                fun look(view:android.view.View) {
+                    if(view is android.widget.EditText) fields.add(view.text.toString()) else if(view is android.widget.TextView) offered.add(view.text.toString())
+                    if(view is android.view.ViewGroup) for(i in 0 until view.childCount) look(view.getChildAt(i))
                 }
-                fields(dialog.window!!.decorView)
-                assertTrue(texts.contains(""))
-                assertFalse(texts.contains(selected.transcript))
-                host.render()
-                assertFalse(dialog.isShowing)
-                assertNull(host.selectionDialog)
+                look(host.window.decorView)
+                assertTrue(fields.contains(""))
+                // Words read for more than what is selected are offered, never filled in and never sent by themselves.
+                assertFalse(fields.contains(selected.transcript));assertTrue(offered.any { it.startsWith("Use “selected”") });assertTrue(offered.none { "private" in it })
             }
         }
     }

@@ -208,10 +208,13 @@ private fun MainActivity.pdfCopy(source: Doc, at: Int) {
     }
 }
 
+private const val MOST_PAGES = 5_000
+private const val MOST_TEXT = 6_000_000
+
 internal fun MainActivity.importArchive(uri: Uri) = saved {
     notice("Checking archive…")
     work({ requireNotNull(contentResolver.openInputStream(uri)).use { store.importArchive(it) } },
-        failure = { notice("Archive could not be imported. Check file integrity and free space.") }) {
+        failure = { notice("Archive could not be imported. Check file integrity and free space.") }, long = true) {
         notice("Imported $it changes")
         refresh()
         library()
@@ -233,10 +236,11 @@ internal fun MainActivity.receivePaper(uri: Uri,
                 if (it.moveToFirst()) it.getString(0)?.substringBeforeLast('.') else null
             }?.take(240)?.takeUnless { it.isBlank() } ?: "Imported paper"
             store.blob(hash).openPaper().use { pdf ->
+                require(pdf.pageCount <= MOST_PAGES) { "more than $MOST_PAGES pages" }
                 val texts = ArrayList<String>()
                 var total = 0
                 for (n in 0 until pdf.pageCount) {
-                    val text = if (total < 6_000_000) pdf.openPage(n).use { p ->
+                    val text = if (total < MOST_TEXT) pdf.openPage(n).use { p ->
                         runCatching { p.readText() }.getOrDefault("").take(200_000)
                     } else ""
                     texts.add(text)
@@ -246,7 +250,9 @@ internal fun MainActivity.receivePaper(uri: Uri,
                     pageText = texts, project = destination.project, notebook = destination.notebook, localOnly = destination.local)).doc to false
             }
         }
-    }, failure = { notice("Could not read the PDF. Check access, encryption and free space.") }) { (paper, duplicate) ->
+    }, failure = { notice(if (it is IllegalArgumentException && "pages" in it.message.orEmpty()) "This PDF has ${it.message}. Divide it and bring in the parts." else "Could not read the PDF. Check access, encryption and free space.") }, long = true) { (paper, duplicate) ->
+        // Said, because a search that finds nothing would look like an answer.
+        if (!duplicate && paper.pageText.sumOf { it.length } >= MOST_TEXT) notice("The last pages of this long paper cannot be searched.")
         when {
             paper.deleted -> dialog("Already in Trash", label(paper.title), "Restore") { create(paper.copy(deleted = false)) }
             before !== doc -> notice("Paper available in Library")
@@ -260,10 +266,6 @@ internal fun MainActivity.receivePaper(uri: Uri,
 
 internal fun MainActivity.splitView() {
     if (split != null) { split = null; render(); return }
-    if (resources.configuration.screenWidthDp < 650) {
-        notice("Widen this window to use two panes.")
-        return
-    }
     saved {
         work({ store.list() }) { docs ->
             val current = doc

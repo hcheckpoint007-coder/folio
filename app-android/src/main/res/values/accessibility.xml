@@ -11,6 +11,7 @@
     <item type="id" name="page_select_ink"/>
     <item type="id" name="page_read_page"/>
     <item type="id" name="page_open_links"/>
+    <item type="id" name="page_open_sums"/>
     <string name="zoom_control">Zoom %1$d%%. Reset zoom</string>
     <string name="page_control">Page %1$d of %2$d. Choose page</string>
     <string name="open_details">Document details. %1$s</string>
@@ -27,6 +28,10 @@
     <string name="pen_favorite">Favorite %1$d. %2$s, %3$s, %4$.1f pt</string>
     <string name="no_results">No matches. Try a shorter phrase.</string>
     <string name="first_results">Showing the first 100 results. Refine your search.</string>
+    <plurals name="library_documents">
+        <item quantity="one">%1$d document</item>
+        <item quantity="other">%1$d documents</item>
+    </plurals>
     <plurals name="library_results">
         <item quantity="one">%1$d result</item>
         <item quantity="other">%1$d results</item>

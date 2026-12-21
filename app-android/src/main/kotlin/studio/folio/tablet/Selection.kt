@@ -12,6 +12,7 @@ internal fun List<Stroke>.transcriptionTargets(): List<Stroke> =
     filter { it.tool != Tool.HIGHLIGHTER }.ifEmpty { this }
 
 internal fun MainActivity.clearSelection() {
+    sayKind(emptySet(), null)
     sheet.selected = emptySet()
     selectionBar?.let { panel.removeView(it) }
     selectionBar = null
@@ -122,8 +123,41 @@ internal fun MainActivity.selection(items: List<Stroke>) {
                 strokeIds = strokes.map { s -> s.id }.toSet())
         }
     }
+    fun duplicate() {
+        val group = if (items.size > 1) uid() else null
+        var order = doc.strokes.maxOfOrNull { it.order } ?: 0
+        edit(doc.copy(strokes = doc.strokes + current().map {
+            it.copy(id = uid(), group = group, dx = it.dx + 24f, dy = it.dy + 24f, order = ++order)
+        }))
+        clearSelection()
+    }
+    val cited = items.firstNotNullOfOrNull { s -> s.link?.takeIf { it.startsWith("folio://excerpt/") } }
+    val written = items.map { it.transcript }.filter { it.isNotBlank() }
+    /** What this is: as the person said, or from the words already read and where it lies. */
+    val kind = kindSaid(ids) ?: folio.answer.Selected.of(written.joinToString("\n"), ink = true, paper = doc.kind == Kind.PDF)
+    fun act(a: folio.answer.Act) = when (a) {
+        folio.answer.Act.SOLVE, folio.answer.Act.GRAPH, folio.answer.Act.CHECK_WORK -> workLocally(a, written.flatMap { it.lines() })
+        folio.answer.Act.TO_TEXT -> transcript()
+        folio.answer.Act.EVIDENCE -> explore(current())
+        folio.answer.Act.TEST_ME -> testMe(written.joinToString("\n"), doc)
+        folio.answer.Act.CHECKLIST -> makeChecklist(written.joinToString("\n"), doc)
+        folio.answer.Act.RECAP, folio.answer.Act.CONTINUE -> catchUp()
+        folio.answer.Act.FLASHCARDS -> flashcardsFrom(written.joinToString("\n"), doc)
+        else -> askSelection(current(), ask = a.question.ifBlank { "Explain" }, depth = a.depth)
+    }
     fun moreOptions() {
         val actions = mutableListOf<Pair<String, () -> Unit>>()
+        // Ask, Link and the rest stay one step away; the kind can be said by the person where Folio cannot tell.
+        actions.add("Ask Folio" to { askSelection(current()) })
+        if (cited != null) actions.add("Evidence" to { openEvidence(cited.substringAfterLast('/')) })
+        actions.add("Link" to { linkToSource(current()) })
+        actions.add("Make checklist" to { makeChecklist(written.joinToString("\n"), doc) })
+        actions.add("This is… (${kind.title.lowercase()})" to { choices("What is this?", folio.answer.Selected.entries.map { k -> k.title to { sayKind(ids, k); selection(current()) } }) })
+        actions.add("Transcribe" to { transcript() })
+        actions.add("Calculate…" to { calculate(current()) })
+        actions.add("Explore in my papers and notes" to { explore(current()) })
+        actions.add("Duplicate" to { duplicate() })
+        actions.add("Ask offline or on your Mac" to { ask() })
         actions.add("Group" to { val group = uid(); change { it.copy(group = group) } })
         actions.add("Ungroup" to { change { it.copy(group = null) } })
         if (doc.pdfHash == null && doc.kind != Kind.PDF) actions.add("Make room…" to { makeRoom(current()) })
@@ -151,28 +185,14 @@ internal fun MainActivity.selection(items: List<Stroke>) {
         })
         choices("Selection · ${items.size} strokes", actions)
     }
+    // Three things worth doing with what this is, and the rest under More. Nothing is sent by any of them until Ask Folio's own button.
     val tools = row()
-    if (items.any { it.link != null }) tools.mount(button("Linked notes", true) { inkLinks(current()) })
+    for (a in kind.first) tools.mount(button(a.label) { act(a) }.apply { contentDescription = "${a.label} · ${kind.title.lowercase()}" })
     tools.mount(icon(Icon.COPY) { copySelection() })
-    tools.mount(button("Duplicate") {
-        val group = if (items.size > 1) uid() else null
-        var order = doc.strokes.maxOfOrNull { it.order } ?: 0
-        edit(doc.copy(strokes = doc.strokes + current().map {
-            it.copy(id = uid(), group = group, dx = it.dx + 24f, dy = it.dy + 24f, order = ++order)
-        }))
-        clearSelection()
-    })
-    tools.mount(icon(Icon.TINT) { change { it.copy(color=(it.color and -0x1000000) or (settings.preset.color and 0xffffff)) } })
     tools.mount(icon(Icon.TRASH) {
         edit(doc.copy(strokes = doc.strokes.filterNot { it.id in ids }))
         clearSelection()
     })
-    tools.mount(button("Transcribe") { transcript() })
-    tools.mount(button("Ask AI") {
-        val selected=current()
-        askSelection(selected)
-    })
-    tools.mount(button("Offline or Mac") { ask() })
     tools.mount(icon(Icon.MENU) { moreOptions() }.apply { contentDescription = "More selection actions" })
     tools.mount(icon(Icon.CLOSE) { clearSelection() })
     val menu = HorizontalScrollView(this).apply {
@@ -181,6 +201,7 @@ internal fun MainActivity.selection(items: List<Stroke>) {
         elevation = dp(5).toFloat()
     }
     selectionBar = menu
+    practiceSaw("selected")
     val placement = (sheet.layoutParams as FrameLayout.LayoutParams)
     val where = when {
         placement.topMargin > 0 -> Gravity.TOP
@@ -191,6 +212,25 @@ internal fun MainActivity.selection(items: List<Stroke>) {
     panel.addView(menu, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER_HORIZONTAL or where).apply {
         setMargins(dp(8), maxOf(bar.height+dp(6),dp(12)), dp(8), dp(12))
     })
+}
+
+/** Opens the evidence beside the page, to link this handwriting to what it rests on. */
+internal fun MainActivity.linkToSource(ink: List<Stroke>) {
+    if (ink.isEmpty()) return
+    clearSelection()
+    showEvidence { link(ink) }
+}
+
+internal fun MainActivity.openEvidence(passage: String) = showEvidence { inspect(passage) }
+
+internal fun MainActivity.showEvidence(then: EvidencePanel.() -> Unit) {
+    val open = evidence
+    if (open != null) { open.then(); return }
+    val panel = EvidencePanel(this)
+    dismissInspector()
+    evidence = panel
+    panel.then()
+    panel.attach(false)
 }
 
 internal fun MainActivity.inkLinks(strokes: List<Stroke>) {

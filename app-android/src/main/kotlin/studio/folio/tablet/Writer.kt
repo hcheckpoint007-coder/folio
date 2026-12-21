@@ -12,7 +12,18 @@ import folio.*
 
 private val links = Regex("""\[([^\]\n]+)]\((folio://(?:doc|excerpt|stroke)/[\w.-]+)\)""")
 
-private fun MainActivity.markdown(source: String): SpannableStringBuilder {
+internal fun MainActivity.markdown(source: String): SpannableStringBuilder {
+    if (source.length <= STYLED_MOST) {
+        // The same look as while writing. Links are followed here, so their words replace the whole link first.
+        val result = SpannableStringBuilder(source)
+        for (m in links.findAll(source).toList().asReversed()) {
+            val url = m.groupValues[2]; val caption = m.groupValues[1]; val start = m.range.first
+            result.replace(start, m.range.last + 1, caption)
+            result.setSpan(object : ClickableSpan() { override fun onClick(widget: View) = follow(url) }, start, start + caption.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        styleMarkdown(result, 0, result.length, null)
+        return result
+    }
     val result = SpannableStringBuilder(source)
     fun style(span: Any, from: Int, to: Int) {
         if (to > from) result.setSpan(span, from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -44,6 +55,7 @@ private fun MainActivity.markdown(source: String): SpannableStringBuilder {
 }
 
 internal fun MainActivity.textSurface() {
+    if (onBoard) { panel.addView(SpaceBoard(this), android.widget.FrameLayout.LayoutParams(FILL, FILL)); return }
     val content: TextView
     if (preview) {
         content = TextView(this).apply {
@@ -53,8 +65,8 @@ internal fun MainActivity.textSurface() {
             movementMethod = LinkMovementMethod.getInstance()
         }
     } else {
-        val input = EditText(this)
-        input.hint = "Markdown source. Start writing…"
+        val input = DraftEditor(this)
+        input.hint = "Start writing…"
         input.accessibilityPaneTitle = "Markdown editor"
         input.setHintTextColor(colors.soft)
         input.setText(doc.text)
@@ -73,6 +85,7 @@ internal fun MainActivity.textSurface() {
             private val counter = Runnable { updateWordCount() }
         })
         editor = input
+        input.begin()
         content = input
     }
     content.apply {
@@ -82,7 +95,7 @@ internal fun MainActivity.textSurface() {
         setLineSpacing(0f, 1.28f)
         gravity = Gravity.TOP or Gravity.START
         val margin = dp(if (resources.configuration.fontScale >= 1.5f || resources.configuration.screenWidthDp < 600) 16 else 32)
-        setPadding(margin, dp(if (focusMode) 52 else 28), margin, dp(64))
+        setPadding(margin, if (focusMode) dp(52) else dp(24) + (header?.tall ?: 0), margin, dp(if (focusMode) 64 else 120))
         breakStrategy = android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE
         hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
         setBackgroundColor(colors.paper)
@@ -90,13 +103,14 @@ internal fun MainActivity.textSurface() {
     }
     val holder = FrameLayout(this)
     holder.addView(content, FrameLayout.LayoutParams(FILL, FILL))
-    panel.addView(holder, FrameLayout.LayoutParams(FILL, FILL, Gravity.CENTER))
+    panel.addView(holder, FrameLayout.LayoutParams(FILL, FILL, Gravity.CENTER)); column = holder
     panel.addOnLayoutChangeListener { _, l, _, r, _, _, _, _, _ ->
         // Keep about 72 mixed-case characters per line as text scales.
         val measure = content.paint.measureText("The quick brown fox jumps over the lazy dog.")
         val target = minOf((measure * 72 / 44).toInt() + content.paddingLeft + content.paddingRight, r - l)
         if (holder.layoutParams.width != target) {
             holder.layoutParams = FrameLayout.LayoutParams(target, FILL, Gravity.CENTER)
+            if (leaf.open) holder.post { leafMoved(leaf.progress) }
         }
     }
 }

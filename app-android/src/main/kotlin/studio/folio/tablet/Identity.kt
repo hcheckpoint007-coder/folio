@@ -119,6 +119,7 @@ internal class AiIdentity(private val activity: Activity) {
     }
 
     fun access(provider: AiProvider): AiAccess = synchronized(session(provider)) {
+        folio.assistant.Outside.check()
         check(state(provider).authorized)
         val account = requireNotNull(read(provider))
         if (provider == AiProvider.GEMINI) {
@@ -168,6 +169,7 @@ internal class AiIdentity(private val activity: Activity) {
 
     private fun forget(token: String) {
         googleToken = null
+        if (!folio.assistant.Outside.allowed) return
         runCatching {
             val request = ClearTokenRequest.builder().setToken(token).build()
             Tasks.await(Identity.getAuthorizationClient(context).clearToken(request), 15, TimeUnit.SECONDS)
@@ -190,7 +192,11 @@ internal class AiIdentity(private val activity: Activity) {
                     result = "Disconnected locally · confirm revocation in provider settings"
                 }.getOrNull()
                 try {
-                    if (provider == AiProvider.GEMINI) {
+                    // Set never to contact AI services: removed here, and only here.
+                    if (!folio.assistant.Outside.allowed) {
+                        googleToken = null; vault.remove(PENDING)
+                        result = "Removed from this tablet · end it in the provider's settings too"
+                    } else if (provider == AiProvider.GEMINI) {
                         googleToken = null
                         runBlocking { CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest()) }
                         if (account != null && account.optString("project").isNotEmpty()) {

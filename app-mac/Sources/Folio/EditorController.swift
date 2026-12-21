@@ -10,6 +10,8 @@ import AppKit
         set { store.set(newValue.face.rawValue, forKey: "editorFace"); store.set(Double(newValue.size), forKey: "editorSize"); NotificationCenter.default.post(name: .typeChanged, object: nil) }
     }
     static var measure: CGFloat { get { max(520, min(900, store.object(forKey: "editorWidth") as? Double ?? 580)) } set { store.set(Double(newValue), forKey: "editorWidth"); NotificationCenter.default.post(name: .typeChanged, object: nil) } }
+    /** Never spend additional money: on unless the person turned it off. Sent with every question; the shared core refuses anything that may cost. */
+    static var neverSpend: Bool { get { store.object(forKey: "neverSpend") as? Bool ?? true } set { store.set(newValue, forKey: "neverSpend") } }
     static var revealsMarkup: Bool { get { store.object(forKey: "revealsMarkup") as? Bool ?? true } set { store.set(newValue, forKey: "revealsMarkup"); NotificationCenter.default.post(name: .typeChanged, object: nil) } }
     static var spelling: Bool { get { store.object(forKey: "checksSpelling") as? Bool ?? true } set { store.set(newValue, forKey: "checksSpelling"); NotificationCenter.default.post(name: .typeChanged, object: nil) } }
     static var appearance: String { get { store.string(forKey: "appearance") ?? "system" } set { store.set(newValue, forKey: "appearance"); applyAppearance() } }
@@ -80,7 +82,7 @@ final class TitleField: NSTextField {
         let type = Preferences.type
         text.styler.type = type; text.revealsMarkup = Preferences.revealsMarkup
         text.isContinuousSpellCheckingEnabled = Preferences.spelling
-        titleField.font = type.font(max(28, min(32, type.size * 1.72)), .bold)
+        titleField.font = (type.face == .system ? Typography(face: .serif, size: type.size) : type).font(max(28, min(32, type.size * 1.72)), .semibold)
         formulas = [:]
         text.applyType()
         laidOut = .zero; view.needsLayout = true
@@ -147,7 +149,7 @@ final class TitleField: NSTextField {
             }
         }
         if view.selectedRange().length > 0 {
-            menu.insertItem(withTitle: "Ask About Selection\u{2026}", action: #selector(WorkspaceController.askAboutSelection(_:)), keyEquivalent: "", at: at); at += 1
+            menu.insertItem(withTitle: "Ask Folio\u{2026}", action: #selector(WorkspaceController.askAboutSelection(_:)), keyEquivalent: "", at: at); at += 1
         }
         if at > 0 { menu.insertItem(.separator(), at: at) }
         return menu

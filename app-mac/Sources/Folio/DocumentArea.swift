@@ -15,6 +15,7 @@ enum PageMode: String { case text, pages, both }
     private(set) var editor: EditorController?
     private(set) var pages: PagesController?
     private(set) var ink: InkController?
+    private(set) var board: BoardController?
     private(set) var besideEditor: EditorController?
     private(set) var besidePages: PagesController?
     private(set) var besideInk: InkController?
@@ -46,9 +47,9 @@ enum PageMode: String { case text, pages, both }
     private func preferredMode(_ s: NoteSession) -> PageMode {
         if let kept = Preferences.store.string(forKey: Self.key(s.id)).flatMap(PageMode.init), kept == .text || hasPages(s) { return kept }
         let d = s.document
-        return d.kind == .pdf || d.kind == .canvas || (d.hasInk && d.text.isEmpty) ? .pages : .text
+        return d.kind == .pdf || d.kind == .canvas || d.isBoard || (d.hasInk && d.text.isEmpty) ? .pages : .text
     }
-    func hasPages(_ s: NoteSession) -> Bool { s.document.kind == .pdf || s.document.kind == .canvas || s.document.hasInk }
+    func hasPages(_ s: NoteSession) -> Bool { s.document.isBoard || s.document.kind == .pdf || s.document.kind == .canvas || s.document.hasInk }
     var canChangeMode: Bool { session.map(hasPages) ?? false }
 
     private func text(_ s: NoteSession) -> EditorController {
@@ -67,13 +68,14 @@ enum PageMode: String { case text, pages, both }
             session = s; mode = wanted ?? preferredMode(s)
             if target?.page != nil || target?.excerpt != nil || target?.stroke != nil, mode == .text, hasPages(s) { mode = .pages }
             editor = mode == .pages ? nil : text(s)
-            if mode != .text { if s.document.kind == .pdf { pages = PagesController(s, workspace: workspace, target: target) } else { ink = InkController(s, workspace: workspace, stroke: target?.stroke) } }
+            if mode != .text { if s.document.isBoard { board = BoardController(s, editor: editor ?? text(s), workspace: workspace) } else if s.document.kind == .pdf { pages = PagesController(s, workspace: workspace, target: target) } else { ink = InkController(s, workspace: workspace, stroke: target?.stroke) } }
+            ink?.group = target?.strokes ?? []
             pages?.pageChanged = { [weak workspace] in workspace?.pageMoved() }; ink?.pageChanged = { [weak workspace] in workspace?.pageMoved() }
             layout(); trim()
-        } else if let target { pages?.show(target); if let stroke = target.stroke { ink?.reveal(stroke) } else if let p = target.page { ink?.go(to: p) } }
+        } else if let target { pages?.show(target); if let stroke = target.stroke { ink?.find(stroke, target.strokes ?? []) } else if let p = target.page { ink?.go(to: p) } }
         updateBanner()
     }
-    private func closePages() { pages?.close(); ink?.close(); pages?.view.removeFromSuperview(); ink?.view.removeFromSuperview(); pages?.removeFromParent(); ink?.removeFromParent(); pages = nil; ink = nil }
+    private func closePages() { board?.close(); board = nil; pages?.close(); ink?.close(); pages?.view.removeFromSuperview(); ink?.view.removeFromSuperview(); pages?.removeFromParent(); ink?.removeFromParent(); pages = nil; ink = nil }
     func setMode(_ next: PageMode) {
         guard let s = session, hasPages(s) || next == .text else { return }
         Preferences.store.set(next.rawValue, forKey: Self.key(s.id))
@@ -128,10 +130,13 @@ enum PageMode: String { case text, pages, both }
         }
         if let pages { add(pages) }
         if let ink { add(ink) }
+        if let board { add(board) }
         if let editor { add(editor) }
         if let beside, let c = besidePages ?? besideInk ?? besideEditor { add(c, header: beside) }
         let count = split.arrangedSubviews.count
         split.isHidden = count == 0; empty.isHidden = count > 0
+        // Two pages side by side need room for both: the side columns step aside before either is squeezed.
+        workspace.panesChanged(max(1, count))
         if count == 2 { split.layoutSubtreeIfNeeded(); let w = split.bounds.width; if w > 100 { split.setPosition(w * 0.52, ofDividerAt: 0) } }
     }
     @objc private func popOut() { if let s = beside { closeBeside(); workspace.openWindow(s.id) } }
@@ -164,10 +169,12 @@ enum PageMode: String { case text, pages, both }
         toast.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(toast)
         NSLayoutConstraint.activate([toast.centerXAnchor.constraint(equalTo: view.centerXAnchor), toast.bottomAnchor.constraint(equalTo: banner.topAnchor, constant: -8)])
     }
+    /// Said first, so that VoiceOver hears it, and then seen coming.
+    private func say(_ symbol: String, _ message: String, _ action: String? = nil, _ then: (() -> Void)? = nil) { let fresh = toast.isHidden; toast.show(symbol, message, action, then); if fresh, !motionStill { toast.alphaValue = 0 }; appear(toast, true) }
     /// A short confirmation that leaves by itself.
-    func flash(_ message: String) { place(); toastEnd?.cancel(); toast.show("checkmark", message); toastEnd = Task { try? await Task.sleep(for: .seconds(2.2)); if !Task.isCancelled { toast.isHidden = true } } }
-    func offer(_ message: String, _ action: String, _ then: @escaping () -> Void) { place(); toastEnd?.cancel(); toast.show("sparkles", message, action) { [toast] in toast.isHidden = true; then() }; toastEnd = Task { try? await Task.sleep(for: .seconds(14)); if !Task.isCancelled { toast.isHidden = true } } }
-    func progress(_ message: String?) { place(); toastEnd?.cancel(); if let message { toast.show("arrow.down.doc", message) } else { toast.isHidden = true } }
+    func flash(_ message: String) { place(); toastEnd?.cancel(); say("checkmark", message); toastEnd = Task { try? await Task.sleep(for: .seconds(2.2)); if !Task.isCancelled { appear(toast, false) } } }
+    func offer(_ message: String, _ action: String, _ then: @escaping () -> Void) { place(); toastEnd?.cancel(); say("text.quote", message, action) { [toast] in appear(toast, false); then() }; toastEnd = Task { try? await Task.sleep(for: .seconds(14)); if !Task.isCancelled { appear(toast, false) } } }
+    func progress(_ message: String?) { place(); toastEnd?.cancel(); if let message { say("arrow.down.doc", message) } else { appear(toast, false) } }
     var textEditor: EditorController? { editor ?? besideEditor }
     /// The editor that has the caret, or the one on screen.
     var activeEditor: EditorController? {

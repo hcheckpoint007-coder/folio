@@ -8,6 +8,7 @@ import org.apache.pdfbox.pdmodel.font.PDType1Font
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts
 import java.io.*
 import java.nio.file.Files
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.test.*
@@ -39,6 +40,8 @@ class HelperTest {
         fun next(): JsonObject { val b = ByteArray(input.readInt()); input.readFully(b); return Json.parseToJsonElement(b.decodeToString()).jsonObject }
         fun answer(id: Long): JsonObject { while (true) { val m = next(); if ("event" in m) events += m; if (m["id"]?.jsonPrimitive?.long == id && "ok" in m) return m } }
         fun raw(op: String, build: JsonObjectBuilder.() -> Unit = {}) = answer(post(op, buildJsonObject(build)))
+        /** The message of a refusal. */
+        fun fails(op: String, build: JsonObjectBuilder.() -> Unit = {}): String = raw(op, build).also { assertFalse(it["ok"]!!.jsonPrimitive.boolean, "$op should be refused") }.toString()
         fun call(op: String, build: JsonObjectBuilder.() -> Unit = {}): JsonObject = raw(op, build).also { assertTrue(it["ok"]!!.jsonPrimitive.boolean, "$op: $it") }["r"]!!.jsonObject
         fun refused(op: String, build: JsonObjectBuilder.() -> Unit = {}): String = raw(op, build).also { assertFalse(it["ok"]!!.jsonPrimitive.boolean, "$op should be refused") }["code"]!!.jsonPrimitive.content
         fun create(title: String, text: String = "", project: String = "Inbox", local: Boolean = false) = call("create") { put("kind", "NOTE"); put("title", title); put("text", text); put("project", project); put("localOnly", local) }
@@ -57,6 +60,271 @@ class HelperTest {
         }
         library(profile) { c -> assertEquals("పరీక్ష and é", c.call("open") { put("id", id) }.s("text")) }
         Store(profile).use { assertTrue(it.conflicts().isEmpty()); assertEquals(1, it.list().size) }
+    }
+
+    @Test fun researchFindsKeepsAndWritesDownAndExploreShowsWhatIsTied() {
+        library(folder()) { c ->
+            val a = c.create("Attention is limited", "Working memory holds about four items. It may depend on age.", "Memory"); val b = c.create("Plan", "Read [attention](folio://doc/${a.s("id")}) again.", "Memory"); val hidden = c.create("Private", "Working memory holds secrets.", "Memory", local = true)
+            fun ask(q: String) = c.call("inquire") { put("id", b.s("id")); put("question", q); put("project", "Memory") }
+            val r = ask("how many items does working memory hold"); val found = r["found"]!!.jsonArray.map { it.jsonObject }; assertEquals("Working memory holds about four items.", found[0].s("quote")); assertEquals("Attention is limited", found[0].s("place")); assertTrue(found.none { it.s("document") == hidden.s("id") }, "A private note does not turn up beside one that syncs")
+            val bold = found[0]["bold"]!!.jsonArray.map { it.jsonArray }.map { found[0].s("quote").substring(it[0].jsonPrimitive.int, it[0].jsonPrimitive.int + it[1].jsonPrimitive.int).lowercase() }; assertTrue("memory" in bold && "items" in bold, "$bold"); assertTrue(ask("zebras")["found"]!!.jsonArray.isEmpty())
+            assertTrue("Keep a passage first" in c.fails("writeDown") { put("id", b.s("id")); put("question", "how many items does working memory hold"); put("project", "Memory") })
+            val made = c.call("writeDown") { put("id", b.s("id")); put("question", "how many items does working memory hold"); put("project", "Memory"); putJsonArray("chosen") { addJsonObject { put("key", found[0].s("key")); put("mine", "Four, not seven.") } } }
+            val text = c.call("open") { put("id", made.s("id")) }.s("text"); assertTrue("Four, not seven." in text && "about four items" in text && "folio://doc/${a.s("id")}" in text, text)
+            // A private note that says the very same does not stand in the way of the one that was kept.
+            val twin = c.create("Twin", "Working memory holds about four items.", "Memory", local = true); val again = c.call("writeDown") { put("id", b.s("id")); put("question", "how many items does working memory hold"); put("project", "Memory"); putJsonArray("chosen") { addJsonObject { put("key", found[0].s("key")) } } }
+            assertEquals("false", c.call("open") { put("id", again.s("id")) }["localOnly"].toString()); c.edit(c.call("open") { put("id", again.s("id")) }) { put("deleted", true) }; c.edit(c.call("open") { put("id", twin.s("id")) }) { put("deleted", true) }
+            // Kept from two questions, both are written down. Private words make the note private, and never go into one that syncs.
+            val plan = ask("read attention again")["found"]!!.jsonArray.map { it.jsonObject }.first { it.s("document") == b.s("id") }; val two = c.call("writeDown") { put("id", b.s("id")); put("question", "what now"); putJsonArray("chosen") { addJsonObject { put("key", found[0].s("key")); put("question", "how many items does working memory hold"); put("project", "Memory") }; addJsonObject { put("key", plan.s("key")); put("question", "read attention again"); put("project", "Memory") } } }
+            c.call("open") { put("id", two.s("id")) }.let { d -> assertTrue("about four items" in d.s("text") && "attention again" in d.s("text"), d.s("text")); assertEquals("false", d["localOnly"].toString()) }
+            val sub = c.call("inquire") { put("id", hidden.s("id")); put("question", "working memory holds secrets"); put("project", "Memory") }["found"]!!.jsonArray.map { it.jsonObject }.first { it.s("document") == hidden.s("id") }
+            fun secrets(into: String?) : JsonObjectBuilder.() -> Unit = { put("id", b.s("id")); put("question", "working memory holds secrets"); put("project", "Memory"); into?.let { put("into", it) }; putJsonArray("chosen") { addJsonObject { put("key", sub.s("key")) } } }
+            assertTrue("syncs" in c.fails("writeDown", secrets(b.s("id")))); assertFalse("secrets" in c.call("open") { put("id", b.s("id")) }.s("text")); assertEquals("true", c.call("open") { put("id", c.call("writeDown", secrets(null)).s("id")) }["localOnly"].toString())
+            c.edit(c.call("open") { put("id", a.s("id")) }) { put("text", "Something else now.") }; assertTrue("changed since it was found" in c.fails("writeDown") { put("id", b.s("id")); put("question", "how many items does working memory hold"); put("project", "Memory"); putJsonArray("chosen") { addJsonObject { put("key", found[0].s("key")) } } })
+            val near = c.call("around") { put("id", a.s("id")) }; assertEquals(setOf("Attention is limited", "Plan"), near["docs"]!!.jsonArray.map { it.jsonObject.s("title") }.toSet() - made.s("title") - "what now"); assertTrue(near["ties"]!!.jsonArray.any { it.jsonObject.s("from") == b.s("id") && it.jsonObject.s("why") == "LINK" })
+            val was = c.call("history") { put("id", a.s("id")) }["versions"]!!.jsonArray.map { it.jsonObject }; assertEquals(0, c.call("ink") { put("id", a.s("id")); put("revision", was.last().s("revision")) }["strokes"]!!.jsonArray.size); assertTrue("no longer here" in c.fails("ink") { put("id", a.s("id")); put("revision", "nope") })
+        }
+    }
+
+    @Test fun whatElseFitsIsAnsweredSettledRevisedAndTakenBack() {
+        val profile = folder()
+        library(profile) { c ->
+            c.call("school")
+            fun evidence(id: String = "school-draft") = c.call("evidence") { put("id", id) }
+            fun draft() = c.call("open") { put("id", "school-draft") }.s("text")
+            fun JsonObject.list(k: String) = get(k)!!.jsonArray.map { it.jsonObject }
+            assertTrue(evidence().list("counts").isEmpty(), "nothing is claimed before the counts are confirmed")
+            val pair = evidence("school-totals").list("pairs").single(); assertEquals(setOf("MATCHED", "MEANING", "COMPLETE"), pair["says"]!!.jsonObject.keys)
+            fun typed(vararg held: String, after: String = "60"): JsonObjectBuilder.() -> Unit = { for (k in listOf("people", "what", "first", "second")) put(k, pair[k]!!); put("total", "100"); put("before", "50"); put("after", after); putJsonArray("held") { held.forEach { add(it) } } }
+            assertTrue("all of them are" in c.call("outlook", typed("MATCHED")).s("text")); assertTrue("41 different histories" in c.call("outlook", typed("MATCHED", "MEANING", "COMPLETE")).s("text"))
+            assertEquals("true", c.call("outlook", typed("MATCHED", "MEANING", "COMPLETE", after = "160"))["wrong"].toString())
+            c.call("confirmCounts") { put("id", "school-totals"); put("page", 0); put("quote", pair["quote"]!!); put("passage", "school-cited"); typed("MATCHED", "MEANING", "COMPLETE")() }
+            val counts = evidence().list("counts").single(); assertEquals("school-cited", counts.s("id")); assertEquals("Exactly ten students started passing", counts.list("statements").single().list("flags").single().s("phrase"))
+
+            val heads = c.call("library")["items"].toString()
+            fun fit(both: String? = null, vararg out: String) = c.call("fit") { put("counts", "school-cited"); both?.let { put("both", it) }; putJsonArray("without") { out.forEach { add(it) } } }
+            fun rows(r: JsonObject) = r.list("rows").map { it["count"].toString() }
+            assertEquals(listOf("50", "10", "0", "40"), rows(fit())); assertEquals(listOf("10", "50", "40", "0"), rows(fit("10"))); assertEquals(listOf("10", "50", "40", "0"), rows(fit("-5")), "never outside what fits")
+            assertEquals("How many students passed both tests?", fit()["look"]!!.jsonObject.s("ask")); assertEquals(heads, c.call("library")["items"].toString(), "trying writes nothing")
+
+            c.call("schoolMatched"); val found = evidence().list("counts").single().list("offered").single(); assertEquals("30", found["count"].toString())
+            fun record(n: String): JsonObjectBuilder.() -> Unit = { put("id", found["source"]!!); put("page", found["page"]!!); put("quote", found["quote"]!!); put("quantity", found["quantity"]!!); put("counts", "school-cited"); put("count", n) }
+            assertTrue("between 10 and 50" in c.fails("confirmRecord", record("55")), "a record that cannot be true is refused and nothing is bent to fit")
+            c.call("confirmRecord", record("30")); assertEquals(listOf("30", "30", "20", "20"), rows(fit())); assertEquals(listOf("50", "10", "0", "40"), rows(fit(null, "school-matched")))
+            val words = draft(); val fix = fit().list("fixes").single()
+            val step = c.call("changeWords") { put("id", fix["doc"]!!); put("start", fix["start"]!!); put("phrase", fix["phrase"]!!); put("to", fix["to"]!!) }.s("step")
+            assertTrue("Thirty students started passing and twenty stopped passing." in draft()); assertTrue(evidence().list("counts").single().list("statements").single().list("flags").isEmpty())
+            c.call("takeBack") { put("step", step) }; assertEquals(words, draft())
+            c.call("dropRecord") { put("passage", evidence().list("counts").single().list("records").single()["id"]!!) }; assertEquals("41 histories fit the same two totals", fit().s("title"))
+
+            // The exercise never carries its answer, and any table that fits is right.
+            fun practise(vararg cells: String, help: Int = 0) = c.call("practice") { put("counts", "school-cited"); put("help", help); putJsonArray("answer") { cells.forEach { add(it) } } }
+            assertEquals("true", practise("27", "33", "23", "17")["fits"].toString()); assertEquals("false", practise("27", "33", "23", "18")["fits"].toString()); assertEquals(2, practise(help = 2).list2("hints").size); assertTrue("One of many" in practise(help = 3).list2("hints").last())
+
+            // Words without numbers are asked about and never scored. A question kept from them is marked as imagined.
+            c.call("report"); val asked = evidence("report-draft").list("asked").single(); assertEquals(listOf("deliberately", "to save time"), asked.list("flags").map { it.s("phrase") })
+            val kept = c.call("keepQuestion") { put("id", "report-draft"); put("passage", asked["passage"]!!); put("one", "To hide it"); put("other", "The review was open"); put("ask", "What do the minutes say?"); put("ifOne", "Nothing"); put("ifOther", "The review") }
+            val made = kept["changed"]!!.jsonArray.single().jsonPrimitive.content; assertTrue("**Imagined, not reported**" in c.call("open") { put("id", made) }.s("text")); c.call("takeBack") { put("step", kept["step"]!!) }
+            assertTrue(c.call("library")["items"]!!.jsonArray.none { it.jsonObject.s("id") == made && it.jsonObject["deleted"]?.toString() != "true" }, "taking it back puts it in the Trash")
+
+            // A correction becomes a check only when asked, and shared without the sentence it came from.
+            fun check(more: JsonObjectBuilder.() -> Unit = {}): JsonObjectBuilder.() -> Unit = { put("id", "report-draft"); put("phrase", "suppressed"); put("to", "postponed"); put("sentence", "The board suppressed the findings."); more() }
+            val seen = c.call("previewCheck", check()); assertTrue(seen.list2("hits").single().contains("suppressed")); assertFalse("board" in seen["check"]!!.jsonObject.s("portable"))
+            c.call("saveCheck", check()); val mine = evidence("report-draft"); assertEquals("suppressed", mine.list("caught").single().s("phrase")); assertTrue(evidence().list("caught").isEmpty(), "only in its own project")
+            c.call("saveCheck") { put("id", "report-draft"); put("recipe", mine.list("checks").single()["id"]!!); put("on", "false") }; assertTrue(evidence("report-draft").list("caught").isEmpty())
+        }
+    }
+    @Test fun whatIsPrivateNeitherShowsNorCountsBesideANoteThatIsNot() = library { c ->
+        fun JsonObject.list(k: String) = get(k)!!.jsonArray.map { it.jsonObject }
+        fun evidence(id: String) = c.call("evidence") { put("id", id) }
+        fun draft(title: String, text: String, local: Boolean) = c.call("create") { put("kind", "DRAFT"); put("title", title); put("text", text); put("project", "School record"); put("localOnly", local) }.s("id")
+        c.call("school"); c.call("schoolMatched")
+        val secret = draft("Secret", "The head suppressed the figures.", true); val open = draft("Open", "The head suppressed nothing.", false)
+        fun check(shown: String, doc: String): JsonObjectBuilder.() -> Unit = { put("id", shown); put("doc", doc); put("phrase", "suppressed"); put("to", "withheld"); put("sentence", "The head suppressed the figures.") }
+        assertTrue(c.call("previewCheck", check(open, open)).list2("hits").none { "Secret" in it }, "a private draft is not named beside one that is not")
+        c.call("saveCheck", check(open, secret)) // Learned in the private draft while the open one is on screen.
+        assertEquals("suppressed", evidence(secret).list("caught").single().s("phrase")); val beside = evidence(open)
+        assertTrue(beside.list("caught").isEmpty() && beside.list("checks").isEmpty() && "head suppressed" !in beside.toString(), "nor what was learned from it")
+        // A private record settles the counts for a private note only.
+        val pair = evidence("school-totals").list("pairs").single(); assertEquals("school-cited", pair.s("passage"))
+        c.call("confirmCounts") { put("id", "school-totals"); put("page", 0); for (k in listOf("quote", "passage", "people", "what", "first", "second")) put(k, pair[k]!!); put("total", "100"); put("before", "50"); put("after", "60"); putJsonArray("held") { add("MATCHED"); add("MEANING"); add("COMPLETE") } }
+        val found = evidence("school-draft").list("counts").single().list("offered").single(); assertEquals("100", found["total"].toString())
+        c.call("confirmRecord") { put("id", found["source"]!!); put("page", found["page"]!!); put("quote", found["quote"]!!); put("quantity", found["quantity"]!!); put("counts", "school-cited"); put("count", "30"); put("of", "100") }
+        c.edit(c.call("open") { put("id", "school-matched") }) { put("localOnly", true) }
+        val mine = draft("Mine", "Exactly 30 students started passing [C](folio://excerpt/school-cited).", true)
+        fun histories(id: String) = c.call("fit") { put("id", id); put("counts", "school-cited") }.s("title")
+        assertEquals("One history is left", histories(mine)); assertEquals("41 histories fit the same two totals", histories("school-draft"))
+        assertEquals("Follows from the counts.", evidence(mine).list("counts").single().list("statements").single { it.s("doc") == mine }.s("note")); assertTrue(evidence("school-draft").list("counts").single().list("records").isEmpty())
+    }
+    /** The Mac asks, reads, changes and keeps an answer the way the tablet does, and nothing here needs a model. */
+    @Test fun anAnswerIsADocumentThatCanBeReadChangedAndKept() = library { c ->
+        c.call("study"); c.call("confirmValues") { put("id", "study-paper-a"); put("page", 1); put("index", 0) }
+        val ask: JsonObjectBuilder.() -> Unit = { put("id", "study-draft"); put("question", "Does retrieval practice help after a week?") }
+        val a = c.call("look", ask); val id = a.s("id"); fun JsonObject.parts() = getValue("sections").jsonArray.map { it.jsonObject }
+        assertEquals("On this device", a.s("route")); assertTrue(a.parts().any { x -> x["blocks"]!!.jsonArray.any { it.jsonObject["part"]!!.jsonPrimitive.content == "QUOTE" } }, a.toString().take(600)); assertTrue(a.getValue("sources").jsonArray.isNotEmpty())
+        val q = a.parts().first { it.s("source").startsWith(">") }.s("id")
+        val mine = c.call("answerDo") { put("answer", id); put("do", "edit"); put("section", q); put("text", "My **own** words, and ${'$'}${'$'} x = \\frac{1}{2} ${'$'}${'$'}") }; val now = mine.parts().first { it.s("id") == q }; assertEquals("Your wording", now.s("why")); assertEquals(2, now.getValue("versions").jsonArray.size)
+        val back = c.call("answerDo") { put("answer", id); put("do", "choose"); put("section", q); put("version", "0") }.parts().first { it.s("id") == q }; assertTrue(back.s("source").startsWith(">"))
+        val words = c.call("answerKeep") { put("answer", id); putJsonArray("sections") { add(q) }; put("into", "study-draft") }; assertTrue("folio://" in words.s("text") && "*AI ·" !in words.s("text"), words.s("text")); assertTrue(words.s("tag").startsWith("folio-answer:"))
+        val draft = c.call("answerKeep") { put("answer", id); putJsonArray("sections") { add(q) } }; assertTrue("folio://" in c.call("open") { put("id", draft["id"]!!) }.s("text"))
+        assertEquals(id, c.call("answersOf") { put("id", "study-draft") }.getValue("items").jsonArray.single().jsonObject.s("id")); assertEquals("true", c.call("answerOpen") { put("answer", id) }["again"].toString())
+        assertEquals("missing", c.refused("answerOpen") { put("answer", "0000000000") })
+    }
+    @Test fun aPassageLeftOutStaysOutUntilItIsBroughtBack() = library { c ->
+        c.call("study"); fun look() = c.call("look") { put("id", "study-draft"); put("question", "Does retrieval practice help after a week?") }
+        fun JsonObject.parts() = getValue("sections").jsonArray.map { it.jsonObject }
+        val a = look(); val q = a.parts().first { it.s("source").startsWith(">") }; val n = a.getValue("sources").jsonArray.size; val less = c.call("answerDo") { put("answer", a.s("id")); put("do", "leave"); put("section", q.s("id")) }; assertEquals(1, less.getValue("left").jsonArray.size)
+        val again = look(); assertTrue(again.parts().none { it.s("plain") == q.s("plain") }, again.toString().take(400)); assertTrue("left out" in again.parts().last().s("plain")); val key = again.getValue("left").jsonArray.single().jsonObject["key"]!!
+        c.call("answerDo") { put("answer", again.s("id")); put("do", "back"); put("key", key) }; assertEquals(n, look().getValue("sources").jsonArray.size)
+    }
+    /** An answer is as private as everything it was made from, and a document that is gone counts as private. */
+    @Test fun whatAnAnswerWasMadeFromDecidesWhereItMayGo() = library { c ->
+        c.call("study"); fun JsonObject.parts() = getValue("sections").jsonArray.map { it.jsonObject }
+        fun JsonObject.from() = getValue("sources").jsonArray.map { it.jsonObject }
+        fun ask(how: String, more: JsonObjectBuilder.() -> Unit = {}): JsonObjectBuilder.() -> Unit = { put("id", "study-draft"); put("question", "Why?"); put("selection", "Retrieval practice improves memory."); put("provider", how); put("model", "openrouter/free"); more() }
+        val paper = c.call("open") { put("id", "study-paper-a") }; val passage = paper["passages"]!!.jsonArray.first().jsonObject
+        // Ticked passages and words of a paper are sources of their own, with their page; one's own words are not evidence.
+        val a = c.call("asked", ask("MOCK") { put("selected", "study-paper-a"); put("page", "0"); putJsonArray("excerpts") { add(passage["id"]!!) } }); assertEquals(2, a.from().size, a.from().toString()); assertTrue(a.from().all { "p. " in it.s("place") && it.s("link").startsWith("folio://") && it["own"].toString() == "false" }, a.from().toString())
+        assertEquals("true", c.call("asked", ask("MOCK")).from().single()["own"].toString()); val shown = c.call("sends", ask("ROUTER") { putJsonArray("excerpts") { add(passage["id"]!!) } }).s("text"); assertTrue(passage.s("quote") in shown && "[E2]" in shown, shown)
+        assertEquals("long", c.refused("asked", ask("MOCK") { put("selection", "word ".repeat(7000)) })); assertEquals("missing", c.refused("sends", ask("ROUTER") { putJsonArray("excerpts") { add("nowhere") } }))
+        // Another wording, or the rest, says what it sends and where to before it is sent.
+        val q = a.parts().first().s("id"); val next = c.call("sends", ask("ROUTER") { put("answer", a.s("id")); put("section", q); put("how", "SIMPLER") }); assertTrue(next.s("to").startsWith("OpenRouter") && next.s("cost") == "free" && a.parts().first().s("source").take(30) in next.s("text") && passage.s("quote") !in next.s("text"), next.toString()); assertEquals("false", next["two"].toString())
+        val better = c.call("asked", ask("MOCK") { put("answer", a.s("id")); put("section", q); put("how", "SIMPLER") }); assertEquals(a["whole"], better["whole"]); assertNotNull(better.parts().first { it.s("id") == q }["waiting"])
+        c.edit(c.call("open") { put("id", "study-paper-a") }) { put("localOnly", true) }
+        c.call("outside") { put("allowed", true) }; try {
+            assertEquals("true", c.call("sends", ask("ROUTER") { putJsonArray("said") { add(a.s("id")) } })["private"].toString()); assertEquals("private", c.refused("asked", ask("ROUTER") { put("key", "x"); putJsonArray("said") { add(a.s("id")) } })); assertEquals("private", c.refused("asked", ask("ROUTER") { put("key", "x"); putJsonArray("from") { add("not-there") } }))
+            assertEquals("private", c.refused("asked", ask("ROUTER") { put("key", "x"); put("answer", a.s("id")); put("section", q); put("how", "SIMPLER") }))
+        } finally { c.call("outside") { put("allowed", false) } }
+        val into: JsonObjectBuilder.() -> Unit = { put("answer", a.s("id")); putJsonArray("sections") { add(q) }; put("into", "study-draft") }
+        assertEquals("private", c.refused("answerKeep", into)); val own = c.call("answerKeep") { put("answer", a.s("id")); putJsonArray("sections") { add(q) } }; assertEquals("true", c.call("open") { put("id", own["id"]!!) }["localOnly"].toString())
+        c.edit(c.call("open") { put("id", "study-draft") }) { put("localOnly", true) }; assertEquals("false", c.call("answerKeep", into)["already"].toString()); c.call("answerDo") { put("answer", a.s("id")); put("do", "kept"); putJsonArray("sections") { add(q) }; put("doc", "study-draft") }; assertEquals("true", c.call("answerKeep", into)["already"].toString())
+        // What can be corrected is exactly what is there: looking and saving again changes nothing.
+        val part = a.parts().first(); val same = c.call("answerDo") { put("answer", a.s("id")); put("do", "edit"); put("section", q); put("text", part["source"]!!) }; assertEquals(better.parts().first()["versions"], same.parts().first()["versions"])
+    }
+    /** A figure is worked out here for every place a slider stops at. Values that are kept become a version, and the first one stays. */
+    @Test fun aFigureIsTriedOutAndKeptWithoutAskingAnyone() = library { c ->
+        c.call("study"); fun JsonObject.parts() = getValue("sections").jsonArray.map { it.jsonObject }
+        val found = c.call("live") { put("found", "My idea\ny = ax² + bx + c\nWork by softmax(QKᵀ / √dₖ)") }["items"]!!.jsonArray.map { it.jsonObject }; assertEquals(listOf("graph", "attention"), found.map { it.s("kind") })
+        val g = found[0]; val a = c.call("drawing") { put("id", "study-draft"); put("kind", "graph"); put("text", g["text"]!!); put("selection", "y = ax² + bx + c") }; val part = a.parts().single(); assertEquals("FOLIO", part.s("by")); val live = part["blocks"]!!.jsonArray.single().jsonObject["live"]!!.jsonObject; assertEquals(121, live["tracks"]!!.jsonArray[0].jsonObject["x"]!!.jsonArray.size)
+        fun go(now: String?, more: JsonObjectBuilder.() -> Unit) = c.call("live") { put("kind", "graph"); put("text", live["text"]!!); now?.let { put("now", it) }; more() }
+        val one = go(null) { put("name", "b"); put("value", "-2") }; assertTrue(one["says"]!!.jsonArray.map { it.jsonObject }.any { it["moved"].toString() == "true" && "x = 1" in it.s("text") }, one["says"].toString())
+        val near = go(one.s("text")) { put("zoom", "in") }; assertTrue("x: -2.5 to 2.5" in near.s("text"), near.s("text")); assertEquals("figure", c.refused("live") { put("kind", "graph"); put("text", live["text"]!!); put("name", "a"); put("value", "much") })
+        val kept = c.call("answerDo") { put("answer", a.s("id")); put("do", "values"); put("section", part.s("id")); put("block", "0"); put("kind", "graph"); put("text", one["text"]!!) }.parts().single(); assertEquals("Your values", kept.s("why")); assertEquals(2, kept["versions"]!!.jsonArray.size); assertTrue("b = -2" in kept.s("source")); val more = c.call("answerDo") { put("answer", a.s("id")); put("do", "figure"); put("kind", "attention"); put("text", found[1]["text"]!!) }; assertEquals(2, more.parts().size)
+        val into = c.call("answerKeep") { put("answer", a.s("id")); putJsonArray("sections") { more.parts().forEach { add(it["id"]!!) } }; put("into", "study-draft") }.s("text"); assertTrue("0.731059" in into && "| x | y |" in into && "```" !in into, into)
+    }
+    /** What someone expects is kept in their words, and the result stays out of what Folio finds until they open it. */
+    @Test fun anExpectationIsKeptAndItsResultStaysClosed() = library { c ->
+        c.call("study"); val shut = c.call("holdable") { put("id", "study-draft") }["items"]!!.jsonArray.map { it.jsonObject }; val item = shut.first { it.s("link") == "folio://excerpt/study-cited" }; assertTrue(shut.none { "72%" in it.s("name") }, "A place tells nothing about what stands there")
+        fun look() = c.call("look") { put("id", "study-draft"); put("question", "Does retrieval practice help after 24 hours?") }.toString()
+        assertTrue("recalled 72%" in look())
+        assertEquals("request", c.refused("expect") { put("id", "study-draft"); put("words", " "); putJsonArray("held") { add(item["link"]!!) } }); val d = c.call("expect") { put("id", "study-draft"); put("words", "I expect the gap to be at least 20 points."); put("mind", "a small gap"); putJsonArray("held") { add(item["link"]!!) }; putJsonArray("rests") {} }; val id = d.s("id")
+        assertFalse("recalled 72%" in look(), "The closed result was found"); val before = c.call("expected") { put("id", id) }; assertEquals("I expect the gap to be at least 20 points.", before.s("words")); assertEquals("", before.s("result")); assertFalse("72%" in before.toString())
+        val open = c.call("expected") { put("id", id); put("do", "open") }; assertTrue("72%" in open.s("result")); assertTrue(open.s("verdict").startsWith("Not as expected: it is 14 percentage points") && "you have not confirmed" in open.s("verdict"), open.s("verdict")); assertNull(open["changed"]); val said = c.call("expected") { put("id", id); put("text", open["text"]!!); put("do", "mind"); put("yes", true); put("why", "it is smaller") }; assertEquals("true", said["changed"].toString()); assertEquals("it is smaller", said.s("why"))
+        assertFalse("recalled 72%" in look(), "Only the saved note opens it"); c.edit(c.call("open") { put("id", id) }) { put("text", said["text"]!!) }; assertTrue("recalled 72%" in look()); assertEquals("true", c.call("expected") { put("id", "study-draft") }["none"].toString())
+    }
+    /** What stood in the project before a paper came, and a column the person named. Neither asks a model. */
+    @Test fun whatWasThoughtBeforeAndAColumnOfOnesOwn() = library { c ->
+        c.call("study"); val a = c.call("look") { put("id", "study-paper-a"); put("question", "x"); put("before", true) }; assertTrue(a["sections"].toString().let { "came into this library on" in it && "not always what you believed" in it }, a["sections"].toString()); assertEquals("What did I think before this paper?", a.s("question"))
+        val t = c.call("answerDo") { put("answer", a["id"]!!); put("do", "edit"); put("section", "s1"); put("text", "| Passage | When |\n|---|---|\n| Mine | now |") }; val b = c.call("answerDo") { put("answer", t["id"]!!); put("do", "column"); put("section", "s1"); put("name", "dose") }; assertTrue("Not stated" in b["sections"].toString() && "dose" in b["sections"].toString())
+        c.call("boardGather") { put("id", "study-draft"); put("finding", "It fades.") }; assertTrue(c.call("library")["items"].toString().contains("2 cards: It fades."))
+    }
+    @Test fun wordingsAreComparedAndReasoningIsExported() = library { c ->
+        c.call("study"); val r = c.call("reword") { put("old", "It helps all students, and it lasts."); put("new", "It helps most students, and it may last."); putJsonArray("takes") { add(0) } }; assertEquals("It helps most students, and it lasts.", r.s("result")); assertEquals(2, r["changes"]!!.jsonArray.size)
+        val a = c.call("look") { put("id", "study-draft"); put("question", "Does retrieval practice help after 24 hours?") }; val ids: JsonObjectBuilder.() -> Unit = { put("answer", a["id"]!!); putJsonArray("sections") { a["sections"]!!.jsonArray.forEach { add(it.jsonObject["id"]!!) } } }; val room = folder(); val to = File(room, "r.zip")
+        assertTrue(c.call("reasoning", ids)["leaves"]!!.jsonArray.any { "not quoted" in it.toString() }); assertEquals(0, room.list()!!.size); c.call("reasoning") { ids(); put("path", to.path) }; val inside = java.util.zip.ZipFile(to).use { z -> z.entries().asSequence().associate { it.name to z.getInputStream(it).readBytes().decodeToString() } }; assertEquals(setOf("explanation.md", "manifest.json"), inside.keys); assertTrue(inside.values.none { "folio://" in it || "study-" in it })
+        c.edit(c.call("open") { put("id", "study-draft") }) { put("localOnly", true) }; assertEquals("private", c.refused("reasoning", ids))
+    }
+    /** A board is a note: each change gives new words for the editor, and nothing it points at is touched. */
+    @Test fun aBoardPointsAtThingsAndMovesOnlyItself() = library { c ->
+        c.call("study"); fun JsonObject.cards() = getValue("cards").jsonArray.map { it.jsonObject }
+        val before = c.call("library")["items"].toString(); val b = c.call("boardGather") { put("id", "study-draft"); put("finding", "It fades within a week."); putJsonArray("passages") { add("folio://excerpt/study-cited") } }; val id = b.s("id")
+        val v = c.call("board") { put("id", id) }; assertEquals(3, v.cards().size); assertEquals(setOf("asked here", "cited for this"), v["lines"]!!.jsonArray.map { it.jsonObject.s("why") }.toSet()); assertTrue(v.cards().any { "72%" in it.s("words") && it.s("state") == "HERE" }); val f = v.cards().first { it.s("state") == "OWN" }
+        val moved = c.call("boardDo") { put("id", id); put("text", v["text"]!!); put("do", "move"); put("card", f["id"]!!); put("x", "-40"); put("y", "900") }; assertEquals("-40", moved.cards().first { it.s("id") == f.s("id") }["x"].toString()); assertEquals(v["text"], c.call("board") { put("id", id) }["text"], "Nothing is saved before the editor has it"); assertEquals("request", c.refused("boardDo") { put("id", id); put("do", "connect"); put("card", f["id"]!!); put("to", f["id"]!!); put("words", "x") })
+        c.edit(c.call("open") { put("id", id) }) { put("text", moved["text"]!!) }; assertEquals("-40", c.call("board") { put("id", id) }.cards().first { it.s("id") == f.s("id") }["x"].toString()); assertEquals("true", c.call("board") { put("id", "study-draft") }["none"].toString()); assertEquals(1, c.call("boards") { put("id", "study-draft") }["items"]!!.jsonArray.size)
+        val more = c.call("boardGather") { put("id", "study-draft"); put("board", id); put("finding", "Another thought."); putJsonArray("passages") { add("folio://excerpt/study-cited") } }; assertEquals(id, more.s("id")); assertEquals(4, c.call("board") { put("id", id) }.cards().size); assertEquals("private", c.refused("boardGather") { put("id", "study-draft"); put("board", id); put("finding", "x"); put("private", true) })
+        val after = c.call("library")["items"]!!.jsonArray.filter { it.jsonObject.s("id") != id }.toString(); assertEquals(Json.parseToJsonElement(before).jsonArray.map { it.jsonObject.s("id") }.toSet(), Json.parseToJsonElement(after).jsonArray.map { it.jsonObject.s("id") }.toSet())
+    }
+    /** What was made from a private note reaches no board and no record that syncs, and a closed result shows in no list, search or panel. */
+    @Test fun nothingPrivateOrClosedSlipsThroughASideDoor() = library { c ->
+        c.call("study"); val secret = c.call("create") { put("title", "Diary of doubts"); put("kind", "NOTE"); put("project", "Memory study"); put("localOnly", true) }; val sid = secret.s("id"); val board = c.call("boardGather") { put("id", "study-draft"); put("finding", "It fades.") }.s("id")
+        assertEquals("private", c.refused("boardDo") { put("id", board); put("do", "add"); put("link", "folio://doc/$sid"); put("words", "Diary of doubts"); put("x", "0"); put("y", "0") }); val a = c.call("asked") { put("id", "study-draft"); put("question", "Why?"); put("selection", "Some words."); put("provider", "MOCK"); put("model", "fixture"); putJsonArray("from") { add("study-draft"); add(sid) } }; val part = a["sections"]!!.jsonArray[0].jsonObject["id"]!!
+        val onto: JsonObjectBuilder.() -> Unit = { put("id", "study-draft"); put("answer", a["id"]!!); putJsonArray("sections") { add(part) } }; assertEquals("private", c.refused("boardGather") { onto(); put("board", board) }); assertEquals("true", c.call("open") { put("id", c.call("boardGather", onto)["id"]!!) }["localOnly"].toString())
+        c.call("exerciseRecord") { put("id", "study-draft"); put("do", "keep") }; val shut = c.call("exerciseRecord") { put("id", "study-draft"); put("answer", a["id"]!!); put("do", "keep") }["note"]!!; assertEquals("true", c.call("open") { put("id", shut) }["localOnly"].toString()); assertNotEquals(shut, c.call("exerciseRecord") { put("id", "study-draft") }["note"])
+        val d = c.call("expect") { put("id", sid); put("words", "I expect the gap to be at least 20 points."); putJsonArray("held") { add("folio://excerpt/study-cited") }; putJsonArray("rests") {} }; assertEquals("true", d["localOnly"].toString()); fun shows(x: JsonObject) = "recalled 72%" in x.toString()
+        assertFalse(shows(c.call("choices") { put("id", "study-draft"); put("q", "recalled retrieval") })); assertFalse(shows(c.call("links") { put("id", d["id"]!!) })); assertFalse(shows(c.call("reviewQueue") {})); assertFalse(shows(c.call("look") { put("id", "study-draft"); put("question", "Does retrieval practice help after 24 hours?") }))
+    }
+    @Test fun practiceIsCheckedHereAndRecordedOnlyWhenAsked() = library { c ->
+        c.call("study"); val a = c.call("look") { put("id", "study-draft"); put("question", "Does retrieval practice help after 24 hours?") }; val x = c.call("exercises") { put("answer", a["id"]!!) }; val t = x["tasks"]!!.jsonArray.map { it.jsonObject }.first { it.s("skill") == "POINTS" }; assertTrue(x["memory"]!!.jsonArray.isNotEmpty())
+        fun judge(typed: String) = c.call("exerciseJudge") { put("skill", t["skill"]!!); put("n", t["n"]!!); put("typed", typed) }
+        assertEquals("true", judge("14 points")["right"].toString()); assertEquals("false", judge("24.1%")["right"].toString()); assertTrue(judge("24.1%").s("slip").isNotEmpty()); assertNull(judge("many")["right"]); assertTrue("Line 1" in c.call("exerciseJudge") { put("steps", "72 - 58 = 15") }["says"].toString()); assertNotEquals(t["n"], c.call("exerciseFresh") { put("skill", t["skill"]!!); put("n", t["n"]!!); put("seed", "7") }["n"])
+        val record: (String?) -> JsonObject = { what -> c.call("exerciseRecord") { put("id", "study-draft"); what?.let { put("do", it) }; put("what", t["title"]!!); put("right", true); put("note", "72, 58 → 14") } }; record("add"); assertNull(record(null)["note"], "Nothing is kept before someone asks"); record("keep"); val r = record("add"); assertTrue("Right without help once" in r["standing"].toString(), r.toString()); val note = r["note"]!!; assertTrue("72, 58 → 14" in c.call("open") { put("id", note) }.s("text")); assertNull(record("forget")["note"]); assertEquals("[]", record(null)["standing"].toString())
+    }
+    @Test fun askingIsBoundedPrivateAndNeverPaidForTwice() = library { c ->
+        c.call("study"); fun ask(provider: String, more: JsonObjectBuilder.() -> Unit = {}): JsonObjectBuilder.() -> Unit = { put("id", "study-draft"); put("question", "Why?"); put("selection", "Retrieval practice improves memory."); put("provider", provider); put("model", "fixture"); more() }
+        val first = c.call("asked", ask("MOCK")); assertTrue(first.getValue("sections").jsonArray.isNotEmpty()); assertEquals("false", first["again"].toString()); val twice = c.call("asked", ask("MOCK")); assertEquals("true", twice["again"].toString()); assertEquals(first.s("id"), twice.s("id"))
+        val sent = c.call("sends", ask("ROUTER") { put("model", "openrouter/free") }); assertEquals("free", sent.s("cost")); assertTrue("[E1] Retrieval practice improves memory." in sent.s("text")); assertFalse("study-draft" in sent.s("text"))
+        assertEquals("cost not known", c.call("sends", ask("CLAUDE")).s("cost"))
+        c.call("outside") { put("allowed", true) }; try {
+            assertEquals("unpriced", c.refused("asked", ask("CLAUDE") { put("key", "sk-ant-none") })); c.call("aiLimits") { put("reach", "LOCAL") }; assertEquals("local", c.refused("asked", ask("CLAUDE") { put("key", "sk-ant-none") })); c.call("aiLimits") { put("reach", "BALANCED") }
+            c.edit(c.call("open") { put("id", "study-draft") }) { put("localOnly", true) }; assertEquals("private", c.refused("asked", ask("ROUTER") { put("model", "openrouter/free"); put("key", "x") }))
+        } finally { c.call("outside") { put("allowed", false) } }
+        val l = c.call("aiLimits") { put("one", "0.10"); put("month", "2") }; assertEquals("0.1", l["one"].toString()); assertTrue(l.getValue("record").jsonArray.any { it.jsonObject.s("cost") == "Opened again, nothing sent" }); assertEquals("0", c.call("aiLimits") { put("clear", "answers") }["answers"].toString())
+    }
+    @Test fun aLongHandwrittenPageIsShownInFullAndPrintedOnSheets() {
+        val d = Doc(title = "Long", strokes = (0..60).map { Stroke(order = it.toLong(), samples = listOf(Sample(80f, 100f + it * 60f), Sample(500f, 120f + it * 60f))) })
+        assertTrue(loadPage(d, 0, null).height > 3600f); val out = java.io.ByteArrayOutputStream(); flattened(d, null, out)
+        org.apache.pdfbox.Loader.loadPDF(out.toByteArray()).use { pdf -> assertEquals(d.sheets(0).size, pdf.numberOfPages); assertTrue(pdf.numberOfPages >= 4); assertEquals(768f, pdf.getPage(1).mediaBox.height, 1f) }
+    }
+    private fun JsonObject.list2(k: String) = get(k)!!.jsonArray.map { it.jsonPrimitive.content }
+
+    @Test fun aCorrectedPaperIsReviewedAcceptedAndTakenBackAsOneStep() {
+        val profile = folder()
+        library(profile) { c ->
+            c.call("study"); assertTrue("corrected paper" !in c.call("library").toString())
+            fun evidence() = c.call("evidence") { put("id", "study-draft") }
+            fun draft() = c.call("open") { put("id", "study-draft") }.s("text")
+            assertTrue(evidence()["threads"]!!.jsonArray.isEmpty(), "nothing is claimed before values are confirmed")
+            val found = c.call("evidence") { put("id", "study-paper-a") }["unconfirmed"]!!.jsonArray.single().jsonObject
+            assertEquals(listOf("72%", "58%", "14 points"), listOf(found.s("first"), found.s("second"), found.s("gap")))
+            c.call("confirmValues") { put("id", "study-paper-a"); put("page", 1); put("index", 0) }
+            val thread = evidence()["threads"]!!.jsonArray.single().jsonObject
+            assertEquals("study-cited", thread.s("id")); assertTrue(thread["columns"]!!.jsonArray.single().jsonObject["rects"]!!.jsonArray.isNotEmpty())
+            assertEquals("study-paper-b", thread["proposed"]!!.jsonArray.single().jsonObject.s("source"))
+            c.call("confirmValues") { put("id", "study-paper-b"); put("page", 0); put("index", thread["proposed"]!!.jsonArray.single().jsonObject["index"]!!) }
+            assertEquals(2, evidence()["threads"]!!.jsonArray.single().jsonObject["columns"]!!.jsonArray.size)
+
+            // A trial answers and leaves nothing behind.
+            val heads = c.call("library")["items"].toString()
+            val tried = c.call("trial") { put("id", "study-draft"); put("evidence", "study-cited"); putJsonObject("values") { put("study-cited/0", "62") } }
+            assertEquals("4 points", tried["columns"]!!.jsonArray[0].jsonObject.s("gap"))
+            assertEquals("Not available without Sample A 2026", c.call("trial") { put("id", "study-draft"); put("evidence", "study-cited"); putJsonArray("without") { add("study-paper-a") } }["columns"]!!.jsonArray[0].jsonObject.s("gapWords"))
+            assertEquals(heads, c.call("library")["items"].toString())
+
+            c.call("studyCorrection")
+            val waiting = evidence()["corrections"]!!.jsonArray.single().jsonObject
+            assertEquals("72%" to "62%", waiting["old"]!!.jsonObject.s("first") to waiting["new"]!!.jsonObject.s("first"))
+            assertEquals(2, waiting["new"]!!.jsonObject["page"]!!.jsonPrimitive.int); assertTrue(waiting["new"]!!.jsonObject["rects"]!!.jsonArray.isNotEmpty(), "the new place is found in the real PDF")
+            val touched = waiting["touches"]!!.jsonArray.single().jsonObject
+            assertEquals("14%" to "4 percentage points", touched["edits"]!!.jsonArray.single().jsonObject.let { it.s("before") to it.s("after") })
+            val before = draft()
+            val done = c.call("acceptCorrection") { put("id", waiting.s("id")); putJsonArray("sentences") { addJsonObject { put("doc", "study-draft"); put("start", touched["start"]!!) } } }
+            assertTrue("by 4 percentage points for at least a week in everyone. [Sample A 2027, p. 3]" in draft())
+            val after = evidence(); assertTrue(after["corrections"]!!.jsonArray.isEmpty())
+            val flags = after["threads"]!!.jsonArray.single().jsonObject["statements"]!!.jsonArray.single().jsonObject["flags"]!!.jsonArray.map { it.jsonObject.s("phrase") }
+            assertEquals(listOf("at least a week", "everyone"), flags, "accepting the number does not settle the interpretation")
+            assertTrue(c.call("history") { put("id", "study-draft") }["versions"]!!.jsonArray.map { it.jsonObject.s("text") }.let { it.any { t -> "14%" in t } && it.any { t -> "4 percentage" in t } })
+            val keeping = c.call("keepWords") { put("id", "study-draft"); put("evidence", "study-cited"); put("phrase", "everyone") }
+            assertTrue(c.call("open") { put("id", "study-draft") }["tags"].toString().contains("folio-kept:"), "kept with the draft"); c.call("takeBack") { put("step", keeping.s("step")) }
+            // Once back, both documents are as they were and the correction waits again.
+            c.call("takeBack") { put("step", done.s("step")) }
+            assertEquals(before, draft()); assertEquals(1, evidence()["corrections"]!!.jsonArray.size)
+            c.refused("takeBack") { put("step", done.s("step")) }
+            // A second reader of the old proposal cannot apply it over newer words.
+            c.call("acceptCorrection") { put("id", waiting.s("id")); putJsonArray("sentences") {} }
+            c.refused("acceptCorrection") { put("id", waiting.s("id")); putJsonArray("sentences") {} }
+            c.refused("changeWords") { put("id", "study-draft"); put("start", 3); put("phrase", "not there"); put("to", "x") }
+        }
+        Store(profile).use { assertTrue(it.conflicts().isEmpty()) }
     }
 
     @Test fun aTagChangedWhileTypingIsNotAConflict() = library { c ->
@@ -287,6 +555,236 @@ class HelperTest {
         } finally { tablet.close() }
     }
 
+    @Test fun pastedTextAndLinksAreCapturedIntoTheInboxWithTheirSourceOnlyWhenGiven() {
+        Client(File(folder(), "library"), Memory()).use { c ->
+            val preview = c.call("captureParts") { put("text", "Spacing helps.\nhttps://example.org/spacing") }
+            assertEquals("Spacing helps.", preview.s("quote")); assertEquals("https://example.org/spacing", preview.s("url"))
+            val saved = c.call("capture") { put("text", "Spacing helps.\nhttps://example.org/spacing"); put("observation", "Try it Friday.") }
+            assertEquals("Inbox", saved.s("project")); assertEquals("Spacing helps.", saved.s("title"))
+            assertTrue(saved.s("text").contains("> Spacing helps.\n\nTry it Friday."))
+            val plain = c.call("capture") { put("text", "No link here") }
+            assertFalse(plain.s("text").contains("Source:"))
+            // Inbox items carry when they arrived, so the Inbox can be grouped by it; filed items do not.
+            val filed = c.call("create") { put("title", "Elsewhere"); put("project", "Writing") }
+            val items = c.call("library")["items"]!!.jsonArray.map { it.jsonObject }
+            assertTrue(items.first { it.s("id") == saved.s("id") }.containsKey("added"))
+            assertFalse(items.first { it.s("id") == filed.s("id") }.containsKey("added"))
+            assertEquals("capture", c.refused("capture") { put("text", "   ") })
+            assertEquals("capture", c.refused("captureParts") { })
+        }
+    }
+
+    @Test fun scannedPagesAreReadOnlyOnRequestAndFoundWithTheirSourceNamed() {
+        val profile = File(folder(), "library")
+        Client(profile, Memory()).use { c ->
+            // A page with no text of its own, as a scan has.
+            val pdf = File(folder(), "scan.pdf")
+            org.apache.pdfbox.pdmodel.PDDocument().use { d -> d.addPage(org.apache.pdfbox.pdmodel.PDPage()); d.save(pdf) }
+            c.call("import") { put("path", pdf.path) }
+            val queued = c.call("readingQueue") { put("recognizer", "vision-3") }["pages"]!!.jsonArray.map { it.jsonObject }
+            assertEquals(listOf(0), queued.map { it["page"]!!.jsonPrimitive.int })
+            assertTrue(File(queued.single().s("pdf")).isFile)
+            c.call("pageReading") { put("hash", queued.single().s("hash")); put("page", 0); put("recognizer", "vision-3"); put("rotation", 90); put("text", "A heading\nInterleaved practice works")
+                putJsonArray("rects") { for (top in listOf(.1, .3)) addJsonObject { put("left", .1); put("top", top); put("right", .9); put("bottom", top + .05) } } }
+            assertEquals(0, c.call("readingQueue") { put("recognizer", "vision-3") }["pages"]!!.jsonArray.size, "a turned page is read once")
+            val withReading = c.call("search") { put("q", "interleaved"); put("recognizer", "vision-3") }["hits"]!!.jsonArray.map { it.jsonObject }
+            assertEquals("machine", withReading.single().s("source"))
+            assertEquals(0.3f, withReading.single()["rects"]!!.jsonArray.single().jsonObject["top"]!!.jsonPrimitive.float, "only the line with the word")
+            assertTrue(c.call("search") { put("q", "interleaved") }["hits"]!!.jsonArray.isEmpty(), "reading off: machine text is not searched")
+            assertTrue(File(profile, "derived/page-readings.db").isFile)
+            c.call("readingsClear")
+            assertEquals(0, c.call("readingsCount")["count"]!!.jsonPrimitive.int)
+        }
+    }
+
+    /** A PDF whose pages hold these lines of text; `firstNumbered` prints page labels from 101 on that page. */
+    private fun paperPdf(file: File, pages: List<String>, firstNumbered: Int? = null) {
+        org.apache.pdfbox.pdmodel.PDDocument().use { d ->
+            val font = org.apache.pdfbox.pdmodel.font.PDType1Font(org.apache.pdfbox.pdmodel.font.Standard14Fonts.FontName.HELVETICA)
+            for (text in pages) {
+                val page = org.apache.pdfbox.pdmodel.PDPage(); d.addPage(page)
+                org.apache.pdfbox.pdmodel.PDPageContentStream(d, page).use { c -> c.beginText(); c.setFont(font, 12f); c.newLineAtOffset(72f, 700f); c.showText(text); c.endText() }
+            }
+            if (firstNumbered != null) d.documentCatalog.pageLabels = org.apache.pdfbox.pdmodel.common.PDPageLabels(d).apply {
+                setLabelItem(0, org.apache.pdfbox.pdmodel.common.PDPageLabelRange().apply { style = org.apache.pdfbox.pdmodel.common.PDPageLabelRange.STYLE_ROMAN_LOWER })
+                setLabelItem(firstNumbered, org.apache.pdfbox.pdmodel.common.PDPageLabelRange().apply { style = org.apache.pdfbox.pdmodel.common.PDPageLabelRange.STYLE_DECIMAL; start = 101 })
+            }
+            d.save(file)
+        }
+    }
+
+    @Test fun versionsAreFoundByDoiAndACitationFollowsTheQuotationToTheRevisedEdition() {
+        Client(File(folder(), "library"), Memory()).use { c ->
+            val quote = "Visits doubled in the hour after sunrise."
+            val first = File(folder(), "original.pdf").also { paperPdf(it, listOf("Methods", quote)) }
+            val second = File(folder(), "revised.pdf").also { paperPdf(it, listOf("Preface", "Methods, revised", quote), firstNumbered = 1) }
+            c.call("import") { put("path", first.path) }; c.call("import") { put("path", second.path) }
+            val papers = c.call("library")["items"]!!.jsonArray.map { it.jsonObject }.filter { it.s("kind") == "PDF" }
+            val original = papers.first { it.s("pages") == "2" }.s("id"); val revised = papers.first { it.s("pages") == "3" }.s("id")
+            assertTrue(c.call("versions") { put("id", original) }["versions"]!!.jsonArray.isEmpty(), "no identifier, no suggestion")
+            c.call("linkVersion") { put("id", original); put("other", revised) }
+            assertEquals("LINKED", c.call("versions") { put("id", original) }["versions"]!!.jsonArray.single().jsonObject.s("kind"))
+            c.call("unlinkVersion") { put("id", original) }
+            assertTrue(c.call("versions") { put("id", original) }["versions"]!!.jsonArray.isEmpty(), "unlinked again")
+            for (id in listOf(original, revised)) { val token = c.call("open") { put("id", id) }.s("token")
+                c.call("edit") { put("id", id); put("token", token); putJsonObject("patch") { putJsonObject("source") { put("doi", "https://doi.org/10.5555/Example.Wren") } } } }
+            val found = c.call("versions") { put("id", original) }["versions"]!!.jsonArray.single().jsonObject
+            assertEquals(revised, found.s("id")); assertEquals("SAME_WORK", found.s("kind"))
+            val passage = c.call("excerpt") { put("id", original); put("page", 1); put("label", "2"); put("quote", quote)
+                putJsonArray("rects") { addJsonObject { put("left", .1); put("top", .1); put("right", .9); put("bottom", .2) } } }.s("excerpt")
+            val draft = c.call("create") { put("kind", "DRAFT"); put("title", "Draft"); put("text", "> $quote\n\n[Wren, p. 2](folio://excerpt/$passage)\n") }.s("id")
+            val listed = c.call("versions") { put("id", original) }["passages"]!!.jsonArray.single().jsonObject
+            assertEquals(draft, listed["citedIn"]!!.jsonArray.single().jsonObject.s("id"))
+            val moved = c.call("reattach") { put("from", original); put("excerpt", passage); put("to", revised) }
+            assertEquals("true", moved.s("moved")); assertEquals("102", moved.s("label"))
+            val text = c.call("open") { put("id", draft) }.s("text")
+            assertTrue("p. 102](folio://excerpt/${moved.s("excerpt")})" in text && passage !in text, text)
+            val reworded = c.call("excerpt") { put("id", original); put("page", 0); put("quote", "A sentence in neither edition at all.")
+                putJsonArray("rects") { addJsonObject { put("left", .1); put("top", .1); put("right", .9); put("bottom", .2) } } }.s("excerpt")
+            assertEquals("false", c.call("reattach") { put("from", original); put("excerpt", reworded); put("to", revised) }.s("moved"))
+        }
+    }
+
+    @Test fun confirmedHandwritingIsWorkedOutTriedAndFollowedBackWithoutAWrite() {
+        Client(File(folder(), "library"), Memory()).use { c ->
+            c.call("season"); val before = c.call("library")["items"].toString()
+            fun sums(vararg tried: Pair<String, String>) = c.call("sums") { put("id", "season-notes"); putJsonObject("trying") { tried.forEach { (k, v) -> put(k, v) } } }["lines"]!!.jsonArray.map { it.jsonObject }.associateBy { it.s("title") }
+            val now = sums(); assertEquals("22.5 kg", now.getValue("need").s("result")); assertEquals("0.25 kg × 90", now.getValue("need").s("filled")); assertEquals("false", now.getValue("need")["moved"].toString()); assertEquals(setOf("need", "daily", "days"), now.keys)
+            now.getValue("daily").let { assertEquals("Sample G 2026" to "0.25", it.s("cite") to it.s("number")); assertNull(it["doubt"]) }
+            val tried = sums("days" to "120"); assertEquals("30 kg" to "22.5 kg", tried.getValue("need").let { it.s("tried") to it.s("result") }); assertEquals("22.5 kg", sums("days" to "a lot").getValue("need").s("tried"))
+            val past = c.call("past") { put("id", "season-notes"); put("line", now.getValue("need").s("id")) }; assertEquals("need = daily × days → 22.5 kg", past.s("words")); assertEquals("confirmed", past["moments"]!!.jsonArray.single().jsonObject.s("turn"))
+            c.call("study"); val draft = c.call("open") { put("id", "study-draft") }.s("text"); assertEquals("written", c.call("past") { put("id", "study-draft"); put("start", draft.length / 2) }["moments"]!!.jsonArray.first().jsonObject.s("turn"))
+            assertEquals("missing", c.refused("past") { put("id", "season-notes"); put("line", "nothing") }); assertTrue(c.call("library")["items"].toString().contains(before.substring(2, 60)))
+        }
+    }
+
+    @Test fun aBackupIsCheckedWithoutChangingTheLibraryAndTheCheckedCopyIsNamed() {
+        Client(File(folder(), "library"), Memory()).use { c ->
+            c.call("create") { put("title", "Kept"); put("text", "Something to keep") }
+            val name = c.call("backup")["items"]!!.jsonArray.first().jsonObject.s("name")
+            val before = c.call("library")["items"]!!.jsonArray.size
+            val r = c.call("checkBackup") { put("name", name) }
+            assertEquals("true", r.s("ok"), r.toString()); assertTrue(r.s("summary").contains("1 document (1 note"), r.s("summary"))
+            assertEquals(before, c.call("library")["items"]!!.jsonArray.size)
+            assertEquals(name, c.call("backups").s("verified"))
+            assertEquals("missing", c.refused("checkBackup") { put("name", "folio-none.folio") })
+        }
+    }
+
+    @Test fun handwritingReadOnThisMacIsFoundAtItsInkStaysOutOfTheLibraryAndYieldsToReviewedText() {
+        val profile = File(folder(), "library"); val source = File(folder(), "ink.folio")
+        fun line(name: String, y: Float, page: Int = 0) = (0 until 4).map { i -> Stroke(id = "$name$i", page = page, order = (y * 10 + i).toLong(),
+            samples = (0..8).map { k -> Sample(80f + i * 50 + k * 4, y + (if (k % 2 == 0) 0f else 18f), k * 8L) }) }
+        Store(folder()).use { s -> s.save(Doc(id = "n", title = "Field notes", pages = 2, strokes = line("a", 100f) + line("b", 300f) + line("c", 200f, 1)))
+            s.save(Doc(id = "gone", title = "Trashed", deleted = true, strokes = line("z", 100f))); source.outputStream().use { s.exportArchive(it) } }
+        fun JsonObject.lines() = this["lines"]!!.jsonArray.map { it.jsonObject }
+        fun JsonObject.hits() = this["hits"]!!.jsonArray.map { it.jsonObject }
+        Client(profile, Memory()).use { c ->
+            c.call("import") { put("path", source.path) }
+            fun queue() = c.call("inkQueue") { put("ink", "v1"); put("limit", 2) }.lines()
+            fun answer(lines: List<JsonObject>, text: (Int) -> String) = c.call("inkReadings") { put("ink", "v1"); putJsonArray("readings") {
+                lines.forEachIndexed { i, l -> addJsonObject { put("key", l.s("key")); put("text", text(i)) } } } }
+            fun find(q: String, on: Boolean = true) = c.call("search") { put("q", q); if (on) put("ink", "v1") }.hits()
+            val before = c.call("open") { put("id", "n") }.s("token")
+            val first = queue(); assertEquals(2, first.size)
+            assertEquals("\u0089PNG", String(Base64.getDecoder().decode(first[0].s("image")).copyOf(4), Charsets.ISO_8859_1))
+            answer(first) { listOf("sunrise counts", "")[it] }
+            val rest = queue(); assertEquals(1, rest.size, "a line read as nothing is not asked again, and reading goes on where it stopped")
+            answer(rest) { "winter feeders" }
+            assertTrue(queue().isEmpty(), "Trash is never read")
+            val hit = find("winter").single()
+            assertEquals("ink", hit.s("source")); assertEquals("1", hit.s("page")); assertEquals("c0", hit.s("stroke"))
+            assertEquals(setOf("c0", "c1", "c2", "c3"), hit["strokes"]!!.jsonArray.map { it.jsonPrimitive.content }.toSet())
+            assertTrue(find("winter", on = false).isEmpty(), "off: not searched")
+            assertEquals(before, c.call("open") { put("id", "n") }.s("token"), "reading makes no revision")
+            // A person's transcript of the same line wins, and opens all the ink it covers.
+            c.call("transcripts") { put("id", "n"); put("text", "winter feeding"); putJsonArray("strokes") { for (i in 0..3) add("c$i") } }
+            val reviewed = find("winter").single()
+            assertFalse(reviewed.s("source", "") == "ink"); assertEquals(4, reviewed["strokes"]!!.jsonArray.size)
+            assertTrue(find("feeders").isEmpty(), "the guess under reviewed ink is gone")
+            assertTrue(queue().isEmpty(), "reviewed ink is not read")
+            val out = File(folder(), "all.folio"); c.call("export") { put("path", out.path); put("kind", "archive") }
+            assertFalse("sunrise" in out.readText(Charsets.ISO_8859_1), "readings are in no archive")
+            c.call("inkClear"); assertTrue(find("sunrise").isEmpty())
+        }
+        // A Mac that stopped half way goes on from the lines it has.
+        Client(profile, Memory()).use { c -> assertEquals(2, c.call("inkQueue") { put("ink", "v1"); put("limit", 9) }.lines().size) }
+    }
+
+    @Test fun copiesAlsoGoToAChosenFolderAfterAPreviewAndAMissingFolderIsReportedNotRecreated() {
+        val drive = File(folder(), "drive").apply { mkdirs(); File(this, "mine.txt").writeText("mine") }
+        val profile = File(folder(), "library")
+        Client(profile, Memory()).use { c ->
+            c.call("create") { put("title", "Kept"); put("text", "Something to keep"); put("localOnly", true) }
+            val plan = c.call("backupPlacePlan") { put("into", drive.path) }
+            assertEquals("1", plan.s("private")); assertTrue(plan.s("bytes").toLong() > 0)
+            assertEquals(listOf("mine.txt"), drive.list()!!.toList(), "the preview wrote nothing there")
+            assertFalse(c.call("backups").containsKey("place"))
+            val place = c.call("backupPlaceSet") { put("into", drive.path) }["place"]!!.jsonObject
+            assertEquals("", place.s("error")); val mine = File(place.s("folder"))
+            assertEquals(1, Backups.list(mine).size)
+            assertTrue(Backups.check(Backups.list(mine).single(), File(folder(), "scratch")).ok)
+            // The drive goes away: the backup itself still works, the problem is named, and no folder is invented.
+            val away = File(drive.parentFile, "away"); assertTrue(drive.renameTo(away))
+            val missing = c.call("backup")["place"]!!.jsonObject
+            assertTrue(missing.s("error").contains("not there"), missing.s("error")); assertFalse(drive.exists())
+            assertTrue(away.renameTo(drive))
+            assertEquals("", c.call("backup")["place"]!!.jsonObject.s("error")); assertTrue(Backups.list(mine).size >= 2)
+            assertFalse(c.call("backupPlaceOff").containsKey("place")); assertTrue(Backups.list(mine).isNotEmpty(), "turning it off deletes nothing")
+            c.refused("backupPlaceSet") { put("into", profile.path) }
+            assertEquals("missing", c.refused("backupPlacePlan") { put("into", File(drive, "none").path) })
+            assertEquals("mine", File(drive, "mine.txt").readText())
+        }
+    }
+
+    @Test fun templatesMakeFreshDocumentsAndTheReviewQueueForgetsWhatWasResolved() {
+        Client(File(folder(), "library"), Memory()).use { c ->
+            val outline = c.call("template") { put("template", "DRAFT_OUTLINE"); put("project", "Writing") }
+            assertEquals("DRAFT", outline.s("kind")); assertEquals("Writing", outline.s("project")); assertTrue(outline.s("text").contains("## Objection"))
+            assertEquals("request", c.refused("template") { put("template", "SCRIPT") })
+            c.call("create") { put("title", "Qs"); put("project", "Writing"); put("text", "- [ ] Recount March\nIs winter different?\n") }
+            val items = c.call("reviewQueue") { put("project", "Writing") }["items"]!!.jsonArray.map { it.jsonObject }
+            assertEquals(setOf("Recount March", "Is winter different?"), items.filter { it.s("kind") == "QUESTION" }.map { it.s("text") }.toSet())
+            val left = c.call("reviewQueue") { put("project", "Writing"); putJsonArray("resolved") { add(items.first().s("key")) } }["items"]!!.jsonArray
+            assertEquals(items.size - 1, left.size)
+        }
+    }
+
+    @Test fun twoDevicesAreListedRenamedAndRevokedOneAtATime() {
+        val profile = File(folder(), "library"); val secrets = Memory()
+        val tabA = Store(folder()); val phoneB = Store(folder())
+        try {
+            Client(profile, secrets).use { c ->
+                fun pair(name: String): folio.transport.Endpoint {
+                    val ready = c.call("invite") { put("address", "127.0.0.1") }
+                    return folio.transport.Peer(folio.transport.Endpoint.parse(ready.s("invitation"))).use { it.pair(name) }
+                }
+                val a = pair("Galaxy Tab S10")
+                // A second device is added beside the first, not instead of it.
+                val b = pair("Pixel 9")
+                val two = c.call("sync")
+                val rows = two["devices"]!!.jsonArray.map { it.jsonObject }
+                assertEquals(listOf("Galaxy Tab S10", "Pixel 9"), rows.map { it.s("name") })
+                assertTrue(rows.none { it.toString().contains(a.credential) || it.toString().contains(b.credential) }, "no credential leaves the helper")
+                c.create("Shared note", "for both")
+                folio.transport.Peer(a).use { it.sync(tabA) }
+                val one = waitFor(c, "A's receipt") { st -> st["devices"]!!.jsonArray.first().jsonObject["pending"]!!.jsonPrimitive.int == 0 }
+                assertTrue(one["devices"]!!.jsonArray.last().jsonObject["pending"]!!.jsonPrimitive.int > 0, "B still owed it")
+                assertNotEquals("SYNCED", one.state(), "not synced while one device is still owed a change")
+                val id = rows.last().s("id")
+                c.call("renameDevice") { put("id", id); put("name", "Lab phone") }
+                assertEquals("Lab phone", c.call("sync")["devices"]!!.jsonArray.last().jsonObject.s("name"))
+                val after = c.call("revokeDevice") { put("id", id) }
+                assertEquals(listOf("Galaxy Tab S10"), after["devices"]!!.jsonArray.map { it.jsonObject.s("name") })
+                assertTrue(after["paired"]!!.jsonPrimitive.boolean)
+                assertFailsWith<Exception> { folio.transport.Peer(b).use { it.sync(phoneB) } }
+                c.create("Later", "only A")
+                folio.transport.Peer(a).use { it.sync(tabA) }
+                assertNotNull(tabA.list().firstOrNull { it.title == "Later" })
+            }
+        } finally { tabA.close(); phoneB.close() }
+    }
+
     @Test fun backupsAreListedWrittenAndRestoredOnlyIntoANewFolder() {
         val home = folder(); val profile = File(home, "library")
         library(profile) { c ->
@@ -335,3 +833,4 @@ class HelperTest {
     }
 }
 private fun JsonObject.s(key: String) = this[key]!!.jsonPrimitive.content
+private fun JsonObject.s(key: String, missing: String) = this[key]?.jsonPrimitive?.content ?: missing

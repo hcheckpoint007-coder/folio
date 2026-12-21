@@ -47,7 +47,7 @@ private class Comparison(val then: Side, val now: Side) {
     val diffs = map.pairs.associateWith { diffPages(then.doc, now.doc, it) }
 }
 
-private fun MainActivity.compareWithNow(current: Doc, heads: List<String>, revision: Revision) = saved {
+internal fun MainActivity.compareWithNow(current: Doc, heads: List<String>, revision: Revision) = saved {
     if (doc !== current) { notice("The note changed. Open History again."); return@saved }
     work({
         Comparison(Side(revision.doc, store.pageIds(revision), "Then"), Side(current, store.pageIds(current), "Now"))

@@ -1,5 +1,7 @@
 package folio.assistant
 
+import folio.research.withoutHeld
+
 import folio.Doc
 import folio.Excerpt
 import java.text.Normalizer
@@ -19,7 +21,7 @@ private fun tokens(value: String) = word.findAll(Normalizer.normalize(value, Nor
 fun sourceChoices(origin: Doc, library: List<Doc>, query: String): List<SourceChoice> {
     if (origin.deleted || origin.localOnly) return emptyList()
     val terms = tokens(query)
-    return library.asSequence().filter {
+    return library.withoutHeld().asSequence().filter {
         !it.deleted && !it.localOnly && it.project == origin.project && it.pdfHash != null
     }.flatMap { d ->
         d.excerpts.asSequence().filter {

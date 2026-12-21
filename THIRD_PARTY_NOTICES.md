@@ -4,7 +4,7 @@ This file covers third-party software that Folio uses. Folio itself is under the
 
 The Android app includes AppAuth for Android, Nimbus JOSE + JWT, AndroidX Browser and Credential Manager under Apache 2.0. Google ID and Play services dependencies declare the Android SDK license. MockWebServer is used only in tests. Provider names and button labels identify their respective services.
 
-Folio uses original UI artwork, a generated test paper and original ink fixtures. It ships no downloaded models, user documents or external app assets. Shell and editor typography use platform fonts. Standard PDF base fonts in the example are named, not embedded.
+Folio uses original UI artwork, a generated test paper and original ink fixtures. The Android app contains the text reading model that is part of Google's ML Kit library. Folio ships no other models, and no user documents or external app assets. Shell and editor typography use platform fonts. Standard PDF base fonts in the example are named, not embedded.
 
 [Runtime dependency inventory](notices/runtime.md) gives the exact coordinates and the published license declaration for every resolved production module on each platform, including dependencies of dependencies. The inventory includes metadata-only modules.
 

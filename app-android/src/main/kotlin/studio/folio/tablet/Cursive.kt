@@ -20,7 +20,7 @@ internal object Cursive {
     val worker = ThreadPoolExecutor(1,1,30,TimeUnit.SECONDS,ArrayBlockingQueue(2)).apply {
         allowCoreThreadTimeOut(true)
     }
-    @Synchronized private fun init(context: Context) {
+    @Synchronized fun init(context: Context) {
         if (!ready) {
             MlKit.initialize(context.applicationContext)
             ready = true

@@ -68,6 +68,7 @@ enum Scope: Hashable, Codable {
             helper.onExit = { [weak self] error in MainActor.assumeIsolated { self?.ended(error) } }
             self.helper = helper
             let hello: Hello = try await helper.call("hello", ["version": .int(Helper.version)], timeout: 120)
+            OutsideAI.decide(); await OutsideAI.tell(helper)
             sync = hello.sync
             adopt(hello.library)
             if sample && items.isEmpty { adopt(try await helper.call("sample") as LibrarySnapshot) }
@@ -220,7 +221,7 @@ extension TextSource { func mirrorText(_ text: String) { replaceText(text) } }
     @ObservationIgnored private(set) var title: String
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var firstEdit: Date?
-    @ObservationIgnored private var working: Task<Bool, Never>?
+    @ObservationIgnored private var working: Task<Outcome, Never>?
     @ObservationIgnored private var revision = 0
     var inUse: Bool { users > 0 }
     var liveText: String { editor?.liveText ?? text }
@@ -264,18 +265,25 @@ extension TextSource { func mirrorText(_ text: String) { replaceText(text) } }
         }
     }
 
+    /// Waits until no save is running. Whoever is woken first takes the finished one off the list. Waiting for it again would
+    /// come straight back without letting anybody else run, and the app would stand still.
+    /// True when the last one it waited for failed.
+    @discardableResult private func free() async -> Bool { var failed = false; while let one = working { failed = await one.value == .failed; if working == one { working = nil } }; return failed }
+    /// How one save ended. Whoever waited for it and whoever began it must hear the same, in whatever order they are woken.
+    private enum Outcome { case saved, newer, failed }
     /// True once the current text is on disk.
     @discardableResult func flush() async -> Bool {
         timer?.cancel()
-        while let working { _ = await working.value }
-        if !dirty { if save != .saved { save = .saved }; firstEdit = nil; removeDraft(); return true }
+        let failed = await free()
+        // The words are on disk, but a change of another kind was just refused. That must stay to be seen.
+        if !dirty { if failed { return true }; if save != .saved { save = .saved }; firstEdit = nil; removeDraft(); return true }
         return await write([:])
     }
 
     /// Saves named fields together with any text still waiting.
     @discardableResult func patch(_ fields: [String: JSON]) async -> Bool {
         timer?.cancel()
-        while let working { _ = await working.value }
+        await free()
         return await write(fields)
     }
 
@@ -285,9 +293,11 @@ extension TextSource { func mirrorText(_ text: String) { replaceText(text) } }
     @ObservationIgnored private(set) var draftKept = true
 
     private func write(_ fields: [String: JSON]) async -> Bool {
-        let task = Task { () -> Bool in
+        // A save that has begun is finished, and the safety copy cleared, even if nobody else holds the library any more.
+        let library = library; defer { withExtendedLifetime(library) {} }
+        let task = Task { () -> Outcome in
             // After a save that was never answered, find out where the note stands before sending another.
-            if unconfirmed != nil, !(await settle()) { return false }
+            if unconfirmed != nil, !(await settle()) { return .failed }
             var again = false
             while true {
                 let started = revision, sentText = liveText, sentTitle = title
@@ -295,13 +305,13 @@ extension TextSource { func mirrorText(_ text: String) { replaceText(text) } }
                 if sentText != document.text { patch["text"] = .string(sentText) }
                 if sentTitle != document.title, fields["title"] == nil { patch["title"] = .string(sentTitle) }
                 if case .string(let t)? = fields["title"] { title = t }
-                if patch.isEmpty { save = .saved; firstEdit = nil; removeDraft(); return revision == started }
+                if patch.isEmpty { save = .saved; firstEdit = nil; removeDraft(); return revision == started ? .saved : .newer }
                 save = .saving; firstEdit = nil
                 do {
                     let saved: NoteDocument = try await library.call("edit", ["id": .string(id), "token": .string(document.token), "patch": .object(patch)], timeout: 30)
                     unconfirmed = nil
                     accept(saved, sentText: sentText, sentTitle: title, typedSince: revision != started)
-                    return revision == started
+                    return revision == started ? .saved : .newer
                 } catch {
                     let known = error as? HelperError
                     // The owner no longer knows the version this editor started from. Ask where the note stands, then try once more.
@@ -309,16 +319,17 @@ extension TextSource { func mirrorText(_ text: String) { replaceText(text) } }
                     // No answer is not a refusal: the change may have been stored.
                     if known == nil || ["timeout", "gone", "decode"].contains(known?.code ?? "") { unconfirmed = (sentText, title) }
                     fail(known?.message ?? error.localizedDescription)
-                    return false
+                    return .failed
                 }
             }
         }
         working = task
-        let done = await task.value
-        working = nil
-        if case .failed = save { return false }
-        if !done && dirty { edited(); return await flush() }
-        return done || !dirty
+        let end = await task.value
+        // Somebody who waited may have begun the next save already. That one stays on the list.
+        if working == task { working = nil }
+        if end == .failed { return false }
+        if end == .newer && dirty { edited(); return await flush() }
+        return end == .saved || !dirty
     }
     private func fail(_ message: String) {
         draftKept = keepDraft()

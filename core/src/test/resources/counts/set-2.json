@@ -1,0 +1,2181 @@
+{
+ "passages": [
+  {
+   "id": "p01",
+   "text": "Of the 90 apprentices at the foundry, 36 held a forklift licence in June 2021. When the same 90 apprentices were checked again in June 2022, 54 held one.",
+   "expect": {
+    "total": 90,
+    "before": 36,
+    "after": 54
+   },
+   "matched": "for",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "plain report, 'the same 90'"
+  },
+  {
+   "id": "p02",
+   "text": "Today 15 of the 52 lock keepers hold the boat master's certificate; ten years ago, 9 of those 52 held it.",
+   "expect": {
+    "total": 52,
+    "before": 9,
+    "after": 15
+   },
+   "matched": "for",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "later count given first"
+  },
+  {
+   "id": "p03",
+   "text": "FINDINGS\nThe 64 bell-ringers in the guild were each asked whether they could ring a full peal. In the 2018 round 19 said yes; in the 2022 round 27 of the same 64 said yes.",
+   "expect": {
+    "total": 64,
+    "before": 19,
+    "after": 27
+   },
+   "matched": "for",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "heading above text, 'each asked'"
+  },
+  {
+   "id": "p04",
+   "text": "Of the 72 trainee chefs, 40 could debone a fish at induction and 55 at graduation. Four trainees left the course and were not tested at graduation.",
+   "expect": {
+    "total": 72,
+    "before": 40,
+    "after": 55
+   },
+   "matched": "silent",
+   "complete": "against",
+   "meaning": "silent",
+   "note": "people lost between counts"
+  },
+  {
+   "id": "p05",
+   "text": "Of the 150 kayakers at the club, 62 were counted as advanced in 2016 under the old grading scheme. In 2021, under a stricter scheme, 49 of the same 150 were counted as advanced.",
+   "expect": {
+    "total": 150,
+    "before": 62,
+    "after": 49
+   },
+   "matched": "for",
+   "complete": "silent",
+   "meaning": "against",
+   "note": "definition changed"
+  },
+  {
+   "id": "p06",
+   "text": "The panel began with 200 listeners. In round one 120 of the 200 tuned in weekly. Before round two the panel was refreshed with new recruits, and 131 of the 200 tuned in weekly.",
+   "expect": {
+    "total": 200,
+    "before": 120,
+    "after": 131
+   },
+   "matched": "against",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "refreshed panel"
+  },
+  {
+   "id": "p07",
+   "text": "Of the 82 midwives, 50 held a current resuscitation certificate in March and 61 in September.",
+   "expect": {
+    "total": 82,
+    "before": 50,
+    "after": 61
+   },
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "no 'same' wording, two months"
+  },
+  {
+   "id": "p08",
+   "text": "Thirty-two of the forty-five wardens lived on site in 1990; twenty-one of those forty-five did in 2010.",
+   "expect": {
+    "total": 45,
+    "before": 32,
+    "after": 21
+   },
+   "matched": "for",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "numbers in words, 'those forty-five'"
+  },
+  {
+   "id": "p09",
+   "text": "Roll call: 28 choristers. In autumn 17 of the 28 could read music; in spring 22 of the 28 could.",
+   "expect": {
+    "total": 28,
+    "before": 17,
+    "after": 22
+   },
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "short notes style"
+  },
+  {
+   "id": "p10",
+   "text": "Out of 1,350 customers enrolled in both months, 410 paid by cheque in August and 275 in September.",
+   "expect": {
+    "total": 1350,
+    "before": 410,
+    "after": 275
+   },
+   "matched": "for",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "'enrolled in both months', thousands separator"
+  },
+  {
+   "id": "p11",
+   "text": "Of 80 warehouse pickers, 25 (31%) wore a wrist scanner in week 1 and 44 (55%) in week 9.",
+   "expect": {
+    "total": 80,
+    "before": 25,
+    "after": 44
+   },
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "percentages in brackets alongside counts"
+  },
+  {
+   "id": "p12",
+   "text": "Of the 18 pilots on the roster, 11 held a night rating in March and 8 in September. Nobody left the roster in between.",
+   "expect": {
+    "total": 18,
+    "before": 11,
+    "after": 8
+   },
+   "matched": "silent",
+   "complete": "for",
+   "meaning": "silent",
+   "note": "nobody left"
+  },
+  {
+   "id": "p13",
+   "text": "In May 7 of the 30 stallholders took card payments; by October 19 of those 30 did.",
+   "expect": {
+    "total": 30,
+    "before": 7,
+    "after": 19
+   },
+   "matched": "for",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "month May as a time"
+  },
+  {
+   "id": "p14",
+   "text": "In round one 66 of the 110 jurors voted to acquit. In the retrial round, 49 of the same 110 jurors voted to acquit.",
+   "expect": {
+    "total": 110,
+    "before": 66,
+    "after": 49
+   },
+   "matched": "for",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "same jurors, second vote"
+  },
+  {
+   "id": "p15",
+   "text": "Among the same 500 inmates, the number on the literacy programme rose from 120 to 205.",
+   "expect": {
+    "total": 500,
+    "before": 120,
+    "after": 205
+   },
+   "matched": "for",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "'rose from .. to', same stated"
+  },
+  {
+   "id": "p16",
+   "text": "The study followed 36 amputees. At entry 20 used a prosthesis daily; at the two-year review 25 did. All 36 attended both visits.",
+   "expect": {
+    "total": 36,
+    "before": 20,
+    "after": 25
+   },
+   "matched": "silent",
+   "complete": "for",
+   "meaning": "silent",
+   "note": "all attended both"
+  },
+  {
+   "id": "p17",
+   "text": "Among the same 240 drivers, 96 were recorded as speeding in the first quarter, when the limit was 50, and 70 in the second quarter, when the limit was 60.",
+   "expect": {
+    "total": 240,
+    "before": 96,
+    "after": 70
+   },
+   "matched": "for",
+   "complete": "silent",
+   "meaning": "against",
+   "note": "threshold changed with the limit"
+  },
+  {
+   "id": "p18",
+   "text": "We've got 25 hikers in the club. Last June 14 of the 25 had finished the ridge route; this June 17 of them have.",
+   "expect": {
+    "total": 25,
+    "before": 14,
+    "after": 17
+   },
+   "matched": "for",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "informal, contraction, 'of them'"
+  },
+  {
+   "id": "p19",
+   "text": "Cohort notes (n=300)\nWave 1: 210 renting.\nWave 2: 188 of the 300 renting.",
+   "expect": {
+    "total": 300,
+    "before": 210,
+    "after": 188
+   },
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "heading with n, wave lines"
+  },
+  {
+   "id": "p20",
+   "text": "Of 44 sheep farmers, 12 kept guard dogs in 2014 and 30 in 2019; 5 of the 44 had retired by 2019.",
+   "expect": {
+    "total": 44,
+    "before": 12,
+    "after": 30
+   },
+   "matched": "silent",
+   "complete": "against",
+   "meaning": "silent",
+   "note": "retirements, not all counted at time two"
+  },
+  {
+   "id": "p21",
+   "text": "Of the 500 pensioners originally enrolled, 330 filed online in year one and 410 in year three.",
+   "expect": {
+    "total": 500,
+    "before": 330,
+    "after": 410
+   },
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "'originally enrolled', year one and three"
+  },
+  {
+   "id": "p22",
+   "text": "Entry list: 40 paddlers on the club books. 26 of the 40 entered the 2022 regatta, and 26 of the same 40 entered in 2023.",
+   "expect": {
+    "total": 40,
+    "before": 26,
+    "after": 26
+   },
+   "matched": "for",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "equal counts, same 40"
+  },
+  {
+   "id": "p23",
+   "text": "Of the 90 divers, 20 held the advanced card in 2015, 35 in 2018 and 50 in 2021.",
+   "expect": null,
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "three dates"
+  },
+  {
+   "id": "p24",
+   "text": "The 30 couriers averaged 14 deliveries a day in May and 19 in October.",
+   "expect": null,
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "averages of deliveries, not people"
+  },
+  {
+   "id": "p25",
+   "text": "The ferry company plans to certify 40 of its 60 deckhands by 2027, up from 25 today.",
+   "expect": null,
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "plan, a target not a result"
+  },
+  {
+   "id": "p26",
+   "text": "Route 7 and Route 12 each stop at 15 villages; bus 40 runs from platform 3 to platform 9.",
+   "expect": null,
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "numbers that label things"
+  },
+  {
+   "id": "p27",
+   "text": "In 2020 the north depot had 30 of 80 drivers on night shifts; in 2024 the south depot had 40 of 90.",
+   "expect": null,
+   "matched": "against",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "two depots, two totals"
+  },
+  {
+   "id": "p28",
+   "text": "Union membership rose from 38% to 47% among the 120 clerks.",
+   "expect": null,
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "percentages only"
+  },
+  {
+   "id": "p29",
+   "text": "Of the 66 climbers, 23 reached the summit on Friday.",
+   "expect": null,
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "only one count"
+  },
+  {
+   "id": "p30",
+   "text": "Between 20 and 25 of the 60 swimmers qualified in 2019, and 30 to 35 in 2022.",
+   "expect": null,
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "ranges, not exact"
+  },
+  {
+   "id": "p31",
+   "text": "Of the 50 pilots, 30 held a night rating in 2018 and 18 held a seaplane rating in 2022.",
+   "expect": null,
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "two different outcomes"
+  },
+  {
+   "id": "p32",
+   "text": "The 40 gymnasts scored an average of 8.2 points in round one and 8.9 in round two.",
+   "expect": null,
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "points, averages"
+  },
+  {
+   "id": "p33",
+   "text": "The 25 choir members were aged 31 on average in 2010 and 44 in 2023.",
+   "expect": null,
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "ages"
+  },
+  {
+   "id": "p34",
+   "text": "The 12 kilns fired 340 pots in March and 410 in April.",
+   "expect": null,
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "objects"
+  },
+  {
+   "id": "p35",
+   "text": "In 2017, 400 of 900 ratepayers objected. A new sample of 900 ratepayers in 2021 found 330 objecting.",
+   "expect": null,
+   "matched": "against",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "fresh sample, different people"
+  },
+  {
+   "id": "p36",
+   "text": "Roughly a third of the 90 ushers worked the 2019 fair and nearly two thirds the 2023 fair.",
+   "expect": null,
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "vague fractions"
+  },
+  {
+   "id": "p37",
+   "text": "The 35 lifeguards made 60 rescues in July and 82 in August.",
+   "expect": null,
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "events, not people"
+  },
+  {
+   "id": "p38",
+   "text": "About 200 of roughly 400 bakers were unionised in 2018, and around 260 in 2022.",
+   "expect": null,
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "rounded counts"
+  },
+  {
+   "id": "p39",
+   "text": "Lot 33 sold for 4,100 pounds; lot 18 for 2,900; both were catalogued in 1987.",
+   "expect": null,
+   "matched": "silent",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "labels and money"
+  },
+  {
+   "id": "p40",
+   "text": "Of 150 residents in Elm Court, 60 had a lift pass in March; of 130 in Birch Court, 70 had one in October.",
+   "expect": null,
+   "matched": "against",
+   "complete": "silent",
+   "meaning": "silent",
+   "note": "two buildings, different people"
+  }
+ ],
+ "claims": [
+  {
+   "id": "c01",
+   "given": {
+    "people": "apprentices",
+    "total": 90,
+    "outcome": "held a forklift licence",
+    "state": true,
+    "before": 36,
+    "after": 54,
+    "first": "in June 2021",
+    "second": "in June 2022"
+   },
+   "record": null,
+   "sentence": "Eighteen more apprentices held a licence in June 2022 than in June 2021.",
+   "truth": "required",
+   "note": "net B-A=18; 37 of 37 histories satisfy it"
+  },
+  {
+   "id": "c02",
+   "given": {
+    "people": "apprentices",
+    "total": 90,
+    "outcome": "held a forklift licence",
+    "state": true,
+    "before": 36,
+    "after": 54,
+    "first": "in June 2021",
+    "second": "in June 2022"
+   },
+   "record": null,
+   "sentence": "At least eighteen apprentices were newly licensed in 2022.",
+   "truth": "required",
+   "note": "started min 18; synonym newly licensed; 37 of 37 histories satisfy it"
+  },
+  {
+   "id": "c03",
+   "given": {
+    "people": "apprentices",
+    "total": 90,
+    "outcome": "held a forklift licence",
+    "state": true,
+    "before": 36,
+    "after": 54,
+    "first": "in June 2021",
+    "second": "in June 2022"
+   },
+   "record": null,
+   "sentence": "Fewer apprentices held a licence in June 2021 than in June 2022.",
+   "truth": "required",
+   "note": "plain comparison of totals; 37 of 37 histories satisfy it"
+  },
+  {
+   "id": "c04",
+   "given": {
+    "people": "apprentices",
+    "total": 90,
+    "outcome": "held a forklift licence",
+    "state": true,
+    "before": 36,
+    "after": 54,
+    "first": "in June 2021",
+    "second": "in June 2022"
+   },
+   "record": null,
+   "sentence": "Between 18 and 54 apprentices gained a licence.",
+   "truth": "required",
+   "note": "range equals full range of started; 37 of 37 histories satisfy it"
+  },
+  {
+   "id": "c05",
+   "given": {
+    "people": "apprentices",
+    "total": 90,
+    "outcome": "held a forklift licence",
+    "state": true,
+    "before": 36,
+    "after": 54,
+    "first": "in June 2021",
+    "second": "in June 2022"
+   },
+   "record": null,
+   "sentence": "Eighteen apprentices gained a licence between the two checks.",
+   "truth": "possible",
+   "note": "started=18 only when x=36; 1 of 37 histories satisfy it"
+  },
+  {
+   "id": "c06",
+   "given": {
+    "people": "apprentices",
+    "total": 90,
+    "outcome": "held a forklift licence",
+    "state": true,
+    "before": 36,
+    "after": 54,
+    "first": "in June 2021",
+    "second": "in June 2022"
+   },
+   "record": null,
+   "sentence": "Not all of the 36 apprentices licensed in 2021 still held a licence in 2022.",
+   "truth": "possible",
+   "note": "not all means stopped>=1; fails at x=36; 36 of 37 histories satisfy it"
+  },
+  {
+   "id": "c07",
+   "given": {
+    "people": "apprentices",
+    "total": 90,
+    "outcome": "held a forklift licence",
+    "state": true,
+    "before": 36,
+    "after": 54,
+    "first": "in June 2021",
+    "second": "in June 2022"
+   },
+   "record": null,
+   "sentence": "It isn't true that nobody lost a licence.",
+   "truth": "possible",
+   "note": "double negative; 36 of 37 histories satisfy it"
+  },
+  {
+   "id": "c08",
+   "given": {
+    "people": "apprentices",
+    "total": 90,
+    "outcome": "held a forklift licence",
+    "state": true,
+    "before": 36,
+    "after": 54,
+    "first": "in June 2021",
+    "second": "in June 2022"
+   },
+   "record": null,
+   "sentence": "A third of the 36 licensed apprentices lost their licence.",
+   "truth": "possible",
+   "note": "subgroup is the 36; a third is 12; 1 of 37 histories satisfy it"
+  },
+  {
+   "id": "c09",
+   "given": {
+    "people": "apprentices",
+    "total": 90,
+    "outcome": "held a forklift licence",
+    "state": true,
+    "before": 36,
+    "after": 54,
+    "first": "in June 2021",
+    "second": "in June 2022"
+   },
+   "record": null,
+   "sentence": "Nobody who held a licence in 2022 had lacked one in 2021.",
+   "truth": "contradicted",
+   "note": "started min 18; 0 of 37 histories satisfy it"
+  },
+  {
+   "id": "c10",
+   "given": {
+    "people": "apprentices",
+    "total": 90,
+    "outcome": "held a forklift licence",
+    "state": true,
+    "before": 36,
+    "after": 54,
+    "first": "in June 2021",
+    "second": "in June 2022"
+   },
+   "record": null,
+   "sentence": "In June 2021, 54 apprentices held a licence.",
+   "truth": "contradicted",
+   "note": "totals with times swapped, clearly a claim about the totals; 0 of 37 histories satisfy it"
+  },
+  {
+   "id": "c11",
+   "given": {
+    "people": "apprentices",
+    "total": 90,
+    "outcome": "held a forklift licence",
+    "state": true,
+    "before": 36,
+    "after": 54,
+    "first": "in June 2021",
+    "second": "in June 2022"
+   },
+   "record": null,
+   "sentence": "Ten of the younger apprentices gained a licence.",
+   "truth": "not testable",
+   "note": "subgroup not given"
+  },
+  {
+   "id": "c12",
+   "given": {
+    "people": "apprentices",
+    "total": 90,
+    "outcome": "held a forklift licence",
+    "state": true,
+    "before": 36,
+    "after": 54,
+    "first": "in June 2021",
+    "second": "in June 2022"
+   },
+   "record": null,
+   "sentence": "Thirty-six apprentices held a licence in June 2021 and 54 in June 2022, which shows the course works.",
+   "truth": "not testable",
+   "note": "totals right but sentence also asserts a cause"
+  },
+  {
+   "id": "c13",
+   "given": {
+    "people": "apprentices",
+    "total": 90,
+    "outcome": "held a forklift licence",
+    "state": true,
+    "before": 36,
+    "after": 54,
+    "first": "in June 2021",
+    "second": "in June 2022"
+   },
+   "record": null,
+   "sentence": "The numbers allow every licensed apprentice to have kept the licence, though not every one need have.",
+   "truth": "careful",
+   "note": "says only what could be so"
+  },
+  {
+   "id": "c14",
+   "given": {
+    "people": "apprentices",
+    "total": 90,
+    "outcome": "held a forklift licence",
+    "state": true,
+    "before": 36,
+    "after": 54,
+    "first": "in June 2021",
+    "second": "in June 2022"
+   },
+   "record": {
+    "quantity": "both",
+    "count": 30
+   },
+   "sentence": "Six apprentices lost their licence.",
+   "truth": "required",
+   "note": "record fixes both=30, so stopped=6; 1 of 1 histories satisfy it"
+  },
+  {
+   "id": "c15",
+   "given": {
+    "people": "apprentices",
+    "total": 90,
+    "outcome": "held a forklift licence",
+    "state": true,
+    "before": 36,
+    "after": 54,
+    "first": "in June 2021",
+    "second": "in June 2022"
+   },
+   "record": {
+    "quantity": "both",
+    "count": 30
+   },
+   "sentence": "Nobody lost a licence.",
+   "truth": "contradicted",
+   "note": "record fixes stopped=6; 0 of 1 histories satisfy it"
+  },
+  {
+   "id": "c16",
+   "given": {
+    "people": "lock keepers",
+    "total": 52,
+    "outcome": "held the boat master's certificate",
+    "state": true,
+    "before": 9,
+    "after": 15,
+    "first": "ten years ago",
+    "second": "today"
+   },
+   "record": null,
+   "sentence": "Six more lock keepers hold the certificate today than a decade ago.",
+   "truth": "required",
+   "note": "net 6; 10 of 10 histories satisfy it"
+  },
+  {
+   "id": "c17",
+   "given": {
+    "people": "lock keepers",
+    "total": 52,
+    "outcome": "held the boat master's certificate",
+    "state": true,
+    "before": 9,
+    "after": 15,
+    "first": "ten years ago",
+    "second": "today"
+   },
+   "record": null,
+   "sentence": "Today 15 of the lock keepers hold the certificate, up from 9.",
+   "truth": "required",
+   "note": "totals restated correctly; 10 of 10 histories satisfy it"
+  },
+  {
+   "id": "c18",
+   "given": {
+    "people": "lock keepers",
+    "total": 52,
+    "outcome": "held the boat master's certificate",
+    "state": true,
+    "before": 9,
+    "after": 15,
+    "first": "ten years ago",
+    "second": "today"
+   },
+   "record": null,
+   "sentence": "Nine lock keepers held the certificate a decade ago and still do.",
+   "truth": "possible",
+   "note": "both=9 only when x=9; 1 of 10 histories satisfy it"
+  },
+  {
+   "id": "c19",
+   "given": {
+    "people": "lock keepers",
+    "total": 52,
+    "outcome": "held the boat master's certificate",
+    "state": true,
+    "before": 9,
+    "after": 15,
+    "first": "ten years ago",
+    "second": "today"
+   },
+   "record": null,
+   "sentence": "A decade ago, fifteen lock keepers held the certificate.",
+   "truth": "contradicted",
+   "note": "totals with times swapped; 0 of 10 histories satisfy it"
+  },
+  {
+   "id": "c20",
+   "given": {
+    "people": "lock keepers",
+    "total": 52,
+    "outcome": "held the boat master's certificate",
+    "state": true,
+    "before": 9,
+    "after": 15,
+    "first": "ten years ago",
+    "second": "today"
+   },
+   "record": null,
+   "sentence": "More than 24 lock keepers changed status.",
+   "truth": "contradicted",
+   "note": "changed max 24; 0 of 10 histories satisfy it"
+  },
+  {
+   "id": "c21",
+   "given": {
+    "people": "lock keepers",
+    "total": 52,
+    "outcome": "held the boat master's certificate",
+    "state": true,
+    "before": 9,
+    "after": 15,
+    "first": "ten years ago",
+    "second": "today"
+   },
+   "record": null,
+   "sentence": "The keepers who lost the certificate did so because the canal authority changed the exam.",
+   "truth": "not testable",
+   "note": "cause"
+  },
+  {
+   "id": "c22",
+   "given": {
+    "people": "lock keepers",
+    "total": 52,
+    "outcome": "held the boat master's certificate",
+    "state": true,
+    "before": 9,
+    "after": 15,
+    "first": "ten years ago",
+    "second": "today"
+   },
+   "record": null,
+   "sentence": "Did anybody lose the certificate?",
+   "truth": "not testable",
+   "note": "question"
+  },
+  {
+   "id": "c23",
+   "given": {
+    "people": "lock keepers",
+    "total": 52,
+    "outcome": "held the boat master's certificate",
+    "state": true,
+    "before": 9,
+    "after": 15,
+    "first": "ten years ago",
+    "second": "today"
+   },
+   "record": null,
+   "sentence": "If the authority hires ten more keepers, 25 will hold the certificate.",
+   "truth": "not testable",
+   "note": "conditional about the future"
+  },
+  {
+   "id": "c24",
+   "given": {
+    "people": "trainee chefs",
+    "total": 72,
+    "outcome": "could debone a fish",
+    "state": true,
+    "before": 40,
+    "after": 55,
+    "first": "at induction",
+    "second": "at graduation"
+   },
+   "record": null,
+   "sentence": "At least 23 trainee chefs could debone a fish at both points.",
+   "truth": "required",
+   "note": "A+B-N=23; 18 of 18 histories satisfy it"
+  },
+  {
+   "id": "c25",
+   "given": {
+    "people": "trainee chefs",
+    "total": 72,
+    "outcome": "could debone a fish",
+    "state": true,
+    "before": 40,
+    "after": 55,
+    "first": "at induction",
+    "second": "at graduation"
+   },
+   "record": null,
+   "sentence": "At most 17 trainees lost the skill.",
+   "truth": "required",
+   "note": "stopped max 17; 18 of 18 histories satisfy it"
+  },
+  {
+   "id": "c26",
+   "given": {
+    "people": "trainee chefs",
+    "total": 72,
+    "outcome": "could debone a fish",
+    "state": true,
+    "before": 40,
+    "after": 55,
+    "first": "at induction",
+    "second": "at graduation"
+   },
+   "record": null,
+   "sentence": "Seventeen trainees lost the skill.",
+   "truth": "possible",
+   "note": "only at x=23; 1 of 18 histories satisfy it"
+  },
+  {
+   "id": "c27",
+   "given": {
+    "people": "trainee chefs",
+    "total": 72,
+    "outcome": "could debone a fish",
+    "state": true,
+    "before": 40,
+    "after": 55,
+    "first": "at induction",
+    "second": "at graduation"
+   },
+   "record": null,
+   "sentence": "No trainee who could debone a fish at induction couldn't at graduation.",
+   "truth": "possible",
+   "note": "contraction plus negation: stopped=0 only at x=40; 1 of 18 histories satisfy it"
+  },
+  {
+   "id": "c28",
+   "given": {
+    "people": "trainee chefs",
+    "total": 72,
+    "outcome": "could debone a fish",
+    "state": true,
+    "before": 40,
+    "after": 55,
+    "first": "at induction",
+    "second": "at graduation"
+   },
+   "record": null,
+   "sentence": "Fewer than 16 trainees newly learned to debone a fish.",
+   "truth": "possible",
+   "note": "started min 15; only at x=40; 1 of 18 histories satisfy it"
+  },
+  {
+   "id": "c29",
+   "given": {
+    "people": "trainee chefs",
+    "total": 72,
+    "outcome": "could debone a fish",
+    "state": true,
+    "before": 40,
+    "after": 55,
+    "first": "at induction",
+    "second": "at graduation"
+   },
+   "record": null,
+   "sentence": "Fewer than 15 trainees newly learned to debone a fish.",
+   "truth": "contradicted",
+   "note": "started min 15; 0 of 18 histories satisfy it"
+  },
+  {
+   "id": "c30",
+   "given": {
+    "people": "trainee chefs",
+    "total": 72,
+    "outcome": "could debone a fish",
+    "state": true,
+    "before": 40,
+    "after": 55,
+    "first": "at induction",
+    "second": "at graduation"
+   },
+   "record": null,
+   "sentence": "It took fifteen lessons for the trainees to get the knack.",
+   "truth": "not testable",
+   "note": "number counts lessons"
+  },
+  {
+   "id": "c31",
+   "given": {
+    "people": "trainee chefs",
+    "total": 72,
+    "outcome": "could debone a fish",
+    "state": true,
+    "before": 40,
+    "after": 55,
+    "first": "at induction",
+    "second": "at graduation"
+   },
+   "record": null,
+   "sentence": "Fifty-five trainees could debone a fish at graduation, a record no other school can match.",
+   "truth": "not testable",
+   "note": "boast"
+  },
+  {
+   "id": "c32",
+   "given": {
+    "people": "stallholders",
+    "total": 30,
+    "outcome": "took card payments",
+    "state": true,
+    "before": 7,
+    "after": 19,
+    "first": "in May",
+    "second": "in October"
+   },
+   "record": null,
+   "sentence": "Not all 30 stallholders took card payments in October.",
+   "truth": "required",
+   "note": "B=19<30; 8 of 8 histories satisfy it"
+  },
+  {
+   "id": "c33",
+   "given": {
+    "people": "stallholders",
+    "total": 30,
+    "outcome": "took card payments",
+    "state": true,
+    "before": 7,
+    "after": 19,
+    "first": "in May",
+    "second": "in October"
+   },
+   "record": null,
+   "sentence": "Nineteen or more stallholders took card payments in October.",
+   "truth": "required",
+   "note": "or more, B=19; 8 of 8 histories satisfy it"
+  },
+  {
+   "id": "c34",
+   "given": {
+    "people": "stallholders",
+    "total": 30,
+    "outcome": "took card payments",
+    "state": true,
+    "before": 7,
+    "after": 19,
+    "first": "in May",
+    "second": "in October"
+   },
+   "record": null,
+   "sentence": "Not every stallholder who took cards in May still took them in October.",
+   "truth": "possible",
+   "note": "fails at x=7; 7 of 8 histories satisfy it"
+  },
+  {
+   "id": "c35",
+   "given": {
+    "people": "stallholders",
+    "total": 30,
+    "outcome": "took card payments",
+    "state": true,
+    "before": 7,
+    "after": 19,
+    "first": "in May",
+    "second": "in October"
+   },
+   "record": null,
+   "sentence": "A fifth of the 30 stallholders stopped taking cards.",
+   "truth": "possible",
+   "note": "a fifth of 30 is 6; 1 of 8 histories satisfy it"
+  },
+  {
+   "id": "c36",
+   "given": {
+    "people": "stallholders",
+    "total": 30,
+    "outcome": "took card payments",
+    "state": true,
+    "before": 7,
+    "after": 19,
+    "first": "in May",
+    "second": "in October"
+   },
+   "record": null,
+   "sentence": "Nineteen stallholders took card payments in May.",
+   "truth": "contradicted",
+   "note": "totals with times swapped; 0 of 8 histories satisfy it"
+  },
+  {
+   "id": "c37",
+   "given": {
+    "people": "stallholders",
+    "total": 30,
+    "outcome": "took card payments",
+    "state": true,
+    "before": 7,
+    "after": 19,
+    "first": "in May",
+    "second": "in October"
+   },
+   "record": null,
+   "sentence": "Twenty or more stallholders took card payments in October.",
+   "truth": "contradicted",
+   "note": "B=19; 0 of 8 histories satisfy it"
+  },
+  {
+   "id": "c38",
+   "given": {
+    "people": "stallholders",
+    "total": 30,
+    "outcome": "took card payments",
+    "state": true,
+    "before": 7,
+    "after": 19,
+    "first": "in May",
+    "second": "in October"
+   },
+   "record": null,
+   "sentence": "Up to seven stallholders may have stopped taking cards.",
+   "truth": "careful",
+   "note": "hedged upper bound"
+  },
+  {
+   "id": "c39",
+   "given": {
+    "people": "stallholders",
+    "total": 30,
+    "outcome": "took card payments",
+    "state": true,
+    "before": 7,
+    "after": 19,
+    "first": "in May",
+    "second": "in October"
+   },
+   "record": null,
+   "sentence": "Stallholders may take cards in the covered hall.",
+   "truth": "not testable",
+   "note": "permission; may is not a month or a hedge on the counts"
+  },
+  {
+   "id": "c40",
+   "given": {
+    "people": "choristers",
+    "total": 28,
+    "outcome": "could read music",
+    "state": true,
+    "before": 17,
+    "after": 22,
+    "first": "in autumn",
+    "second": "in spring"
+   },
+   "record": null,
+   "sentence": "Five more choristers could read music in spring than in autumn.",
+   "truth": "required",
+   "note": "net 5; 7 of 7 histories satisfy it"
+  },
+  {
+   "id": "c41",
+   "given": {
+    "people": "choristers",
+    "total": 28,
+    "outcome": "could read music",
+    "state": true,
+    "before": 17,
+    "after": 22,
+    "first": "in autumn",
+    "second": "in spring"
+   },
+   "record": null,
+   "sentence": "Six or more choristers lost the ability to read music.",
+   "truth": "possible",
+   "note": "stopped max 6, only at x=11; 1 of 7 histories satisfy it"
+  },
+  {
+   "id": "c42",
+   "given": {
+    "people": "choristers",
+    "total": 28,
+    "outcome": "could read music",
+    "state": true,
+    "before": 17,
+    "after": 22,
+    "first": "in autumn",
+    "second": "in spring"
+   },
+   "record": null,
+   "sentence": "A quarter of the choristers began reading music.",
+   "truth": "possible",
+   "note": "a quarter of 28 is 7; 1 of 7 histories satisfy it"
+  },
+  {
+   "id": "c43",
+   "given": {
+    "people": "choristers",
+    "total": 28,
+    "outcome": "could read music",
+    "state": true,
+    "before": 17,
+    "after": 22,
+    "first": "in autumn",
+    "second": "in spring"
+   },
+   "record": null,
+   "sentence": "No chorister who read music in autumn had lost the skill by spring.",
+   "truth": "possible",
+   "note": "stopped=0 only at x=17; 1 of 7 histories satisfy it"
+  },
+  {
+   "id": "c44",
+   "given": {
+    "people": "choristers",
+    "total": 28,
+    "outcome": "could read music",
+    "state": true,
+    "before": 17,
+    "after": 22,
+    "first": "in autumn",
+    "second": "in spring"
+   },
+   "record": null,
+   "sentence": "Perhaps as many as eleven choristers learned to read music over the winter.",
+   "truth": "careful",
+   "note": "hedged upper bound"
+  },
+  {
+   "id": "c45",
+   "given": {
+    "people": "hikers",
+    "total": 25,
+    "outcome": "finished the ridge route",
+    "state": false,
+    "before": 14,
+    "after": 17,
+    "first": "last June",
+    "second": "this June"
+   },
+   "record": null,
+   "sentence": "The share of hikers finishing the route rose by twelve percentage points.",
+   "truth": "required",
+   "note": "3 of 25 is 12 percentage points; 9 of 9 histories satisfy it"
+  },
+  {
+   "id": "c46",
+   "given": {
+    "people": "hikers",
+    "total": 25,
+    "outcome": "finished the ridge route",
+    "state": false,
+    "before": 14,
+    "after": 17,
+    "first": "last June",
+    "second": "this June"
+   },
+   "record": null,
+   "sentence": "Two hikers who finished last June did not finish this June.",
+   "truth": "possible",
+   "note": "stopped=2 at x=12; 1 of 9 histories satisfy it"
+  },
+  {
+   "id": "c47",
+   "given": {
+    "people": "hikers",
+    "total": 25,
+    "outcome": "finished the ridge route",
+    "state": false,
+    "before": 14,
+    "after": 17,
+    "first": "last June",
+    "second": "this June"
+   },
+   "record": null,
+   "sentence": "Every hiker who finished last June finished it this June too.",
+   "truth": "possible",
+   "note": "only at x=14; 1 of 9 histories satisfy it"
+  },
+  {
+   "id": "c48",
+   "given": {
+    "people": "hikers",
+    "total": 25,
+    "outcome": "finished the ridge route",
+    "state": false,
+    "before": 14,
+    "after": 17,
+    "first": "last June",
+    "second": "this June"
+   },
+   "record": null,
+   "sentence": "Seven hikers finished the route for the first time this June.",
+   "truth": "possible",
+   "note": "x=10; 1 of 9 histories satisfy it"
+  },
+  {
+   "id": "c49",
+   "given": {
+    "people": "hikers",
+    "total": 25,
+    "outcome": "finished the ridge route",
+    "state": false,
+    "before": 14,
+    "after": 17,
+    "first": "last June",
+    "second": "this June"
+   },
+   "record": null,
+   "sentence": "The share of hikers finishing the route rose by three percentage points.",
+   "truth": "contradicted",
+   "note": "3 people is 12 points, not 3; 0 of 9 histories satisfy it"
+  },
+  {
+   "id": "c50",
+   "given": {
+    "people": "hikers",
+    "total": 25,
+    "outcome": "finished the ridge route",
+    "state": false,
+    "before": 14,
+    "after": 17,
+    "first": "last June",
+    "second": "this June"
+   },
+   "record": null,
+   "sentence": "It could be that every hiker who finished last June finished again this June.",
+   "truth": "careful",
+   "note": "possibility only"
+  },
+  {
+   "id": "c51",
+   "given": {
+    "people": "hikers",
+    "total": 25,
+    "outcome": "finished the ridge route",
+    "state": false,
+    "before": 14,
+    "after": 17,
+    "first": "last June",
+    "second": "this June"
+   },
+   "record": null,
+   "sentence": "The guide said, \"Every hiker finished the ridge route in both years.\"",
+   "truth": "not testable",
+   "note": "quotation of someone else"
+  },
+  {
+   "id": "c52",
+   "given": {
+    "people": "hikers",
+    "total": 25,
+    "outcome": "finished the ridge route",
+    "state": false,
+    "before": 14,
+    "after": 17,
+    "first": "last June",
+    "second": "this June"
+   },
+   "record": null,
+   "sentence": "The ridge route is 14 kilometres long, and hikers walked it in about six hours.",
+   "truth": "not testable",
+   "note": "number counts kilometres"
+  },
+  {
+   "id": "c53",
+   "given": {
+    "people": "wardens",
+    "total": 45,
+    "outcome": "lived on site",
+    "state": true,
+    "before": 32,
+    "after": 21,
+    "first": "in 1990",
+    "second": "in 2010"
+   },
+   "record": null,
+   "sentence": "Eleven fewer wardens lived on site in 2010 than in 1990.",
+   "truth": "required",
+   "note": "net -11; 14 of 14 histories satisfy it"
+  },
+  {
+   "id": "c54",
+   "given": {
+    "people": "wardens",
+    "total": 45,
+    "outcome": "lived on site",
+    "state": true,
+    "before": 32,
+    "after": 21,
+    "first": "in 1990",
+    "second": "in 2010"
+   },
+   "record": null,
+   "sentence": "Twenty-one wardens resided on site in 2010.",
+   "truth": "required",
+   "note": "synonym resided; totals right; 14 of 14 histories satisfy it"
+  },
+  {
+   "id": "c55",
+   "given": {
+    "people": "wardens",
+    "total": 45,
+    "outcome": "lived on site",
+    "state": true,
+    "before": 32,
+    "after": 21,
+    "first": "in 1990",
+    "second": "in 2010"
+   },
+   "record": null,
+   "sentence": "Nobody moved onto the site after 1990.",
+   "truth": "possible",
+   "note": "started=0 only at x=21; 1 of 14 histories satisfy it"
+  },
+  {
+   "id": "c56",
+   "given": {
+    "people": "wardens",
+    "total": 45,
+    "outcome": "lived on site",
+    "state": true,
+    "before": 32,
+    "after": 21,
+    "first": "in 1990",
+    "second": "in 2010"
+   },
+   "record": null,
+   "sentence": "Thirteen wardens moved onto the site.",
+   "truth": "possible",
+   "note": "only at x=8; 1 of 14 histories satisfy it"
+  },
+  {
+   "id": "c57",
+   "given": {
+    "people": "wardens",
+    "total": 45,
+    "outcome": "lived on site",
+    "state": true,
+    "before": 32,
+    "after": 21,
+    "first": "in 1990",
+    "second": "in 2010"
+   },
+   "record": null,
+   "sentence": "Eleven more wardens lived on site in 2010 than in 1990.",
+   "truth": "contradicted",
+   "note": "order swapped; net is -11; 0 of 14 histories satisfy it"
+  },
+  {
+   "id": "c58",
+   "given": {
+    "people": "wardens",
+    "total": 45,
+    "outcome": "lived on site",
+    "state": true,
+    "before": 32,
+    "after": 21,
+    "first": "in 1990",
+    "second": "in 2010"
+   },
+   "record": null,
+   "sentence": "Twenty-one wardens lived on site in 1990 and thirty-two in 2010.",
+   "truth": "contradicted",
+   "note": "totals with times swapped; 0 of 14 histories satisfy it"
+  },
+  {
+   "id": "c59",
+   "given": {
+    "people": "wardens",
+    "total": 45,
+    "outcome": "lived on site",
+    "state": true,
+    "before": 32,
+    "after": 21,
+    "first": "in 1990",
+    "second": "in 2010"
+   },
+   "record": null,
+   "sentence": "As few as eleven wardens may have left the site, or as many as twenty-four.",
+   "truth": "careful",
+   "note": "hedged statement of the exact range"
+  },
+  {
+   "id": "c60",
+   "given": {
+    "people": "wardens",
+    "total": 45,
+    "outcome": "lived on site",
+    "state": true,
+    "before": 32,
+    "after": 21,
+    "first": "in 1990",
+    "second": "in 2010"
+   },
+   "record": null,
+   "sentence": "Twenty-one rangers lived on site in 2010.",
+   "truth": "not testable",
+   "note": "a different group of people than wardens"
+  },
+  {
+   "id": "c61",
+   "given": {
+    "people": "wardens",
+    "total": 45,
+    "outcome": "lived on site",
+    "state": true,
+    "before": 32,
+    "after": 21,
+    "first": "in 1990",
+    "second": "in 2010"
+   },
+   "record": {
+    "quantity": "both",
+    "count": 11
+   },
+   "sentence": "Ten wardens moved onto the site.",
+   "truth": "required",
+   "note": "record fixes both=11, so started=10; 1 of 1 histories satisfy it"
+  },
+  {
+   "id": "c62",
+   "given": {
+    "people": "pickers",
+    "total": 80,
+    "outcome": "wore a wrist scanner",
+    "state": true,
+    "before": 25,
+    "after": 44,
+    "first": "in week 1",
+    "second": "in week 9"
+   },
+   "record": null,
+   "sentence": "Nineteen more pickers wore a scanner in week 9 than in week 1.",
+   "truth": "required",
+   "note": "net 19; 26 of 26 histories satisfy it"
+  },
+  {
+   "id": "c63",
+   "given": {
+    "people": "pickers",
+    "total": 80,
+    "outcome": "wore a wrist scanner",
+    "state": true,
+    "before": 25,
+    "after": 44,
+    "first": "in week 1",
+    "second": "in week 9"
+   },
+   "record": null,
+   "sentence": "Nobody wore a scanner in both weeks.",
+   "truth": "possible",
+   "note": "only x=0; 1 of 26 histories satisfy it"
+  },
+  {
+   "id": "c64",
+   "given": {
+    "people": "pickers",
+    "total": 80,
+    "outcome": "wore a wrist scanner",
+    "state": true,
+    "before": 25,
+    "after": 44,
+    "first": "in week 1",
+    "second": "in week 9"
+   },
+   "record": null,
+   "sentence": "Thirty-six pickers wore no scanner in either week.",
+   "truth": "possible",
+   "note": "only x=25; 1 of 26 histories satisfy it"
+  },
+  {
+   "id": "c65",
+   "given": {
+    "people": "pickers",
+    "total": 80,
+    "outcome": "wore a wrist scanner",
+    "state": true,
+    "before": 25,
+    "after": 44,
+    "first": "in week 1",
+    "second": "in week 9"
+   },
+   "record": null,
+   "sentence": "More than 69 pickers changed whether they wore a scanner.",
+   "truth": "contradicted",
+   "note": "changed max 69; 0 of 26 histories satisfy it"
+  },
+  {
+   "id": "c66",
+   "given": {
+    "people": "pickers",
+    "total": 80,
+    "outcome": "wore a wrist scanner",
+    "state": true,
+    "before": 25,
+    "after": 44,
+    "first": "in week 1",
+    "second": "in week 9"
+   },
+   "record": null,
+   "sentence": "It could be that none of the 25 first-week wearers dropped the scanner.",
+   "truth": "careful",
+   "note": "possibility only"
+  },
+  {
+   "id": "c67",
+   "given": {
+    "people": "pickers",
+    "total": 80,
+    "outcome": "wore a wrist scanner",
+    "state": true,
+    "before": 25,
+    "after": 44,
+    "first": "in week 1",
+    "second": "in week 9"
+   },
+   "record": null,
+   "sentence": "Pickers wore their scanners for six hours a day on average.",
+   "truth": "not testable",
+   "note": "number counts hours, an average"
+  },
+  {
+   "id": "c68",
+   "given": {
+    "people": "paddlers",
+    "total": 40,
+    "outcome": "entered the regatta",
+    "state": false,
+    "before": 26,
+    "after": 26,
+    "first": "in 2022",
+    "second": "in 2023"
+   },
+   "record": null,
+   "sentence": "As many paddlers entered in 2023 as in 2022.",
+   "truth": "required",
+   "note": "A=B; 15 of 15 histories satisfy it"
+  },
+  {
+   "id": "c69",
+   "given": {
+    "people": "paddlers",
+    "total": 40,
+    "outcome": "entered the regatta",
+    "state": false,
+    "before": 26,
+    "after": 26,
+    "first": "in 2022",
+    "second": "in 2023"
+   },
+   "record": null,
+   "sentence": "The paddlers who entered only in 2023 were as many as those who entered only in 2022.",
+   "truth": "required",
+   "note": "started=stopped always when A=B; 15 of 15 histories satisfy it"
+  },
+  {
+   "id": "c70",
+   "given": {
+    "people": "paddlers",
+    "total": 40,
+    "outcome": "entered the regatta",
+    "state": false,
+    "before": 26,
+    "after": 26,
+    "first": "in 2022",
+    "second": "in 2023"
+   },
+   "record": null,
+   "sentence": "No paddler entered in 2023 without having entered in 2022.",
+   "truth": "possible",
+   "note": "only x=26; 1 of 15 histories satisfy it"
+  },
+  {
+   "id": "c71",
+   "given": {
+    "people": "paddlers",
+    "total": 40,
+    "outcome": "entered the regatta",
+    "state": false,
+    "before": 26,
+    "after": 26,
+    "first": "in 2022",
+    "second": "in 2023"
+   },
+   "record": null,
+   "sentence": "Fourteen paddlers entered both years.",
+   "truth": "possible",
+   "note": "x range 12..26; 1 of 15 histories satisfy it"
+  },
+  {
+   "id": "c72",
+   "given": {
+    "people": "paddlers",
+    "total": 40,
+    "outcome": "entered the regatta",
+    "state": false,
+    "before": 26,
+    "after": 26,
+    "first": "in 2022",
+    "second": "in 2023"
+   },
+   "record": null,
+   "sentence": "Over 28 paddlers entered one regatta but not the other.",
+   "truth": "contradicted",
+   "note": "changed max 28; 0 of 15 histories satisfy it"
+  },
+  {
+   "id": "c73",
+   "given": {
+    "people": "paddlers",
+    "total": 40,
+    "outcome": "entered the regatta",
+    "state": false,
+    "before": 26,
+    "after": 26,
+    "first": "in 2022",
+    "second": "in 2023"
+   },
+   "record": null,
+   "sentence": "Possibly none of the paddlers who entered in 2022 skipped 2023.",
+   "truth": "careful",
+   "note": "possibility only"
+  },
+  {
+   "id": "c74",
+   "given": {
+    "people": "paddlers",
+    "total": 40,
+    "outcome": "entered the regatta",
+    "state": false,
+    "before": 26,
+    "after": 26,
+    "first": "in 2022",
+    "second": "in 2023"
+   },
+   "record": null,
+   "sentence": "Fifty paddlers will enter the 2024 regatta.",
+   "truth": "not testable",
+   "note": "future"
+  },
+  {
+   "id": "c75",
+   "given": {
+    "people": "lecturers",
+    "total": 24,
+    "outcome": "taught online",
+    "state": true,
+    "before": 3,
+    "after": 21,
+    "first": "in 2019",
+    "second": "in 2023"
+   },
+   "record": null,
+   "sentence": "Seven times as many lecturers taught online in 2023 as in 2019.",
+   "truth": "required",
+   "note": "21=7*3; 4 of 4 histories satisfy it"
+  },
+  {
+   "id": "c76",
+   "given": {
+    "people": "lecturers",
+    "total": 24,
+    "outcome": "taught online",
+    "state": true,
+    "before": 3,
+    "after": 21,
+    "first": "in 2019",
+    "second": "in 2023"
+   },
+   "record": null,
+   "sentence": "No lecturer who taught online in 2019 gave it up.",
+   "truth": "possible",
+   "note": "only x=3; 1 of 4 histories satisfy it"
+  },
+  {
+   "id": "c77",
+   "given": {
+    "people": "lecturers",
+    "total": 24,
+    "outcome": "taught online",
+    "state": true,
+    "before": 3,
+    "after": 21,
+    "first": "in 2019",
+    "second": "in 2023"
+   },
+   "record": null,
+   "sentence": "Every lecturer taught online in at least one of the two years.",
+   "truth": "possible",
+   "note": "neither=x; only x=0; 1 of 4 histories satisfy it"
+  },
+  {
+   "id": "c78",
+   "given": {
+    "people": "lecturers",
+    "total": 24,
+    "outcome": "taught online",
+    "state": true,
+    "before": 3,
+    "after": 21,
+    "first": "in 2019",
+    "second": "in 2023"
+   },
+   "record": null,
+   "sentence": "Three lecturers taught online both in 2019 and in 2023.",
+   "truth": "possible",
+   "note": "only x=3; 1 of 4 histories satisfy it"
+  },
+  {
+   "id": "c79",
+   "given": {
+    "people": "lecturers",
+    "total": 24,
+    "outcome": "taught online",
+    "state": true,
+    "before": 3,
+    "after": 21,
+    "first": "in 2019",
+    "second": "in 2023"
+   },
+   "record": null,
+   "sentence": "At most three lecturers may have given up online teaching.",
+   "truth": "careful",
+   "note": "hedged upper bound"
+  },
+  {
+   "id": "c80",
+   "given": {
+    "people": "lecturers",
+    "total": 24,
+    "outcome": "taught online",
+    "state": true,
+    "before": 3,
+    "after": 21,
+    "first": "in 2019",
+    "second": "in 2023"
+   },
+   "record": null,
+   "sentence": "Lecturers who taught online in 2023 were 47 years old on average.",
+   "truth": "not testable",
+   "note": "number counts years of age"
+  }
+ ],
+ "records": [
+  {
+   "id": "r01",
+   "given": {
+    "people": "apprentices",
+    "total": 90,
+    "outcome": "held a forklift licence",
+    "state": true,
+    "before": 36,
+    "after": 54,
+    "first": "in June 2021",
+    "second": "in June 2022"
+   },
+   "text": "Of the 90 apprentices, 30 held a licence in both June 2021 and June 2022.",
+   "expect": {
+    "quantity": "both",
+    "count": 30
+   },
+   "note": "both"
+  },
+  {
+   "id": "r02",
+   "given": {
+    "people": "apprentices",
+    "total": 90,
+    "outcome": "held a forklift licence",
+    "state": true,
+    "before": 36,
+    "after": 54,
+    "first": "in June 2021",
+    "second": "in June 2022"
+   },
+   "text": "Six of the apprentices who were licensed in 2021 had lost the licence by 2022.",
+   "expect": {
+    "quantity": "stopped",
+    "count": 6
+   },
+   "note": "stopped, 'lost'"
+  },
+  {
+   "id": "r03",
+   "given": {
+    "people": "lock keepers",
+    "total": 52,
+    "outcome": "held the boat master's certificate",
+    "state": true,
+    "before": 9,
+    "after": 15,
+    "first": "ten years ago",
+    "second": "today"
+   },
+   "text": "Eleven lock keepers who lacked the certificate ten years ago hold it today.",
+   "expect": {
+    "quantity": "started",
+    "count": 11
+   },
+   "note": "started described by lacking"
+  },
+  {
+   "id": "r04",
+   "given": {
+    "people": "trainee chefs",
+    "total": 72,
+    "outcome": "could debone a fish",
+    "state": true,
+    "before": 40,
+    "after": 55,
+    "first": "at induction",
+    "second": "at graduation"
+   },
+   "text": "Four of the 72 trainees couldn't debone a fish at either point.",
+   "expect": {
+    "quantity": "neither",
+    "count": 4
+   },
+   "note": "neither with contraction"
+  },
+  {
+   "id": "r05",
+   "given": {
+    "people": "stallholders",
+    "total": 30,
+    "outcome": "took card payments",
+    "state": true,
+    "before": 7,
+    "after": 19,
+    "first": "in May",
+    "second": "in October"
+   },
+   "text": "Five stallholders took cards in May and still did in October.",
+   "expect": {
+    "quantity": "both",
+    "count": 5
+   },
+   "note": "both, 'still did'"
+  },
+  {
+   "id": "r06",
+   "given": {
+    "people": "choristers",
+    "total": 28,
+    "outcome": "could read music",
+    "state": true,
+    "before": 17,
+    "after": 22,
+    "first": "in autumn",
+    "second": "in spring"
+   },
+   "text": "Eight choristers learned to read music between autumn and spring.",
+   "expect": {
+    "quantity": "started",
+    "count": 8
+   },
+   "note": "started"
+  },
+  {
+   "id": "r07",
+   "given": {
+    "people": "hikers",
+    "total": 25,
+    "outcome": "finished the ridge route",
+    "state": false,
+    "before": 14,
+    "after": 17,
+    "first": "last June",
+    "second": "this June"
+   },
+   "text": "Three of the 25 hikers finished the ridge route neither last June nor this June.",
+   "expect": {
+    "quantity": "neither",
+    "count": 3
+   },
+   "note": "neither, nor"
+  },
+  {
+   "id": "r08",
+   "given": {
+    "people": "wardens",
+    "total": 45,
+    "outcome": "lived on site",
+    "state": true,
+    "before": 32,
+    "after": 21,
+    "first": "in 1990",
+    "second": "in 2010"
+   },
+   "text": "Twenty wardens who had lived on site in 1990 had moved off by 2010.",
+   "expect": {
+    "quantity": "stopped",
+    "count": 20
+   },
+   "note": "stopped"
+  },
+  {
+   "id": "r09",
+   "given": {
+    "people": "pickers",
+    "total": 80,
+    "outcome": "wore a wrist scanner",
+    "state": true,
+    "before": 25,
+    "after": 44,
+    "first": "in week 1",
+    "second": "in week 9"
+   },
+   "text": "Twelve of the 80 pickers wore a scanner in both week 1 and week 9.",
+   "expect": {
+    "quantity": "both",
+    "count": 12
+   },
+   "note": "both"
+  },
+  {
+   "id": "r10",
+   "given": {
+    "people": "paddlers",
+    "total": 40,
+    "outcome": "entered the regatta",
+    "state": false,
+    "before": 26,
+    "after": 26,
+    "first": "in 2022",
+    "second": "in 2023"
+   },
+   "text": "Twenty of the paddlers entered in both years.",
+   "expect": {
+    "quantity": "both",
+    "count": 20
+   },
+   "note": "both, 'in both years'"
+  },
+  {
+   "id": "r11",
+   "given": {
+    "people": "lecturers",
+    "total": 24,
+    "outcome": "taught online",
+    "state": true,
+    "before": 3,
+    "after": 21,
+    "first": "in 2019",
+    "second": "in 2023"
+   },
+   "text": "Nineteen lecturers began teaching online after 2019.",
+   "expect": {
+    "quantity": "started",
+    "count": 19
+   },
+   "note": "started"
+  },
+  {
+   "id": "r12",
+   "given": {
+    "people": "apprentices",
+    "total": 90,
+    "outcome": "held a forklift licence",
+    "state": true,
+    "before": 36,
+    "after": 54,
+    "first": "in June 2021",
+    "second": "in June 2022"
+   },
+   "text": "Thirty of the 90 apprentices held no licence at either check.",
+   "expect": {
+    "quantity": "neither",
+    "count": 30
+   },
+   "note": "neither, 'held no'"
+  },
+  {
+   "id": "r13",
+   "given": {
+    "people": "apprentices",
+    "total": 90,
+    "outcome": "held a forklift licence",
+    "state": true,
+    "before": 36,
+    "after": 54,
+    "first": "in June 2021",
+    "second": "in June 2022"
+   },
+   "text": "The college intends 30 apprentices to hold a licence in both years next time.",
+   "expect": null,
+   "note": "a plan"
+  },
+  {
+   "id": "r14",
+   "given": {
+    "people": "stallholders",
+    "total": 30,
+    "outcome": "took card payments",
+    "state": true,
+    "before": 7,
+    "after": 19,
+    "first": "in May",
+    "second": "in October"
+   },
+   "text": "About a dozen stallholders stopped taking cards.",
+   "expect": null,
+   "note": "rounded"
+  },
+  {
+   "id": "r15",
+   "given": {
+    "people": "lecturers",
+    "total": 24,
+    "outcome": "taught online",
+    "state": true,
+    "before": 3,
+    "after": 21,
+    "first": "in 2019",
+    "second": "in 2023"
+   },
+   "text": "Of the 120 lecturers in the neighbouring faculty, 10 taught online in both years.",
+   "expect": null,
+   "note": "other group size"
+  },
+  {
+   "id": "r16",
+   "given": {
+    "people": "hikers",
+    "total": 25,
+    "outcome": "finished the ridge route",
+    "state": false,
+    "before": 14,
+    "after": 17,
+    "first": "last June",
+    "second": "this June"
+   },
+   "text": "Thirty percent of the hikers finished the route both years.",
+   "expect": null,
+   "note": "share in percent"
+  },
+  {
+   "id": "r17",
+   "given": {
+    "people": "pickers",
+    "total": 80,
+    "outcome": "wore a wrist scanner",
+    "state": true,
+    "before": 25,
+    "after": 44,
+    "first": "in week 1",
+    "second": "in week 9"
+   },
+   "text": "Twelve pickers might have worn a scanner in both weeks.",
+   "expect": null,
+   "note": "hedged"
+  },
+  {
+   "id": "r18",
+   "given": {
+    "people": "wardens",
+    "total": 45,
+    "outcome": "lived on site",
+    "state": true,
+    "before": 32,
+    "after": 21,
+    "first": "in 1990",
+    "second": "in 2010"
+   },
+   "text": "Is it true that nine wardens never lived on site?",
+   "expect": null,
+   "note": "a question"
+  },
+  {
+   "id": "r19",
+   "given": {
+    "people": "lock keepers",
+    "total": 52,
+    "outcome": "held the boat master's certificate",
+    "state": true,
+    "before": 9,
+    "after": 15,
+    "first": "ten years ago",
+    "second": "today"
+   },
+   "text": "Between four and ten keepers lost the certificate.",
+   "expect": null,
+   "note": "a range"
+  },
+  {
+   "id": "r20",
+   "given": {
+    "people": "hikers",
+    "total": 25,
+    "outcome": "finished the ridge route",
+    "state": false,
+    "before": 14,
+    "after": 17,
+    "first": "last June",
+    "second": "this June"
+   },
+   "text": "The 25 hikers walked 14 kilometres on the ridge route.",
+   "expect": null,
+   "note": "number counts kilometres"
+  }
+ ]
+}

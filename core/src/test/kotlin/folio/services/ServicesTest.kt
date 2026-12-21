@@ -57,7 +57,7 @@ class ServicesTest {
         val grant = assertNotNull(p.exchange(second))
         assertNull(p.exchange(second))
         assertTrue(p.authorized(grant))
-        assertEquals(grant, stored)
+        assertTrue(Pairing({}, stored).authorized(grant), "the saved record still authorizes the device")
         p.revoke()
         assertFalse(p.authorized(grant))
         assertNull(stored)
@@ -196,5 +196,19 @@ class ServicesTest {
             assertFailsWith<AssistantError> { Assistant.parse(provider,sequenceOf("data: {broken")) {} }
         }
         for (code in listOf(401,404,429,500)) assertFailsWith<AssistantError> { Assistant.checkStatus(code) }
+    }
+
+    @Test fun oneAccountSendsTheSelectionAndReadsTheAnswerToItsEnd() {
+        val body = folio.assistant.Assistant.payload(folio.assistant.Request(selection = "Visits doubled", question = "Summarize", provider = folio.assistant.Provider.ROUTER, model = "openrouter/free", png = "QUJD")).toString()
+        assertTrue("\"model\":\"openrouter/free\"" in body && "Visits doubled" in body && "data:image/png;base64,QUJD" in body && "max_tokens" in body)
+        fun read(vararg lines: String): Pair<String, folio.assistant.Usage> { val out = StringBuilder(); val u = folio.assistant.Assistant.parse(folio.assistant.Provider.ROUTER, lines.asSequence()) { out.append(it) }; return out.toString() to u }
+        val (text, usage) = read(": OPENROUTER PROCESSING", """data: {"choices":[{"delta":{"role":"assistant","content":null},"finish_reason":null}]}""",
+            """data: {"choices":[{"delta":{"content":"Twice as many"},"finish_reason":null}]}""", """data: {"choices":[{"delta":{"content":""},"finish_reason":"stop"}]}""",
+            """data: {"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3}}""", "data: [DONE]")
+        assertEquals("Twice as many", text); assertEquals(folio.assistant.Usage(7, 3), usage)
+        for (bad in listOf("""data: {"choices":[{"delta":{"content":"half"},"finish_reason":"length"}]}""", """data: {"choices":[{"delta":{"content":"half"}}]}""", """data: {"error":{"code":502}}"""))
+            assertFailsWith<folio.assistant.AssistantError> { read(bad, "data: [DONE]") }
+        val models = folio.assistant.Assistant.routed("""{"data":[{"id":"openai/a"},{"id":"maker/paint","architecture":{"output_modalities":["image"]}},{"id":"tiny/b:free"},{"id":"openrouter/free"},{"id":"anthropic/c"}]}""")
+        assertEquals(listOf("openrouter/free", "anthropic/c", "openai/a", "tiny/b:free"), models)
     }
 }

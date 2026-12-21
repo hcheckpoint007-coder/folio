@@ -5,7 +5,7 @@ home, profile = sys.argv[1:3]
 # "lib/x.jar", so it is checked against the jars beside it wherever the app is put, and never against this build folder.
 home, profile = os.path.abspath(home), os.path.abspath(profile)
 jars = sorted((os.path.join("lib", n) for n in os.listdir(os.path.join(home, "lib")) if n.endswith(".jar")), key=lambda p: p.encode())
-flags = ["-XX:+DisplayVMOutputToStderr", "-Xlog:disable", "-Xlog:all=warning:stderr", "-XX:+UseSerialGC", "-Xms32m", "-Xmx1400m", "-XX:TieredStopAtLevel=1", "-Djava.awt.headless=true", "-Dapple.awt.UIElement=true"]
+flags = ["-XX:+DisplayVMOutputToStderr", "-Xlog:disable", "-Xlog:all=warning:stderr", "-XX:+UseSerialGC", "-Xms32m", "-Xmx1400m", "-XX:TieredStopAtLevel=1", "-Djava.awt.headless=true", "-Dapple.awt.UIElement=true", "-Djna.nosys=false"]
 p = subprocess.Popen([os.path.join(home, "runtime/bin/java"), *flags, "-XX:ArchiveClassesAtExit=folio.jsa", "-cp", ":".join(jars),
     "studio.folio.desktop.HelperKt", "--profile", profile], stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=home)
 def read():

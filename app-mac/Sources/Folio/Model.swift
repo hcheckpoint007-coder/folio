@@ -8,7 +8,9 @@ enum NoteKind: String, Codable { case note = "NOTE", draft = "DRAFT", pdf = "PDF
 enum Tag {
     static let queue = "reading-queue", memory = "project-memory", generated = "generated", archived = "folio-archived"
     static let reserved: Set<String> = [queue, memory, generated, archived]
-    static func shown(_ tags: [String]) -> [String] { tags.filter { !reserved.contains($0) && !$0.hasPrefix("ocr-page-") } }
+    static func shown(_ tags: [String]) -> [String] { tags.filter { !reserved.contains($0) && !internalTag($0) } }
+    /// Tags Folio keeps for itself: reviewed page text and links between versions of a paper.
+    static func internalTag(_ t: String) -> Bool { t.hasPrefix("folio-") || t.hasPrefix("ocr-page-") || t.hasPrefix("folio-version:") || t.hasPrefix("folio-kept:") || t.hasPrefix("folio-sum:") }
 }
 
 /// One row of the library. Everything a list needs, without the document.
@@ -16,6 +18,10 @@ struct NoteItem: Decodable, Identifiable, Hashable {
     let id: String
     var title: String, kind: NoteKind, project: String, notebook: String, tags: [String]
     var pinned: Bool, deleted: Bool, localOnly: Bool
+    /// When an Inbox item arrived; the Inbox is grouped by it. Absent elsewhere.
+    var added: Double? = nil
+    /// Its first page shows something a prediction still holds back.
+    var covered: Bool? = nil
     var stamp: Double, pages: Int, strokes: Int, excerpts: Int
     var snippet: String, author: String, year: String
     var date: Date { Date(timeIntervalSince1970: stamp / 1000) }
@@ -67,7 +73,12 @@ struct NoteDocument: Decodable, Identifiable {
 }
 
 struct SearchHits: Decodable { let hits: [Hit]
-    struct Hit: Decodable, Equatable { let id, title, snippet: String; let page: Int?; let kind: NoteKind; let project: String }
+    struct Hit: Decodable, Equatable { let id, title, snippet: String; let page: Int?; let kind: NoteKind; let project: String
+        /// For a PDF page: "embedded" (the file's own text), "reviewed" (a transcript the person saved) "machine" (read by this Mac) or "ink" (handwriting read by this Mac).
+        var source: String? = nil
+        var stroke: String? = nil, strokes: [String]? = nil, rects: [PageRect]? = nil
+        var destination: Destination? { page.map { Destination(id: id, title: title, kind: kind, page: $0, excerpt: nil, stroke: stroke, strokes: strokes, rects: rects) } }
+        var shownSnippet: String { source == "machine" ? "Read by this Mac: " + snippet : source == "reviewed" ? "Reviewed text: " + snippet : source == "ink" ? "Handwriting read by this Mac: " + snippet : snippet } }
 }
 struct Version: Decodable, Identifiable { let revision: String; let stamp: Double; let device, title, snippet, text: String; let words, strokes: Int; let trashed: Bool
     var id: String { revision }
@@ -85,12 +96,13 @@ struct Links: Decodable {
     struct Answer: Decodable, Identifiable { let id, title, uri: String }
     let out: [Out], back: [Back], answers: [Answer]
 }
-struct Destination: Decodable { let id, title: String; let kind: NoteKind; let page: Int?; let excerpt, stroke: String? }
+struct Destination: Decodable { let id, title: String; let kind: NoteKind; let page: Int?; let excerpt, stroke: String?
+    /// All the ink a search found, and where a scanned page holds the words. Shown briefly, never saved.
+    var strokes: [String]? = nil, rects: [PageRect]? = nil }
 struct Anchor: Decodable { let quote, context: String; let rects: [PageRect] }
 struct Matches: Decodable { struct Match: Decodable { let page: Int; let rects: [PageRect] }; let matches: [Match] }
 struct TextAnswer: Decodable { let text: String; let missing: Int? }
 struct Choices: Decodable { struct Choice: Decodable, Identifiable { let excerpt, title, label, quote: String; let score: Int; var id: String { excerpt } }; let items: [Choice] }
-struct AssistantAnswer: Decodable { let text: String; let citations: [String]; let input, output: Int?; let editable: Bool }
 /// The tablet link as the library process reports it. Times are milliseconds since 1970, 0 for never. Fields after
 /// `addresses` are absent from an older library process.
 struct SyncStatus: Decodable, Equatable {
@@ -100,6 +112,9 @@ struct SyncStatus: Decodable, Equatable {
     var confirmed: Double? = nil, received: Double? = nil
     var watching: Bool? = nil, paused: Bool? = nil
     var upgradeBackup: String? = nil
+    /// One row per paired device: a label, its own receipt and backlog. Never a credential.
+    var devices: [Device]? = nil
+    struct Device: Decodable, Equatable, Identifiable { var id: String; var name: String; var since: Double?; var pending: Int; var confirmed: Double? }
 
     enum Link: String { case off = "OFF", saved = "SAVED", waiting = "WAITING", syncing = "SYNCING", synced = "SYNCED", conflict = "CONFLICT", paused = "PAUSED", denied = "DENIED" }
     var link: Link { state.flatMap(Link.init(rawValue:)) ?? (paired ? .waiting : .off) }
@@ -175,3 +190,6 @@ extension NSColor {
         return NSColor(hue: c.hueComponent, saturation: c.saturationComponent * 0.67, brightness: max(0.88, c.brightnessComponent), alpha: c.alphaComponent)
     }
 }
+
+extension NoteDocument { /// A note whose words are a board.
+    var isBoard: Bool { tags.contains("folio-space") } }

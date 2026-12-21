@@ -10,6 +10,9 @@ fun publicSetting(name: String, fallback: String = "") =
     }
 val callbackHost = publicSetting("folio.chatgpt.host", "unconfigured.invalid")
 require(callbackHost.matches(Regex("[a-z0-9-]+(\\.[a-z0-9-]+)+")))
+// Where reports about generated answers go. Empty until there is someone who receives them.
+val reportUrl = providers.gradleProperty("folio.report.url").getOrElse("")
+require(reportUrl.isEmpty() || reportUrl.matches(Regex("https://[A-Za-z0-9./_-]+"))) { "folio.report.url must be an https address" }
 // A trial installs beside Folio with its own empty library. It cannot open existing notes,
 // and pairing is off so nothing can reach them through the Mac either.
 val trial = providers.gradleProperty("folio.trial").getOrElse("false").toBooleanStrict()
@@ -25,17 +28,22 @@ android {
     compileSdk = 36
     buildFeatures.buildConfig = true
 
+    // The same sentences are read on the device, whose regular expressions are not the desktop's.
+    sourceSets["androidTest"].assets.srcDir("../core/src/test/resources/counts")
     defaultConfig {
         applicationId = "studio.folio.tablet"
         minSdk = 29
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.8.2"
+        versionCode = 35
+        versionName = "3.5.0"
         if (trial) applicationIdSuffix = ".trial"
         manifestPlaceholders["appName"] = if (trial) "Folio Trial" else "Folio"
         manifestPlaceholders["chatHost"] = callbackHost
         manifestPlaceholders["chatEnabled"] = (!trial && callbackHost != "unconfigured.invalid").toString()
         buildConfigField("boolean", "TRIAL", trial.toString())
+        // A build for a store: it offers generated answers only together with a working way to report them.
+        buildConfigField("boolean", "STORE", providers.gradleProperty("folio.store").getOrElse("false").toBooleanStrict().toString())
+        buildConfigField("String", "REPORT_URL", "\"$reportUrl\"")
         buildConfigField("String", "CHAT_HOST", "\"$callbackHost\"")
         buildConfigField("String", "CHAT_CLIENT", "\"${publicSetting("folio.chatgpt.client")}\"")
         buildConfigField("boolean", "CHAT_PLAN", publicSetting("folio.chatgpt.plan", "false").toBooleanStrict().toString())
@@ -43,6 +51,8 @@ android {
         buildConfigField("String", "GEMINI_PROJECT", "\"${publicSetting("folio.google.project")}\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+    // The page reading model comes once per processor type. Tablets and phones are ARM; debug builds keep the rest for emulators.
+    buildTypes { getByName("release") { ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") } } }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -56,6 +66,8 @@ kotlin {
 dependencies {
     implementation(project(":core"))
     implementation("com.google.mlkit:digital-ink-recognition:19.0.0")
+    // Reads scanned pages. The model is inside the app: nothing is downloaded and pages stay on the tablet.
+    implementation("com.google.mlkit:text-recognition:16.0.1")
     // Keep the model downloader on the same HTTP stack as the Mac.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("androidx.browser:browser:1.9.0")
@@ -70,13 +82,13 @@ dependencies {
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     implementation("com.google.zxing:core:3.5.3")
     implementation("androidx.core:core:1.17.0")
-    // Keep the Ink modules at one version. InkPage calls two authoring members that 1.0.0 marks
-    // as internal (requestHandoff, handoffDebounceTimeMs): run InkSettleTest before changing it.
-    implementation("androidx.ink:ink-authoring:1.0.0")
-    implementation("androidx.ink:ink-brush:1.0.0")
-    implementation("androidx.ink:ink-geometry:1.0.0")
-    implementation("androidx.ink:ink-strokes:1.0.0")
-    implementation("androidx.ink:ink-rendering:1.0.0")
+    // Keep the Ink modules at one version. 1.0.0 can crash when a page is left right after writing, so this
+    // is an alpha until 1.1 is stable. Run the pen test classes on a device before changing it.
+    implementation("androidx.ink:ink-authoring:1.1.0-alpha14")
+    implementation("androidx.ink:ink-brush:1.1.0-alpha14")
+    implementation("androidx.ink:ink-geometry:1.1.0-alpha14")
+    implementation("androidx.ink:ink-strokes:1.1.0-alpha14")
+    implementation("androidx.ink:ink-rendering:1.1.0-alpha14")
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
 }

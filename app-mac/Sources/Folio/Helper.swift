@@ -40,7 +40,7 @@ final class Helper: @unchecked Sendable {
     static let version = 1
     private struct Request: Encodable { let v = Helper.version; let id: Int; let op: String; let p: JSON }
     private struct Envelope: Decodable { let id: Int?; let ok: Bool?; let code: String?; let error: String?; let event: String?; let part: Part? }
-    struct Part: Decodable { let text: String? }
+    struct Part: Decodable { let text: String?; var answer: AnswerDoc?; var says: String? }
     private struct Result<T: Decodable>: Decodable { let r: T }
     private final class Waiting { let finish: (Swift.Result<Data, HelperError>) -> Void; let part: ((Part) -> Void)?
         init(finish: @escaping (Swift.Result<Data, HelperError>) -> Void, part: ((Part) -> Void)?) { self.finish = finish; self.part = part } }
@@ -80,7 +80,8 @@ final class Helper: @unchecked Sendable {
             throw HelperError(code: "missing", message: "This copy of Folio is incomplete. Download it again.")
         }
         var flags = ["-XX:+DisplayVMOutputToStderr", "-Xlog:disable", "-Xlog:all=warning:stderr", "-XX:+UseSerialGC", "-Xms32m", "-Xmx1400m", "-XX:TieredStopAtLevel=1", "-Xshare:auto",
-                     "-Djava.awt.headless=true", "-Dapple.awt.UIElement=true"]
+                     // JNA would otherwise unpack its library into a temporary folder, which the App Sandbox does not let it load.
+                     "-Djava.awt.headless=true", "-Dapple.awt.UIElement=true", "-Djna.nosys=false"]
         // A fixed order and names relative to the library folder, which the process runs in. The class archive made
         // when the app was packaged records the same names, so the runtime checks it against these very jars: it is
         // used wherever the app is put, and is ignored, never trusted, if a jar beside it is not the one it was made from.

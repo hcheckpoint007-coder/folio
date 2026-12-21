@@ -2,13 +2,14 @@ import SwiftUI
 import PDFKit
 
 @MainActor @Observable final class InspectorModel {
-    enum Tab: String, CaseIterable { case info, contents, research, assistant
-        var symbol: String { switch self { case .info: "info.circle"; case .contents: "list.bullet.indent"; case .research: "link"; case .assistant: "sparkles" } }
-        var name: String { switch self { case .info: "Info"; case .contents: "Contents"; case .research: "Links and Sources"; case .assistant: "Ask" } }
+    enum Tab: String, CaseIterable { case info, contents, research, evidence, assistant
+        var symbol: String { switch self { case .info: "info.circle"; case .contents: "list.bullet.indent"; case .research: "link"; case .evidence: "scalemass"; case .assistant: "text.quote" } }
+        var name: String { switch self { case .info: "Info"; case .contents: "Contents"; case .research: "Links and Sources"; case .evidence: "Evidence"; case .assistant: "Ask" } }
     }
     struct Place: Identifiable, Equatable { let id: Int; let title: String; let level: Int; let offset: Int?; let page: Int? }
     let library: Library
-    @ObservationIgnored weak var workspace: WorkspaceController?
+    @ObservationIgnored weak var workspace: WorkspaceController? { didSet { evidence.workspace = workspace } }
+    let evidence = EvidenceModel()
     let assistant: AssistantModel
     var tab = Tab.info { didSet { refresh() } }
     private(set) var session: NoteSession?
@@ -53,6 +54,7 @@ import PDFKit
                 guard await s.flush() else { return }
                 do { let l: Links = try await library.call("links", ["id": .string(s.id)]); if !Task.isCancelled { links = l; linksProblem = nil } }
                 catch { if !Task.isCancelled, (error as? HelperError)?.code != "cancelled" { linksProblem = (error as? HelperError)?.message ?? "The links in this note could not be read." } }
+            case .evidence: guard await s.flush() else { return }; await evidence.load(s.id)
             case .assistant: break
             }
         }
@@ -71,6 +73,7 @@ struct InspectorView: View {
                 case .info: InfoPanel(model: model, session: s).id(s.id)
                 case .contents: ContentsPanel(model: model, session: s)
                 case .research: ResearchPanel(model: model, session: s)
+                case .evidence: EvidencePanel(model: model, session: s).id(s.id)
                 case .assistant: AssistantPanel(model: model.assistant)
                 }
             } else { ContentUnavailableView("No Note Selected", systemImage: model.tab.symbol).frame(maxHeight: .infinity) }
@@ -129,7 +132,7 @@ private struct InfoPanel: View {
     private func set(_ f: [String: JSON]) { Task { await session.patch(f) } }
     private func saveText() {
         let mine = tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !Tag.reserved.contains($0) }
-        set(["notebook": .string(notebook.trimmingCharacters(in: .whitespaces)), "tags": JSON(mine + d.tags.filter { Tag.reserved.contains($0) || $0.hasPrefix("ocr-page-") })])
+        set(["notebook": .string(notebook.trimmingCharacters(in: .whitespaces)), "tags": JSON(mine + d.tags.filter { Tag.reserved.contains($0) || Tag.internalTag($0) })])
     }
     private func saveSource() { if source != d.source { set(["source": source.json]) } }
     /// Short enough for one line: the time for today and yesterday, the day for anything older.
@@ -182,6 +185,7 @@ private struct ResearchPanel: View {
     var body: some View {
         let d = session.document
         List {
+            if d.kind == .pdf { VersionsSection(model: model, session: session) }
             if !d.passages.isEmpty { Section("Passages") { ForEach(d.passages.sorted { ($0.page, $0.rects.first?.top ?? 0) < ($1.page, $1.rects.first?.top ?? 0) }) { p in PassageRow(p: p, source: nil, quoteAction: { model.workspace?.quote(p.id) }) { open(p) } } } }
             if let l = model.links {
                 if !l.out.isEmpty { Section("Links in This Note") { ForEach(l.out) { o in
@@ -217,7 +221,7 @@ struct PassageRow: View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 5) {
-                    Image(systemName: p.role == "Conflict" ? "xmark.circle" : p.role == "Question" ? "questionmark.circle" : "checkmark.circle").foregroundStyle(p.role == "Conflict" ? .orange : .secondary)
+                    Image(systemName: p.role == "Conflict" ? "xmark.circle" : p.role == "Question" ? "questionmark.circle" : "checkmark.circle").foregroundStyle(p.role == "Conflict" ? .folioWarning : .secondary)
                     Text(p.resolved ? p.role : "Needs reattaching").fontWeight(.medium); Spacer(); Text("p. \(p.label)").foregroundStyle(.secondary)
                 }.font(.caption)
                 Text(p.quote.isEmpty ? "Image region" : p.quote.replacingOccurrences(of: "\n", with: " ")).lineLimit(4)

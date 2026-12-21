@@ -1,10 +1,19 @@
 <manifest xmlns:tools="http://schemas.android.com/tools" xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Only while a sign-in waits for the browser: Android would otherwise stop Folio before the answer comes. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Voice notes only: asked for when one is opened, and used while it listens. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <queries>
+        <intent><action android:name="android.speech.RecognitionService" /></intent>
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
         <intent><action android:name="android.support.customtabs.action.CustomTabsService"/></intent>
     </queries>
-    <application android:allowBackup="false" android:dataExtractionRules="@xml/backups" android:fullBackupContent="false"
+    <application
+        android:supportsRtl="true" android:allowBackup="false" android:dataExtractionRules="@xml/backups" android:fullBackupContent="false"
         android:usesCleartextTraffic="false" android:icon="@drawable/icon" android:label="${appName}"
         android:theme="@style/Theme.Folio" android:resizeableActivity="true">
         <!-- Initialize recognition only on a deliberate cursive action. -->
@@ -12,6 +21,7 @@
             android:authorities="${applicationId}.mlkitinitprovider" tools:node="remove" />
         <!-- Only accept this app's exact verified HTTPS callback. -->
         <activity android:name="net.openid.appauth.RedirectUriReceiverActivity" tools:node="remove" />
+        <service android:name=".SignInService" android:exported="false" android:foregroundServiceType="dataSync" />
         <activity android:name=".IdentityActivity" android:exported="false"
             android:launchMode="singleTask" android:excludeFromRecents="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|density|uiMode" />
@@ -31,6 +41,10 @@
         <activity android:name=".PenCheckActivity" android:exported="false"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|density|uiMode"
             android:windowSoftInputMode="adjustResize" />
+        <!-- Learn Folio: the real editor on a practice notebook of its own, never paired, synced or connected. -->
+        <activity android:name=".PracticeActivity" android:exported="false" android:label="Learn Folio" android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|density|uiMode"
+            android:windowSoftInputMode="adjustResize" />
         <activity android:name=".MainActivity" android:exported="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|density|uiMode"
             android:windowSoftInputMode="adjustResize" android:launchMode="singleTop">
@@ -42,6 +56,17 @@
                 <action android:name="android.intent.action.SEND"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:mimeType="application/pdf"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/plain"/>
+                <data android:mimeType="image/png"/>
+                <data android:mimeType="image/jpeg"/>
+                <data android:mimeType="image/webp"/>
+                <data android:mimeType="image/heic"/>
+                <data android:mimeType="image/heif"/>
+                <data android:mimeType="image/gif"/>
             </intent-filter>
         </activity>
     </application>

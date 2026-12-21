@@ -77,13 +77,14 @@ final class CardItem: NSCollectionViewItem {
     private func paint() {
         view.effectiveAppearance.performAsCurrentDrawingAppearance {
             card.layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
-            card.layer?.borderColor = (isSelected || highlightState == .forSelection ? NSColor.controlAccentColor : NSColor.separatorColor).cgColor; card.layer?.borderWidth = isSelected ? 2.5 : 1
+            card.layer?.borderColor = (isSelected || highlightState == .forSelection ? NSColor.folioAccent : NSColor.separatorColor).cgColor; card.layer?.borderWidth = isSelected ? 2.5 : 1
         }
-        name.textColor = isSelected ? .controlAccentColor : .labelColor
+        name.textColor = isSelected ? NSColor.folioAccent : .labelColor
     }
     func show(_ n: NoteItem, library: Library) {
         name.stringValue = n.shownTitle; date.stringValue = Recency.stamp(n.date); view.setAccessibilityLabel(n.shownTitle); paint()
         guard n.kind == .pdf || n.strokes > 0 else { text.stringValue = NoteCell.clean(n.snippet); return }
+        if n.covered == true { text.stringValue = "Held back until you open it"; return }
         let dark = view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua, key = "\(n.id) \(n.stamp) \(dark)" as NSString
         if let image = Self.cache.object(forKey: key) { picture.image = image; return }
         text.stringValue = NoteCell.clean(n.snippet)

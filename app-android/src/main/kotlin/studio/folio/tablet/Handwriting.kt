@@ -105,7 +105,9 @@ internal object Handwriting {
         val middle = (top + bottom) / 2
     }
 
-    fun suggest(ink: List<Stroke>): Suggestion {
+    /** [digits] says only numbers can stand here, so a 0 is never taken for an O nor a 5 for an S. */
+    fun suggest(ink: List<Stroke>, digits: Boolean = false): Suggestion {
+        val known = if (digits) letters.filter { it.first.isDigit() } else letters
         val marks = ink.filter { it.tool != Tool.HIGHLIGHTER && it.samples.isNotEmpty() }
         if (marks.isEmpty() || marks.size > 512 || marks.sumOf { it.samples.size.toLong() } > 100_000)
             return Suggestion("", 0)
@@ -143,7 +145,7 @@ internal object Handwriting {
                         continue
                     }
                     val input = contour(glyph.map { it.line })
-                    val scores = letters.map { (name, field) -> name to field.difference(input) }.sortedBy { it.second }
+                    val scores = known.map { (name, field) -> name to field.difference(input) }.sortedBy { it.second }
                     val (letter, best) = scores.first()
                     if (best > 1.4f || scores.first { it.first != letter }.second - best < .22f) uncertain++
                     append(if (best > 2.5f) '?' else letter)

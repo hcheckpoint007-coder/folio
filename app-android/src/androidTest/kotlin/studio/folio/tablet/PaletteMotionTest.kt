@@ -48,9 +48,11 @@ class PaletteMotionTest {
         }
     }
 
+    /** Until nothing moves any more, however long that takes here, and not for a time that was guessed. */
     private fun settle() {
-        SystemClock.sleep(450)
-        ins.waitForIdleSync()
+        val end = SystemClock.uptimeMillis() + 8000; var still = 0
+        while (still < 3 && SystemClock.uptimeMillis() < end) { SystemClock.sleep(30); ins.waitForIdleSync(); var rest = false; act { rest = !Motion.moving && (shelf as? Palette)?.settled != false }; still = if (rest) still + 1 else 0 }
+        assertTrue("It never came to rest", still >= 3)
     }
 
     private fun position(x: Float = .5f, y: Float = .5f, target: DeskFixtureActivity.() -> View): XY {
@@ -183,8 +185,7 @@ class PaletteMotionTest {
     }
 
     @Test fun markupOffBlocksInkWithoutMinimizing() = launch {
-        val button = position { bar.findViewWithTag<View>("markup") }
-        drag(button)
+        act { setMarkup(false) }
         act {
             assertFalse(markupOn)
             assertTrue(sheet.readOnly)
@@ -195,7 +196,8 @@ class PaletteMotionTest {
             assertTrue(doc.strokes.isEmpty())
             assertFalse(collapsed)
         }
-        drag(button)
+        act { setMarkup(true) }
+        settle()
         act {
             assertTrue(markupOn && shelf!!.isShown)
             assertFalse(sheet.readOnly)
@@ -278,13 +280,10 @@ class PaletteMotionTest {
             val first = steps.first().first
             val last = steps.last().second
             val span = last.millis - first.millis
-            assertTrue("$name took $span ms", span in 200..520)
-            // Each edge closes on its destination without stepping back.
-            for (i in 0..3) {
-                val path = listOf(first.place[i]) + steps.map { it.second.place[i] }
-                val whole = path.last() - path.first()
-                for ((a, b) in path.zipWithNext()) assertTrue("$name reversed on edge $i", (b - a) * whole >= 0)
-            }
+            assertTrue("$name took $span ms", span in 200..1150)
+            // The tray closes around the pen and opens again. On the way it is never a large round shape: no thicker than at either end.
+            val thick = maxOf(minOf(first.place[2] - first.place[0], first.place[3] - first.place[1]), minOf(last.place[2] - last.place[0], last.place[3] - last.place[1]))
+            for ((_, at) in steps) { val thin = minOf(at.place[2] - at.place[0], at.place[3] - at.place[1]); assertTrue("$name was $thin thick, not $thick", thin <= thick * 1.32f + 3) }
             act {
                 assertEquals(before, listOf(doc, sheet, sheet.visibleBox(), settings.preset, settings.mode))
                 assertTrue((shelf as Palette).settled)
@@ -292,8 +291,36 @@ class PaletteMotionTest {
         }
     }
 
+    /** The pen in use is the one thing that stays itself. It goes straight to its new place, and no control is ever there twice. */
+    @Test fun thePenGoesStraightAndNothingIsThereTwice() = launch {
+        settle()
+        for ((name, step) in journeys) {
+            val path = ArrayList<Pair<Double, Double>>(); var twice = ""; lateinit var look: android.view.ViewTreeObserver.OnPreDrawListener
+            act { look = android.view.ViewTreeObserver.OnPreDrawListener { (shelf as? Palette)?.let { bar -> path += bar.pen; val seen = (0 until bar.childCount).map(bar::getChildAt).filter { it.alpha > .3f && it.contentDescription != null }.groupBy { it.contentDescription.toString() }.filter { it.value.size > 1 }; if (seen.isNotEmpty()) twice = seen.keys.first() }; true }; window.decorView.viewTreeObserver.addOnPreDrawListener(look) }
+            act(step); settle(); act { window.decorView.viewTreeObserver.removeOnPreDrawListener(look) }; assertEquals("$name showed a control twice", "", twice)
+            for (get in listOf<(Pair<Double, Double>) -> Double>({ it.first }, { it.second })) { val way = path.map(get); val whole = way.last() - way.first(); val give = kotlin.math.abs(whole) * .025 + 1.5; var far = 0.0; for (x in way) { val d = if (whole >= 0) x - way.first() else way.first() - x; assertTrue("$name: the pen stepped back ${far - d}", d >= far - give); far = maxOf(far, d) } }
+        }
+    }
+    /** Taken hold of halfway it is under the finger from where it is. It used to finish its move first. */
+    @Test fun aMovingToolbarIsTakenFromWhereItIs() = launch {
+        settle(); lateinit var before: Pair<Double, Double>; lateinit var after: Pair<Double, Double>; var home = 0.0 to 0.0; val taken = java.util.concurrent.CountDownLatch(1)
+        // In the frame in which the pen is truly on its way, on a slow computer too.
+        act { val start = (shelf as Palette).pen; lateinit var look: android.view.ViewTreeObserver.OnPreDrawListener; look = android.view.ViewTreeObserver.OnPreDrawListener { val bar = shelf as Palette; if (taken.count > 0 && !bar.settled && kotlin.math.hypot(bar.pen.first - start.first, bar.pen.second - start.second) > 40) { window.decorView.viewTreeObserver.removeOnPreDrawListener(look); before = bar.pen; val g = bar.findViewWithTag<View>("grip") ?: bar; val t = SystemClock.uptimeMillis(); val p = IntArray(2); g.getLocationOnScreen(p)
+            // Real screen coordinates, as a finger has them. No time passes in between, so any other change of place is a jump.
+            fun send(a: Int, dx: Float) { val e = MotionEvent.obtain(t, SystemClock.uptimeMillis(), a, p[0] + 10f + dx, p[1] + 10f, 0); e.offsetLocation(-p[0].toFloat(), -p[1].toFloat()); g.dispatchTouchEvent(e); e.recycle() }
+            send(MotionEvent.ACTION_DOWN, 0f); send(MotionEvent.ACTION_MOVE, 60f); val held = bar.pen; assertEquals("It jumped when it was taken", before.first, held.first, .5); assertEquals(before.second, held.second, .5); send(MotionEvent.ACTION_MOVE, 85f); after = bar.pen; send(MotionEvent.ACTION_CANCEL, 85f); taken.countDown() }; true }; window.decorView.viewTreeObserver.addOnPreDrawListener(look); setDock("left") }
+        assertTrue(taken.await(5, java.util.concurrent.TimeUnit.SECONDS)); assertEquals("It follows the finger", 25.0, after.first - before.first, 1.0); settle(); act { home = (shelf as Palette).pen; assertTrue(collapsed || shelf!!.height > shelf!!.width) }; assertTrue(home.first < before.first)
+    }
+    /** Turned round, it goes on a little the way it went before it comes back. Its speed is never thrown away. */
+    @Test fun turnedRoundItKeepsItsSpeed() = launch {
+        settle(); var wide = 0.0; act { wide = shelf!!.width.toDouble() }; val path = ArrayList<Double>(); var turn = -1; lateinit var look: android.view.ViewTreeObserver.OnPreDrawListener
+        act { look = android.view.ViewTreeObserver.OnPreDrawListener { (shelf as? Palette)?.let { bar -> path += bar.drawn.width().toDouble(); if (turn < 0 && path.size > 2 && path.last() < path.first() * .7) { turn = path.size - 1; window.decorView.post { minimize(false) } } }; true }; window.decorView.viewTreeObserver.addOnPreDrawListener(look); minimize(true) }
+        settle(); act { window.decorView.viewTreeObserver.removeOnPreDrawListener(look) }; assertTrue("it was turned", turn > 0 && turn + 2 < path.size); assertTrue("the next frame goes on closing: ${path.subList(turn - 1, turn + 3)}", path[turn + 1] < path[turn] + .01); assertEquals(wide, path.last(), 2.0)
+    }
+
     @Test fun anInterruptedTransitionContinuesFromWhereItIs() = launch {
         settle()
+        var home = emptyList<Int>(); act { home = shelf!!.let { listOf(it.left, it.top, it.right, it.bottom) } }
         val seen = watch {
             act { minimize(true) }
             SystemClock.sleep(90)
@@ -304,7 +331,7 @@ class PaletteMotionTest {
         assertTrue("turned back after ${steps.size} moves", steps.size >= 6 && whole > 0)
         act { assertFalse(collapsed); assertTrue(shelf!!.width > shelf!!.height) }
         // It must not jump to the circle first, nor end away from where it began.
-        assertEquals(seen.first().place, seen.last().place)
+        assertEquals(home, seen.last().place.toList())
         var circle = 0
         act { circle = shelf!!.height / 2 }
         assertTrue(seen.minOf { it.right - it.left } > circle)
@@ -338,7 +365,7 @@ class PaletteMotionTest {
         for ((from, to) in listOf("left" to XY(.5f, .9f), "right" to XY(.5f, .9f), "bottom" to XY(.04f, .5f))) {
             act { setDock(from) }
             settle()
-            // A compact rail folds its swatches behind the current-ink chip. Pull whichever is there.
+            // The agreed shelf has its inks behind the one in use. Pull whichever is there.
             val swatch = control(ink("color2"))
             drag(swatch, position(to.x, to.y) { panel })
             act {
@@ -348,18 +375,18 @@ class PaletteMotionTest {
                 assertTrue(doc.strokes.isEmpty())
             }
         }
-        // Sliding along the rail returns it home and chooses nothing.
-        drag(control(ink("color0")), control("Undo"))
+        // From the ink along the rail it is pulled home again and chooses nothing.
+        drag(control(ink("color0")), control("eraser"))
         act {
             assertEquals("left", prefs.getString(dockKey(), null))
             assertEquals(before, settings.preset.hashCode())
-            assertNull("sliding opened no popover", inspector)
+            assertNull("sliding opened no popover", inspector); assertNull(quickInks)
         }
         if (ink("color2") == "colors") {
             drag(control("colors"))
-            await("color popover") { inspector?.isShowing == true }
-            drag(position { inspector!!.contentView.findViewWithTag<View>("color2") })
-            act { assertNull("a choice closes the popover", inspector) }
+            await("the quick inks") { quickInks?.open == true }; settle()
+            drag(position { quickInks!!.findViewWithTag<View>("color2") })
+            act { assertNull("a choice closes them", quickInks) }
         } else drag(control("color2"))
         act { assertNotEquals(before, settings.preset.hashCode()) }
     }
@@ -372,7 +399,7 @@ class PaletteMotionTest {
 
     @Test fun everyToolIsDrawnWhileItFadesIn() = launch {
         settle()
-        val tools = listOf("favorite0", "favorite3", "favorite2", "eraser", Mode.LASSO, Mode.RULER, "favorite1")
+        val tools = listOf<Any>("favorite0", "favorite2", "eraser", "favorite1")
         for (dock in listOf("bottom", "left", "right")) {
             act { setDock(dock); minimize(true) }
             settle()
@@ -406,25 +433,31 @@ class PaletteMotionTest {
         act { setDock("left"); minimize(true) }
         settle()
         var tapped = 0
-        act { minimize(false) }
-        repeat(60) {
-            act {
-                val bar = shelf as Palette
-                val hidden = (0 until bar.childCount).map(bar::getChildAt).firstOrNull {
+        // The moment is a few frames long, so it is looked for on every frame the toolbar draws while it arrives.
+        lateinit var look: android.view.ViewTreeObserver.OnPreDrawListener
+        act {
+            look = android.view.ViewTreeObserver.OnPreDrawListener {
+                val bar = shelf as? Palette
+                if (bar != null && !bar.settled && tapped == 0) (0 until bar.childCount).map(bar::getChildAt).firstOrNull {
                     it.isEnabled && it.isClickable && it.alpha < .3f &&
-                        it.left + it.width / 2 in 1 until bar.width && it.top + it.height / 2 in 1 until bar.height
+                        it.alpha > 0f && (it.x + it.width / 2).toInt() in 1 until bar.width && (it.y + it.height / 2).toInt() in 1 until bar.height
+                }?.let { hidden ->
+                    tapped++
+                    val start = SystemClock.uptimeMillis()
+                    for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                        val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, hidden.x + hidden.width / 2f, hidden.y + hidden.height / 2f, 0)
+                        try { assertTrue(bar.dispatchTouchEvent(event)) } finally { event.recycle() }
+                    }
                 }
-                if (bar.settled || hidden == null || tapped > 0) return@act
-                val start = SystemClock.uptimeMillis()
-                val at = XY(hidden.left + hidden.width / 2f, hidden.top + hidden.height / 2f)
-                for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-                    val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, at.x, at.y, 0)
-                    try { assertTrue(bar.dispatchTouchEvent(event)) } finally { event.recycle() }
-                }
-                tapped++
+                true
             }
-            SystemClock.sleep(5)
+            window.decorView.viewTreeObserver.addOnPreDrawListener(look)
+            minimize(false)
         }
+        settle()
+        // A busy machine can skip every one of those frames. Then there was nothing to tap, and it arrives again.
+        for (again in 1..12) { if (tapped > 0) break; act { minimize(true) }; settle(); act { minimize(false) }; settle() }
+        act { window.decorView.viewTreeObserver.removeOnPreDrawListener(look) }
         assertEquals("no tool was tapped while arriving", 1, tapped)
         settle()
         act {
@@ -435,7 +468,7 @@ class PaletteMotionTest {
 
     @Test fun controlsNeverOverlapInAnyDockOrOrientation() {
         fun shell(command: String) = ins.uiAutomation.executeShellCommand(command).use { it.fileDescriptor; SystemClock.sleep(1500) }
-        val tags = (0..5).map { "color$it" } + listOf("colors", "grip", "Insert", "Writing tools", "Undo", "Redo")
+        val tags = (0..5).map { "color$it" } + listOf("colors", "grip", "Insert", "Writing tools", "Undo", "Redo", "favorite0", "favorite1", "favorite2", "eraser", "text")
         try {
             for (size in listOf("1200x1920", "960x1200", "1920x1200")) {
                 shell("wm size $size")
@@ -448,8 +481,8 @@ class PaletteMotionTest {
                             val found = tags.mapNotNull { tag ->
                                 bar.findViewWithTag<View>(tag)?.let { tag to RectF(it.left + 1f, it.top + 1f, it.right - 1f, it.bottom - 1f) }
                             }
-                            // A compact rail has undo, redo, the ink chip, insert and more. Comfortable keeps six swatches.
-                            val least = if (dock == "left" || dock == "right") (if (comfortable) 10 else 5) else 2
+                            // Four tools, the ink and the grip. The larger shelf has everything.
+                            val least = if (comfortable) 10 else 6
                             assertTrue("$size $dock has ${found.size} controls", found.size >= least)
                             for ((a, first) in found) {
                                 assertTrue("$a leaves the palette on $size $dock", first.left >= -1 && first.top >= -1 &&
