@@ -76,7 +76,14 @@ import UniformTypeIdentifiers
     /// How many pages the document area shows side by side. Each needs the room one page would.
     private var panes: CGFloat = 1
     func panesChanged(_ count: Int) { let n = CGFloat(count); if n != panes { panes = n; fit() } }
-    private func fit(keeping kept: NSSplitViewItem? = nil) {
+    /// The column just opened. Some versions of macOS widen the window while it opens, and that resize must not close it again.
+    private var justOpened: NSSplitViewItem?
+    private func hold(_ item: NSSplitViewItem) {
+        justOpened = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in if self?.justOpened === item { self?.justOpened = nil } }
+    }
+    private func fit(keeping chosen: NSSplitViewItem? = nil) {
+        let kept = chosen ?? justOpened
         guard focused == nil, !fitting, let width = view.window?.contentLayoutRect.width, width > 0 else { return }
         fitting = true; defer { fitting = false }
         let d = Preferences.store
@@ -352,15 +359,15 @@ import UniformTypeIdentifiers
     }
     @objc func toggleNotesList(_ sender: Any?) {
         if list.showsGallery { arrangeGallery(reading: !readingFromGallery && session != nil); return }
-        yielded.remove("list"); moving(listItem).isCollapsed.toggle(); fit(keeping: listItem.isCollapsed ? nil : listItem)
+        yielded.remove("list"); if listItem.isCollapsed { hold(listItem) } else { justOpened = nil }; moving(listItem).isCollapsed.toggle(); fit(keeping: listItem.isCollapsed ? nil : listItem)
     }
     override func toggleInspector(_ sender: Any?) {
-        yielded.remove("inspector"); moving(inspectorItem).isCollapsed.toggle(); fit(keeping: inspectorItem.isCollapsed ? nil : inspectorItem)
+        yielded.remove("inspector"); if inspectorItem.isCollapsed { hold(inspectorItem) } else { justOpened = nil }; moving(inspectorItem).isCollapsed.toggle(); fit(keeping: inspectorItem.isCollapsed ? nil : inspectorItem)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [inspector] in inspector.refresh() }
     }
-    override func toggleSidebar(_ sender: Any?) { yielded.remove("sidebar"); super.toggleSidebar(sender); fit(keeping: sidebarItem.isCollapsed ? nil : sidebarItem) }
+    override func toggleSidebar(_ sender: Any?) { yielded.remove("sidebar"); if sidebarItem.isCollapsed { hold(sidebarItem) } else { justOpened = nil }; super.toggleSidebar(sender); fit(keeping: sidebarItem.isCollapsed ? nil : sidebarItem) }
     @objc func newProject(_ sender: Any?) { sidebar.newProject(sender) }
-    func showInspector(_ tab: InspectorModel.Tab) { inspector.tab = tab; yielded.remove("inspector"); if inspectorItem.isCollapsed { moving(inspectorItem).isCollapsed = false }; fit(keeping: inspectorItem)
+    func showInspector(_ tab: InspectorModel.Tab) { inspector.tab = tab; yielded.remove("inspector"); if inspectorItem.isCollapsed { hold(inspectorItem); moving(inspectorItem).isCollapsed = false }; fit(keeping: inspectorItem)
         // Two columns of numbers and a passage need more room than a list does.
         if tab == .evidence { DispatchQueue.main.async { [self] in if !inspectorItem.isCollapsed, inspectorItem.viewController.view.frame.width < 352 { splitView.setPosition(splitView.bounds.width - 352, ofDividerAt: 2) } } }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [inspector] in inspector.refresh() } }

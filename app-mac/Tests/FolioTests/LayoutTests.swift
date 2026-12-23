@@ -53,4 +53,23 @@ import XCTest
         print("LAYOUT\n" + report.joined(separator: "\n"))
         _ = await l.close()
     }
+
+    /// Some versions of macOS widen the window while a column opens. That resize must not close the column again.
+    func testAColumnThatWidensTheWindowWhileItOpensStays() async throws {
+        let l = Library(profile: folder.appending(path: "library")); await l.open(); XCTAssertEqual(l.state, .ready)
+        let w = WorkspaceController(library: l), window = w.makeWindow()
+        window.setContentSize(NSSize(width: 1024, height: 700)); window.orderBack(nil); await settle()
+        XCTAssertFalse(w.splitViewItems[0].isCollapsed); XCTAssertFalse(w.splitViewItems[1].isCollapsed)
+        var widened = 0
+        let watch = w.splitViewItems[3].observe(\.isCollapsed, options: [.new]) { _, change in
+            guard change.newValue == false else { return }
+            MainActor.assumeIsolated { if widened == 0 { widened += 1; window.setContentSize(NSSize(width: 1120, height: 700)) } }
+        }
+        w.showInspector(.info); await settle()
+        watch.invalidate()
+        XCTAssertEqual(widened, 1, "the window was widened while the inspector opened")
+        XCTAssertFalse(w.splitViewItems[3].isCollapsed, "the inspector stays: \(columns(w))")
+        XCTAssertGreaterThanOrEqual(columns(w).page, 400)
+        window.close(); _ = await l.close()
+    }
 }
