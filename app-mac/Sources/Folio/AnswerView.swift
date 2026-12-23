@@ -141,11 +141,25 @@ struct AnswerDiagram: View {
 }
 struct AnswerChart: View {
     let b: AnswerBlock; let chart: AnswerBlock.Chart
-    var body: some View {
+    private let colours: [Color] = [Color.folioAccent, Color.primary, Color.secondary, Color.folioAccent.opacity(0.6), Color.primary.opacity(0.6), Color.secondary.opacity(0.6)]
+    private var labelled: Bool { chart.names.count * chart.series.count <= 12 }
+    // In small parts with their types written out: as one expression, the compiler of Xcode 26 gives up on it.
+    private var marks: some View {
         Chart { ForEach(chart.series, id: \.name) { s in ForEach(Array(s.values.enumerated()), id: \.offset) { i, v in
-            if chart.line { LineMark(x: .value("", chart.names[i]), y: .value(chart.unit, v)).foregroundStyle(by: .value("Series", s.name)).lineStyle(by: .value("Series", s.name)).symbol(by: .value("Series", s.name)) }
-            else { BarMark(x: .value("", chart.names[i]), y: .value(chart.unit, v)).foregroundStyle(by: .value("Series", s.name)).position(by: .value("Series", s.name)).annotation(position: .top, spacing: 2) { if chart.names.count * chart.series.count <= 12 { Text(v.formatted()).font(.caption2).foregroundStyle(.secondary) } } } } } }
-            .chartForegroundStyleScale(domain: chart.series.map(\.name), range: [Color.folioAccent, .primary, .secondary, .folioAccent.opacity(0.6), .primary.opacity(0.6), .secondary.opacity(0.6)])
+            if chart.line { line(chart.names[i], v, s.name) } else { bar(chart.names[i], v, s.name) } } } }
+    }
+    private func line(_ name: String, _ value: Double, _ series: String) -> some ChartContent {
+        let by: PlottableValue<String> = .value("Series", series)
+        return LineMark(x: .value("", name), y: .value(chart.unit, value)).foregroundStyle(by: by).lineStyle(by: by).symbol(by: by)
+    }
+    private func bar(_ name: String, _ value: Double, _ series: String) -> some ChartContent {
+        let by: PlottableValue<String> = .value("Series", series)
+        return BarMark(x: .value("", name), y: .value(chart.unit, value)).foregroundStyle(by: by).position(by: by)
+            .annotation(position: .top, spacing: 2) { if labelled { Text(value.formatted()).font(.caption2).foregroundStyle(.secondary) } }
+    }
+    var body: some View {
+        marks
+            .chartForegroundStyleScale(domain: chart.series.map(\.name), range: colours)
             .chartXScale(domain: chart.names).chartYAxisLabel(chart.unit).chartLegend(chart.series.count > 1 || !chart.series[0].name.isEmpty ? .visible : .hidden).chartLegend(position: .bottom, alignment: .leading).frame(height: 190)
             .accessibilityLabel((chart.line ? "Line chart" : "Bar chart") + (b.text.isEmpty ? "" : ", \(b.text)"))
     }
