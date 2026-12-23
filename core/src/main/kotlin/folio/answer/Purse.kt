@@ -38,11 +38,21 @@ typealias Nano = Long
  * reservation, because it may have been charged.
  */
 @Serializable data class Spent(val id: String, val at: Long, val route: String, val model: String, /** Reserved before it was sent. */ val reserved: Nano, val actual: Nano? = null, val input: Int? = null, val output: Int? = null,
-                               val ms: Long? = null, val state: State = State.RESERVED, /** Answered from this device without a request. */ val again: Boolean = false, /** Paid by a plan the person already has. */ val plan: Boolean = false) {
+                               val ms: Long? = null, val state: State = State.RESERVED, /** Answered from this device without a request. */ val again: Boolean = false, /** Paid by a plan the person already has. */ val plan: Boolean = false,
+                               /** Sent without a known price, as the person allowed. */ val unpriced: Boolean = false) {
     @Serializable enum class State { RESERVED, DONE, FAILED, UNKNOWN, FREED }
     /** What counts towards the limit. */
     val counts: Nano get() = when (state) { State.FREED -> 0; State.DONE, State.FAILED -> actual ?: reserved; else -> reserved }
+    /** What it cost, for the record. A request nobody knew the price of is never called free, in older records too: there it can only be told by who was asked. */
+    val cost: String get() { val open = actual == null && !plan && (unpriced || reserved == 0L && route in ASKED_WITHOUT_PRICES); return when {
+        again -> "Opened again, nothing sent"; plan -> "Your plan"; state == State.FREED -> "Not sent"; state == State.FAILED -> "Refused, nothing charged"
+        open -> if (state == State.RESERVED) "On its way, cost not known" else "Cost not known. Your account shows it"
+        state == State.UNKNOWN -> "Not known, up to ${Purse.dollars(reserved)}"; state == State.RESERVED -> "On its way, up to ${Purse.dollars(reserved)}"
+        actual != null -> Purse.dollars(actual); reserved == 0L -> "Free"; else -> "Up to ${Purse.dollars(reserved)}" } }
 }
+
+/** Services that state neither a price beforehand nor a cost afterwards. */
+private val ASKED_WITHOUT_PRICES = setOf("Claude", "OpenAI", "Gemini")
 
 class OverLimit(message: String) : Exception(message)
 
@@ -59,6 +69,9 @@ class Purse(private val file: File, private val now: () -> Long = System::curren
     private fun write(b: Book) = try { put(b) } catch (e: java.io.IOException) { throw OverLimit("The record of requests cannot be written, so nothing that costs money is sent. Free some space and try again.") }
     private fun put(b: Book) { file.parentFile?.mkdirs(); val half = File(file.path + ".part"); half.writeText(json.encodeToString(Book.serializer(), b)); Files.move(half.toPath(), file.toPath(), REPLACE_EXISTING); book = b }
     private fun month(at: Long) = Instant.ofEpochMilli(at).atZone(zone).let { it.year * 12 + it.monthValue }
+
+    /** The newest [MOST], and before them everything that still counts against this month: a limit that forgets is no limit. */
+    private fun trimmed(all: List<Spent>): List<Spent> { val m = month(now()); return if (all.size <= MOST) all else all.dropLast(MOST).filter { it.counts > 0 && month(it.at) == m } + all.takeLast(MOST) }
 
     @Synchronized fun limits() = load().let { it.one to it.month }
     @Synchronized fun setLimits(one: Nano, month: Nano) { require(one >= 0 && month >= 0); write(load().copy(one = one, month = month)) }
@@ -85,7 +98,7 @@ class Purse(private val file: File, private val now: () -> Long = System::curren
                 if (most > left) throw OverLimit("This could cost up to ${dollars(most)}, and ${dollars(maxOf(0, left))} of your ${dollars(b.month)} for this month is left.")
             }
         }
-        val e = Spent(id, now(), route, model, if (plan) 0 else most ?: 0, plan = plan); write(b.copy(entries = (b.entries + e).takeLast(MOST))); return e
+        val e = Spent(id, now(), route, model, if (plan) 0 else most ?: 0, plan = plan, unpriced = most == null && !plan); write(b.copy(entries = trimmed(b.entries + e))); return e
     }
     private fun change(id: String, f: (Spent) -> Spent) { val b = load(); write(b.copy(entries = b.entries.map { if (it.id == id) f(it) else it })) }
     /** It was never sent, so nothing is owed. */
@@ -96,7 +109,7 @@ class Purse(private val file: File, private val now: () -> Long = System::curren
     /** Refused before any work was done. */
     @Synchronized fun refused(id: String, ms: Long) = change(id) { it.copy(state = Spent.State.FAILED, actual = 0, ms = ms) }
     /** Opened again from this device. It is written down because not paying twice is the point. */
-    @Synchronized fun again(route: String, model: String) { val b = load(); write(b.copy(entries = (b.entries + Spent("again-" + java.util.UUID.randomUUID(), now(), route, model, 0, 0, state = Spent.State.DONE, again = true)).takeLast(MOST))) }
+    @Synchronized fun again(route: String, model: String) { val b = load(); write(b.copy(entries = trimmed(b.entries + Spent("again-" + java.util.UUID.randomUUID(), now(), route, model, 0, 0, state = Spent.State.DONE, again = true)))) }
 
     companion object {
         private const val MOST = 2000

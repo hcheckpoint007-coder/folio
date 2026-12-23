@@ -14,12 +14,13 @@ enum class Link { OFF, SAVED, WAITING, SYNCING, SYNCED, CONFLICT, PAUSED, DENIED
 /**
  * What the person is told about sync. `pending` counts changes made here that the other device has not
  * confirmed. `confirmed` is the last time it confirmed holding everything sent, never the time of a
- * local save. Times are milliseconds since 1970, 0 for never.
+ * local save. Times are milliseconds since 1970, 0 for never. `noPdf` is true when all that is pending
+ * is held back for a PDF missing here: nothing moves until the file is back.
  */
 data class SyncStatus(
     val link: Link, val pending: Int = 0, val confirmed: Long = 0, val received: Long = 0,
     val conflicts: Int = 0, val listening: Boolean = false, val older: Boolean = false,
-    val attempts: Int = 0, val problem: String = ""
+    val attempts: Int = 0, val problem: String = "", val noPdf: Boolean = false
 ) {
     /** The one line shown in the toolbar. `other` is "Mac" on the tablet and "your tablet" on the Mac. */
     fun label(other: String, clock: (Long) -> String): String = when (link) {
@@ -29,7 +30,7 @@ data class SyncStatus(
         Link.CONFLICT -> if (conflicts > 1) "Review conflicts" else "Review conflict"
         Link.SYNCING -> if (pending > 0) "Syncing $pending ${if (pending == 1) "change" else "changes"}" else "Syncing"
         Link.WAITING -> if (pending > 0) "$pending ${if (pending == 1) "change" else "changes"} waiting for $other" else "Waiting for $other"
-        Link.SAVED -> "Saved on this device"
+        Link.SAVED -> if (noPdf) "A paper is waiting for its PDF" else "Saved on this device"
         Link.SYNCED -> if (pending == 0 && confirmed > 0) "Synced with $other at ${clock(confirmed)}" else "Saved on this device"
     }
 }
@@ -37,6 +38,10 @@ data class SyncStatus(
 /** The status a Mac shows for its paired tablet. The tablet starts every exchange, so the Mac only reports. */
 fun hostStatus(store: Store, paired: Boolean, listening: Int, paused: Boolean = false): SyncStatus =
     hostStatus(store, if (paired) listOf(TABLET) else emptyList(), listening, paused)
+
+private const val DAMAGED = "Something in a note is damaged on this device and was not sent. Everything else was. Restore a backup to get the note back whole."
+private const val STUCK = "A note is damaged on this device and could not take a change from the other one. Everything else arrived. Restore a backup to get the note back whole."
+private const val NO_PDF = "A paper's PDF is missing on this device. Import the PDF again to send the paper."
 
 /**
  * The status a Mac shows across all its paired devices. Nothing is called synced until every device
@@ -49,15 +54,23 @@ fun hostStatus(store: Store, peers: List<String>, listening: Int, paused: Boolea
         confirmed = if (states.any { it.confirmed == 0L }) 0L else states.minOf { it.confirmed },
         received = states.maxOf { it.received })
     val conflicts = store.conflicts().mapTo(hashSetOf()) { it.doc.id }.size
+    val held = state != null && state.pending > 0 && peers.all { (store.peerState(it)?.pending ?: 0) == 0 || store.onlyHeldBack(it) }
+    // Held back for a PDF that is not here, or because something in this library is damaged. The person can only mend what is named.
+    val noPdf = held && peers.any(store::heldForPdf)
     val link = when {
         state == null -> Link.OFF
         paused -> Link.PAUSED
         conflicts > 0 -> Link.CONFLICT
+        // Neither on its way nor synced, however long the file stays away.
+        held -> Link.SAVED
         state.pending > 0 -> if (listening > 0) Link.SYNCING else Link.WAITING
         state.confirmed == 0L -> Link.WAITING
+        // Everything was delivered, yet some device does not hold it all. That is never called synced.
+        peers.any { store.peerState(it) != null && store.flag(UNLEVEL + it) } -> Link.SAVED
         else -> Link.SYNCED
     }
-    return SyncStatus(link, state?.pending ?: 0, state?.confirmed ?: 0, state?.received ?: 0, conflicts, listening > 0)
+    return SyncStatus(link, state?.pending ?: 0, state?.confirmed ?: 0, state?.received ?: 0, conflicts, listening > 0,
+        problem = if (link != Link.SAVED) "" else if (held) (if (noPdf) NO_PDF else DAMAGED) else if (store.asideSyncChanges() > 0) STUCK else "", noPdf = link == Link.SAVED && held && noPdf)
 }
 
 /**
@@ -114,9 +127,13 @@ class SyncCoordinator(
         problem = why
         val state = runCatching { store.peerState(peer) }.getOrNull()
         val conflicts = runCatching { store.conflicts().mapTo(hashSetOf()) { it.doc.id }.size }.getOrDefault(0)
-        val shown = if (next == Link.SYNCED && conflicts > 0) Link.CONFLICT else next
+        // The Mac took the exchange but does not hold the same changes, for a reason it does not give. Say no more than that.
+        val differs = next == Link.SYNCED && !older && runCatching { store.flag(UNLEVEL + peer) }.getOrDefault(false)
+        val held = next == Link.SYNCED && conflicts == 0 && runCatching { store.onlyHeldBack(peer) }.getOrDefault(false)
+        val noPdf = held && runCatching { store.heldForPdf(peer) }.getOrDefault(true)
+        val shown = if (next == Link.SYNCED && conflicts > 0) Link.CONFLICT else if (differs || held) Link.SAVED else next
         latest = SyncStatus(shown, state?.pending ?: 0, state?.confirmed ?: 0, state?.received ?: 0, conflicts,
-            listening, older, attempts, why)
+            listening, older, attempts, if (held && why.isEmpty()) (if (noPdf) NO_PDF else DAMAGED) else if (differs && why.isEmpty() && runCatching { store.asideSyncChanges() }.getOrDefault(0) > 0) STUCK else if (differs && why.isEmpty()) "The Mac and this device do not hold all the same changes." else why, noPdf)
         runCatching { status(latest) }
     }
 
@@ -201,7 +218,8 @@ class SyncCoordinator(
                 // waiting for the next stroke. Bounded, so a change the Mac cannot take never spins.
                 // The same when a quick exchange found the two unequal: the next one compares everything.
                 // One that already compared everything is not repeated.
-                val owed = !older && ((runCatching { store.peerState(peer)?.pending }.getOrNull() ?: 0) > 0 ||
+                // Nor is one that left only papers without their PDF.
+                val owed = !older && ((runCatching { store.peerState(peer)?.pending }.getOrNull() ?: 0) > 0 && !runCatching { store.onlyHeldBack(peer) }.getOrDefault(false) ||
                     !unsettled && runCatching { store.flag(COMPARE_ALL + peer) }.getOrDefault(false))
                 followUps = if (owed) followUps + 1 else 0
                 if (owed && followUps <= 2) synchronized(lock) { again = true }

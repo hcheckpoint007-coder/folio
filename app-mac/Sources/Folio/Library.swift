@@ -4,6 +4,8 @@ import Observation
 extension Notification.Name {
     static let libraryChanged = Notification.Name("FolioLibraryChanged")
     static let documentChanged = Notification.Name("FolioDocumentChanged")
+    /// A key or sign-in was saved or removed. It carries neither.
+    static let keysChanged = Notification.Name("FolioKeysChanged")
     /// The tablet link's status changed.
     static let syncChanged = Notification.Name("FolioSyncChanged")
     /// Typed text could not continue in its note and was kept as a "Recovered" draft.
@@ -53,11 +55,15 @@ enum Scope: Hashable, Codable {
     @ObservationIgnored private var index: [String: NoteItem] = [:]
     @ObservationIgnored private var sessions: [String: NoteSession] = [:]
     @ObservationIgnored private var restarts: [Date] = []
+    /// How long opening may take. Tests shorten it.
+    @ObservationIgnored var patience: TimeInterval = 120
     @ObservationIgnored private var creating = false
     @ObservationIgnored private(set) var openedIn: TimeInterval = 0
 
     init(profile: URL) { self.profile = profile }
 
+    /// Called each time the library has opened, also after its process was started again.
+    var opened: (() -> Void)?
     func open(sample: Bool = false) async {
         state = .opening
         let start = Date()
@@ -67,7 +73,7 @@ enum Scope: Hashable, Codable {
             helper.onEvent = { [weak self] name, data in MainActor.assumeIsolated { self?.event(name, data) } }
             helper.onExit = { [weak self] error in MainActor.assumeIsolated { self?.ended(error) } }
             self.helper = helper
-            let hello: Hello = try await helper.call("hello", ["version": .int(Helper.version)], timeout: 120)
+            let hello: Hello = try await helper.call("hello", ["version": .int(Helper.version)], timeout: patience)
             OutsideAI.decide(); await OutsideAI.tell(helper)
             sync = hello.sync
             adopt(hello.library)
@@ -76,9 +82,13 @@ enum Scope: Hashable, Codable {
             state = .ready
             for session in sessions.values { await session.reconnect() }
             NotificationCenter.default.post(name: .libraryChanged, object: self)
+            opened?()
         } catch {
             sync = nil
-            state = .failed(helper?.failure ?? (error as? HelperError) ?? HelperError(code: "open", message: "Folio could not open this library. Check that the folder can be read and that there is free space."))
+            let reason = helper?.failure ?? (error as? HelperError) ?? HelperError(code: "open", message: "Folio could not open this library. Check that the folder can be read and that there is free space.")
+            // A process that is late still holds the library, and would keep the next one out.
+            await helper?.stop(); helper = nil
+            state = .failed(reason)
             NotificationCenter.default.post(name: .libraryChanged, object: self)
         }
     }
@@ -101,7 +111,12 @@ enum Scope: Hashable, Codable {
             adopt(message.library)
             Task { for s in sessions.values { await s.refresh() } }
         } else if name == "sync", let message = try? JSONDecoder().decode(SyncEvent.self, from: data) { sync = message.status }
+        else if name == "backup", let message = try? JSONDecoder().decode(BackupEvent.self, from: data) {
+            // Not from inside the main queue: over an open sheet the alert is modal, and what the helper answers meanwhile has to get through.
+            RunLoop.main.perform { MainActor.assumeIsolated { Prompt.tell("Your backup needs attention", message.message, in: App.shared.front?.view.window) } }
+        }
     }
+    private struct BackupEvent: Decodable { let message: String }
 
     func call<T: Decodable>(_ op: String, _ p: JSON = [:], timeout: TimeInterval = 60, part: ((Helper.Part) -> Void)? = nil) async throws -> T {
         guard let helper else { throw HelperError.gone }
@@ -146,6 +161,8 @@ enum Scope: Hashable, Codable {
         return session
     }
     func openSession(_ id: String) -> NoteSession? { sessions[id] }
+    /// Writing kept apart that nothing is saving at the moment: what can be offered back.
+    var recoverable: [UnsavedDraft] { UnsavedDraft.all(in: profile).filter { d in openSession(d.id).map { $0.save == .saved } ?? true } }
     /// A session stays until its window has moved on and everything in it is saved.
     func release(_ session: NoteSession) {
         Task { if await session.flush(), !session.inUse { sessions[session.id] = nil } }
@@ -238,7 +255,8 @@ extension TextSource { func mirrorText(_ text: String) { replaceText(text) } }
     /// The editor is going away. Keep what it held.
     func detach(_ source: TextSource) {
         editors.remove(source)
-        if editor === source { text = source.liveText; editor = editors.allObjects.first as? TextSource }
+        // The steps to undo are places in the text view that is going, so they go with it.
+        if editor === source { text = source.liveText; editor = editors.allObjects.first as? TextSource; undo.removeAllActions() }
     }
     func typed(in source: TextSource) {
         if editor !== source { editor = source; undo.removeAllActions() }
@@ -300,24 +318,26 @@ extension TextSource { func mirrorText(_ text: String) { replaceText(text) } }
             if unconfirmed != nil, !(await settle()) { return .failed }
             var again = false
             while true {
+                // A title given with this save stands until another one is typed.
+                if case .string(let t)? = fields["title"], !again { title = t }
                 let started = revision, sentText = liveText, sentTitle = title
                 var patch = fields
                 if sentText != document.text { patch["text"] = .string(sentText) }
-                if sentTitle != document.title, fields["title"] == nil { patch["title"] = .string(sentTitle) }
-                if case .string(let t)? = fields["title"] { title = t }
+                if fields["title"] != nil || sentTitle != document.title { patch["title"] = .string(sentTitle) }
                 if patch.isEmpty { save = .saved; firstEdit = nil; removeDraft(); return revision == started ? .saved : .newer }
                 save = .saving; firstEdit = nil
                 do {
                     let saved: NoteDocument = try await library.call("edit", ["id": .string(id), "token": .string(document.token), "patch": .object(patch)], timeout: 30)
                     unconfirmed = nil
-                    accept(saved, sentText: sentText, sentTitle: title, typedSince: revision != started)
+                    // The title that was sent, never the one being typed now: that one still has to be saved.
+                    accept(saved, sentText: sentText, sentTitle: sentTitle, typedSince: revision != started)
                     return revision == started ? .saved : .newer
                 } catch {
                     let known = error as? HelperError
                     // The owner no longer knows the version this editor started from. Ask where the note stands, then try once more.
                     if known?.code == "stale", !again, await settle() { again = true; continue }
                     // No answer is not a refusal: the change may have been stored.
-                    if known == nil || ["timeout", "gone", "decode"].contains(known?.code ?? "") { unconfirmed = (sentText, title) }
+                    if known == nil || ["timeout", "gone", "decode"].contains(known?.code ?? "") { unconfirmed = (sentText, sentTitle) }
                     fail(known?.message ?? error.localizedDescription)
                     return .failed
                 }
@@ -408,25 +428,36 @@ extension TextSource { func mirrorText(_ text: String) { replaceText(text) } }
     }
 
     // Text that could not be saved is kept beside the library until it is.
-    private var draftURL: URL { library.profile.appendingPathComponent("Unsaved", isDirectory: true).appendingPathComponent(id + ".json") }
+    // A copy an earlier run left belongs to the person: it is never written over and never removed here.
+    @ObservationIgnored private var draftURL: URL?
+    private func newDraftURL() -> URL {
+        let folder = library.profile.appendingPathComponent("Unsaved", isDirectory: true), usual = folder.appendingPathComponent(id + ".json")
+        return FileManager.default.fileExists(atPath: usual.path) ? folder.appendingPathComponent("\(id) \(UUID().uuidString).json") : usual
+    }
     /// True when there is nothing to keep, or it was written.
     @discardableResult func keepDraft() -> Bool {
         guard dirty else { return true }
         let draft = UnsavedDraft(id: id, title: title, text: liveText, project: document.project, localOnly: document.localOnly, date: Date())
         do {
-            try FileManager.default.createDirectory(at: draftURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(draft).write(to: draftURL, options: .atomic)
+            let url = draftURL ?? newDraftURL()
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(draft).write(to: url, options: .atomic)
+            draftURL = url
             return true
         } catch { return false }
     }
-    private func removeDraft() { try? FileManager.default.removeItem(at: draftURL) }
+    private func removeDraft() { if let url = draftURL { try? FileManager.default.removeItem(at: url); draftURL = nil } }
 }
 
 struct UnsavedDraft: Codable, Identifiable { let id, title, text, project: String; let localOnly: Bool; let date: Date
+    /// Where it was read from. One note can have several, each from another run.
+    var file: URL? = nil
+    var place: String { file?.path ?? id }
+    private enum CodingKeys: String, CodingKey { case id, title, text, project, localOnly, date }
     static func all(in profile: URL) -> [UnsavedDraft] {
         let folder = profile.appendingPathComponent("Unsaved", isDirectory: true)
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        return files.compactMap { try? JSONDecoder().decode(UnsavedDraft.self, from: Data(contentsOf: $0)) }.sorted { $0.date > $1.date }
+        return files.compactMap { url -> UnsavedDraft? in var d = try? JSONDecoder().decode(UnsavedDraft.self, from: Data(contentsOf: url)); d?.file = url; return d }.sorted { $0.date > $1.date }
     }
-    func discard(in profile: URL) { try? FileManager.default.removeItem(at: profile.appendingPathComponent("Unsaved/\(id).json")) }
+    func discard(in profile: URL) { try? FileManager.default.removeItem(at: file ?? profile.appendingPathComponent("Unsaved/\(id).json")) }
 }

@@ -34,8 +34,8 @@ android {
         applicationId = "studio.folio.tablet"
         minSdk = 29
         targetSdk = 36
-        versionCode = 35
-        versionName = "3.5.0"
+        versionCode = 37
+        versionName = "3.6.0"
         if (trial) applicationIdSuffix = ".trial"
         manifestPlaceholders["appName"] = if (trial) "Folio Trial" else "Folio"
         manifestPlaceholders["chatHost"] = callbackHost

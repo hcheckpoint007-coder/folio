@@ -1,7 +1,7 @@
 import AppKit
 import AVFoundation
 
-/// Development checks. `--drive DIR` (only together with `--profile`, so never on the everyday library) reads step
+/// Development checks. `--drive DIR` (only together with `--profile`, and refused when that names the everyday library) reads step
 /// files from DIR, performs them on the app's own windows and saves pictures of those windows. Nothing outside the
 /// app is read, and the app does not come to the front.
 @MainActor final class Automation {

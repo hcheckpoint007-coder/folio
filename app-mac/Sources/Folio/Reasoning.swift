@@ -43,8 +43,11 @@ struct RewordSheet: View {
     @State private var compared: Compared?
     @State private var takes: Set<Int>?
     @State private var cost: AssistantModel.Sends?
+    @State private var priced = ""
     @State private var busy = false
     @State private var trouble: String?
+    /// The request on its way. It ends with the sheet.
+    @State private var asking: Task<Void, Never>?
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Say It More Exactly").font(.headline)
@@ -58,15 +61,22 @@ struct RewordSheet: View {
             } else if by != nil, !busy { Text("Nothing has to change, it says.") }
             if let trouble { Label(trouble, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.folioDanger).fixedSize(horizontal: false, vertical: true) }
             if let cost, !cost.private { HStack { Button("Suggest Fewer Claims \u{00b7} \(cost.cost)") { suggest() }.disabled(busy || !cost.known || model.blocked || model.needsSetup); if busy { ProgressView().controlSize(.small) }; Text("Sends these words to \(cost.to).").font(.caption).foregroundStyle(.secondary) } }
-            HStack { Spacer(); Button("Cancel", action: done).keyboardShortcut(.cancelAction); let n = compared?.changes.filter(\.take).count ?? 0
+            HStack { Spacer(); Button("Cancel") { asking?.cancel(); done() }.keyboardShortcut(.cancelAction); let n = compared?.changes.filter(\.take).count ?? 0
                 Button(n == 1 ? "Apply 1 Change" : "Apply \(n) Changes") { if let r = compared?.result, model.reworded(r) { done() } else { trouble = "Those words changed since. Select them again." } }.keyboardShortcut(.defaultAction).disabled(n == 0 || busy) }
-        }.padding(20).frame(width: 520).onAppear { text = model.selection }
+        }.padding(20).frame(width: 520).onAppear { text = model.selection; price() }.onDisappear { asking?.cancel() }
             .task(id: "\(text)|\(takes?.sorted().description ?? "")") { try? await Task.sleep(for: .milliseconds(150)); guard !Task.isCancelled else { return }; var p: [String: JSON] = ["old": .string(model.selection), "new": .string(text)]; if let takes { p["takes"] = JSON(takes.sorted().map(String.init)) }; compared = try? await model.library.call("reword", .object(p), timeout: 10) }
             .onChange(of: text) { takes = nil }
-            .task { if let p = model.revision() { cost = try? await model.library.call("sends", .object(p), timeout: 10) } }
+            .onChange(of: model.provider) { price() }
+            .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in price() }
     }
     private func words(_ c: Change) -> String { let a = c.old.trimmingCharacters(in: .whitespaces), b = c.new.trimmingCharacters(in: .whitespaces); return a.isEmpty ? "Add \u{201c}\(b)\u{201d}" : b.isEmpty ? "Leave out \u{201c}\(a)\u{201d}" : "\u{201c}\(a)\u{201d} becomes \u{201c}\(b)\u{201d}" }
-    private func suggest() { busy = true; trouble = nil; Task { do { let x = try await model.revised(); text = x.text; by = x.route } catch { trouble = (error as? HelperError)?.message ?? error.localizedDescription }; busy = false } }
+    /// What the button sends and costs, asked again when Settings names another service or model while this is open.
+    private func price() {
+        let c = model.choice; guard c != priced else { return }
+        priced = c; cost = nil; guard let p = model.revision() else { return }
+        Task { let x: AssistantModel.Sends? = try? await model.library.call("sends", .object(p), timeout: 10); if priced == c { cost = x } }
+    }
+    private func suggest() { busy = true; trouble = nil; asking = Task { do { let x = try await model.revised(priced: priced); text = x.text; by = x.route } catch { trouble = (error as? HelperError)?.message ?? error.localizedDescription }; busy = false } }
 }
 
 /// Writing down what is expected before a result is opened. The result stays closed in what Folio finds until then.

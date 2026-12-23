@@ -65,18 +65,21 @@ internal fun MainActivity.connectNotes(source: Doc = doc) {
     fun run() {
         scope.text = if (everywhere) "Looking in all notes · tap for “${source.project}” only" else "Looking in “${source.project}” · tap for all notes"
         results.removeAllViews()
-        work({ val all = store.list().filter { !it.deleted && !it.localOnly && (everywhere || it.project == source.project) }; Connect.rank(note(store.get(source.id) ?: source), all.map(::note)) }) { links ->
+        work({ val all = store.list().filter { !it.deleted && (source.localOnly || !it.localOnly) && (everywhere || it.project == source.project) }; Connect.rank(note(store.get(source.id) ?: source), all.map(::note)) }) { links ->
             if (links.isEmpty()) { results.mount(label("No other note here shares uncommon words with this one.", Scale.SMALL, colors.soft), FILL); return@work }
             for (l in links) {
                 val card = column().apply { background = round(colors.inset, 16); setPadding(dp(Space.M), dp(Space.S), dp(Space.M), dp(Space.S)) }
                 card.mount(label(l.note.title + if (l.linked) " · already linked" else "", Scale.CONTROL), FILL)
                 card.mount(label("Shared: " + (l.words + l.tags.map { "#$it" }).joinToString(", "), 12, colors.accent), FILL)
                 card.mount(label("Here: “${l.here}”", 13, colors.soft), FILL); card.mount(label("There: “${l.there}”", 13, colors.soft), FILL)
-                if (!l.linked) card.mount(button("Link both ways") {
-                    val other = store.get(l.note.id) ?: return@button; val line = "\nSee also: ${other.title} (folio://doc/${other.id})"; val back = "\nSee also: ${source.title} (folio://doc/${source.id})"
-                    dialog("Link both ways?", label("Adds “See also” to both notes:\n$line\n$back\nRemove link takes both away."), "Link") {
+                // A private note is never named in one that leaves this tablet: from there the link goes one way.
+                val oneWay = source.localOnly && store.get(l.note.id)?.localOnly == false
+                if (!l.linked) card.mount(button(if (oneWay) "Link from this note" else "Link both ways") {
+                    val other = store.get(l.note.id) ?: return@button; val quiet = (if (doc.id == source.id) doc else source).localOnly && !other.localOnly; val line = "\nSee also: ${other.title} (folio://doc/${other.id})"; val back = "\nSee also: ${source.title} (folio://doc/${source.id})"
+                    dialog(if (quiet) "Link from this note?" else "Link both ways?", label(if (quiet) "Adds “See also” here only:\n$line\nThis note is private and “${other.title}” is not, so nothing is written there." else "Adds “See also” to both notes:\n$line\n$back\nRemove link takes both away."), "Link") {
                         if (doc.id == source.id) edit(doc.copy(text = doc.text.trimEnd() + line + "\n"))
-                        work({ store.save(other.copy(text = other.text.trimEnd() + back + "\n")) }) { notice("Linked both ways."); run() }
+                        if (quiet) saved { notice("Linked from this note."); run() }
+                        else work({ store.save(other.copy(text = other.text.trimEnd() + back + "\n")) }) { notice("Linked both ways."); run() }
                     } }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }, FILL)
                 else card.mount(button("Remove link") {
                     val other = store.get(l.note.id) ?: return@button
@@ -172,7 +175,7 @@ internal fun MainActivity.makeProfessional(source: Doc = doc) {
 }
 
 /** A saved deck: one Folio made, read back so it can be changed and presented again. */
-private fun Doc.isDeck() = kind == Kind.DRAFT && text.contains(Regex("\n---\n")) && folio.work.Shapes.readDeck(text).isNotEmpty()
+private fun Doc.isDeck() = kind == Kind.DRAFT && folio.work.Shapes.isDeck(text)
 
 /** Turn this into a presentation: editable slides with their source, reordered, kept, reopened and changed; nothing written that the note does not say. */
 internal fun MainActivity.makePresentation(source: Doc = doc) {
@@ -180,6 +183,7 @@ internal fun MainActivity.makePresentation(source: Doc = doc) {
     val reopened = source.isDeck()
     val slides = (if (reopened) folio.work.Shapes.readDeck(source.text) else folio.work.Shapes.deck(source.studyText(), source = "${source.title} · folio://doc/${source.id}")).toMutableList()
     if (slides.isEmpty()) return notice("There are no words to make slides from yet.")
+    var deck = source
     val box = column()
     fun draw() { box.removeAllViews()
         box.mount(label(if (reopened) "${slides.size} slides from this saved deck. Change, move or present them." else "${slides.size} slides from the headings of “${source.title}”. Change any line.", Scale.SMALL, colors.soft), FILL)
@@ -193,8 +197,10 @@ internal fun MainActivity.makePresentation(source: Doc = doc) {
             if (s.source.isNotBlank()) box.mount(label("Source: ${s.source.substringBefore(" · folio://")}", 12, colors.soft), FILL) }
         box.mount(row().apply {
             mount(primary("Present") { present(slides.toList()) })
-            if (reopened) mount(button("Save changes") { edit(source.copy(text = folio.work.Shapes.writeDeck(slides))); notice("Deck saved.") })
-            else mount(button("Keep the deck") { work({ Doc(title = "Slides · ${source.title}".take(120), kind = Kind.DRAFT, project = source.project, localOnly = source.localOnly, text = folio.work.Shapes.writeDeck(slides)).also { store.save(it) } }) { d -> linkMade(source, d.id, d.text, folio.correct.How.REVIEW, "Slide"); notice("Deck kept as a new note.") } })
+            if (reopened) mount(button("Save changes") {
+                if (doc.id != deck.id || doc.text != deck.text) return@button notice("This deck was changed elsewhere since you opened it here. Nothing was saved over it; close this and open it again.")
+                deck = doc.copy(text = folio.work.Shapes.writeDeck(slides)); edit(deck); notice("Deck saved.") })
+            else mount(button("Keep the deck") { work({ Doc(title = "Slides · ${source.title}".take(120), kind = Kind.DRAFT, project = source.project, localOnly = source.localOnly, text = folio.work.Shapes.writeDeck(slides)).let { folio.correct.Links.made(source, it, it.text, folio.correct.How.REVIEW, "Slide") }.also { store.save(it) } }) { notice("Deck kept as a new note.") } })
         }, FILL) }
     draw(); dialog("Turn into a presentation", ScrollView(this).apply { addView(box) })
 }
@@ -274,7 +280,10 @@ internal fun MainActivity.animateTank(start: Double = 60.0, rate: Double = 4.0) 
     val s0 = field("Litres at the start", start.clean()).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL; contentDescription = "Litres at the start" }
     val r0 = field("Litres per minute", rate.clean()).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL; contentDescription = "Litres per minute" }
     fun show() { sum.text = "level = ${view.start.clean()} − ${view.rate.clean()} × ${"%.1f".format(view.now).removeSuffix(".0")} = ${view.level().clean()} litres  (empty after ${view.empty().clean()} minutes)"
-        table.text = (0..view.empty().toInt()).joinToString("\n") { t -> "minute $t: ${(view.start - view.rate * t).coerceAtLeast(0.0).clean()} litres" } }
+    }
+    // At most sixty lines, however slowly it empties, and only when a number changes: not at every step of the animation.
+    fun tabulate() { val end = view.empty(); table.text = (if (end <= 60) (0L..end.toLong()).toList() else (0..60).map { Math.round(end * it / 60) }.distinct())
+        .joinToString("\n") { t -> "minute $t: ${(view.start - view.rate * t).coerceAtLeast(0.0).clean()} litres" } }
     fun set(f: Double) { view.now = f * view.empty(); scrub.progress = (f * 600).toInt(); show() }
     var anim: ValueAnimator? = null; val play = button("Play") {}
     play.setOnClickListener { if (anim?.isRunning == true) { anim?.pause(); play.text = "Play" } else { anim?.cancel(); val from = scrub.progress / 600f
@@ -283,11 +292,11 @@ internal fun MainActivity.animateTank(start: Double = 60.0, rate: Double = 4.0) 
         override fun onProgressChanged(sb: SeekBar, p: Int, user: Boolean) { if (user) { anim?.cancel(); play.text = "Play"; view.now = p / 600.0 * view.empty(); show() } }
         override fun onStartTrackingTouch(sb: SeekBar) {}
         override fun onStopTrackingTouch(sb: SeekBar) {} })
-    s0.doAfterTextChanged { it.toString().toDoubleOrNull()?.takeIf { v -> v > 0 && v <= 10000 }?.let { v -> view.start = v; view.now = view.now; show() } }
-    r0.doAfterTextChanged { it.toString().toDoubleOrNull()?.takeIf { v -> v > 0 && v <= 1000 }?.let { v -> view.rate = v; view.now = view.now; show() } }
+    s0.doAfterTextChanged { it.toString().toDoubleOrNull()?.takeIf { v -> v > 0 && v <= 10000 }?.let { v -> view.start = v; view.now = view.now; show(); tabulate() } }
+    r0.doAfterTextChanged { it.toString().toDoubleOrNull()?.takeIf { v -> v >= 0.001 && v <= 1000 }?.let { v -> view.rate = v; view.now = view.now; show(); tabulate() } }
     box.mount(row().apply { mount(s0, 0, WRAP, 1f); mount(r0, 0, WRAP, 1f) }, FILL)
     box.mount(view, FILL, dp(220)); box.mount(scrub, FILL); box.mount(row().apply { mount(play) }, FILL); box.mount(sum, FILL)
     box.mount(label("Table", Scale.CAPTION, colors.soft), FILL); box.mount(table, FILL)
-    set(0.0)
+    set(0.0); tabulate()
     dialog("A tank emptying at a constant rate", ScrollView(this).apply { addView(box) }).setOnDismissListener { anim?.cancel() }
 }

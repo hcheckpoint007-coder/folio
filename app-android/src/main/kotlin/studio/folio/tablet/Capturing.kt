@@ -26,11 +26,11 @@ internal sealed class Shared {
 private val imageTypes = setOf("image/png", "image/jpeg", "image/webp", "image/heic", "image/heif", "image/gif")
 
 /** The item in a user-initiated share, or null for anything else, including files from outside a content provider. */
-internal fun sharedItem(intent: Intent): Shared? {
+internal fun sharedItem(given: Intent): Shared? {
+    val intent = given.arrived()
     if (intent.action != Intent.ACTION_SEND) return null
     val type = intent.type?.lowercase() ?: return null
-    fun stream(): Uri? = (if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-        else @Suppress("DEPRECATION") intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))?.takeIf { it.scheme == "content" }
+    fun stream(): Uri? = intent.stream()?.takeIf { it.scheme == "content" }
     return when {
         type == "application/pdf" -> stream()?.let { Shared.Pdf(it) }
         type in imageTypes -> stream()?.let { Shared.Image(it) }

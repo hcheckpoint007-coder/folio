@@ -70,8 +70,13 @@ object MindMap {
     /** [built] rearranged by [edits]. Nodes that are gone are returned as missing; new nodes stay where the pages put them. */
     fun restore(built: Node, edits: Edits): Pair<Node, List<String>> {
         val missing = edits.parent.keys.filter { find(built, it) == null }
-        for ((id, p) in edits.parent) if (find(built, id) != null && find(built, p) != null && parentOf(built, id)?.id != p) move(built, id, p)
-        for (n in all(built)) edits.order[n.id]?.let { want -> n.children.sortBy { c -> want.indexOf(c.id).let { if (it < 0) Int.MAX_VALUE else it } } }
+        // A move can be refused only because another has not been made yet (two branches that changed places), so go round until nothing changes.
+        do { var again = false; for ((id, p) in edits.parent) if (find(built, id) != null && find(built, p) != null && parentOf(built, id)?.id != p && move(built, id, p)) again = true } while (again)
+        for (n in all(built)) edits.order[n.id]?.let { want ->
+            val made = n.children.toList(); val row = made.filter { it.id in want }.sortedBy { want.indexOf(it.id) }.toMutableList()
+            made.forEachIndexed { i, c -> if (row.none { it === c }) row.add(if (i == 0) 0 else row.indexOfFirst { it === made[i - 1] } + 1, c) }
+            n.children.clear(); n.children.addAll(row)
+        }
         for ((id, l) in edits.label) find(built, id)?.label = l
         return built to missing
     }

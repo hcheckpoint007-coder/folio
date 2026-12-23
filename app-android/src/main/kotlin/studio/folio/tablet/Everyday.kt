@@ -63,11 +63,10 @@ internal fun MainActivity.makeChecklist(text: String, source: Doc) {
             if (source.id == doc.id && source.kind != Kind.PDF) {
                 // One edit, so one Undo takes it all back.
                 val now = doc
-                edit(now.copy(text = if (now.text.contains(CHECKLIST_HEAD)) now.text.trimEnd() + "\n" + lines + "\n" else now.text.trimEnd() + "\n\n$CHECKLIST_HEAD\n" + lines + "\n"))
-                linkMade(source, source.id, lines, folio.correct.How.COPY, "Checklist row")
+                edit(folio.correct.Links.made(now, now.copy(text = if (now.text.contains(CHECKLIST_HEAD)) now.text.trimEnd() + "\n" + lines + "\n" else now.text.trimEnd() + "\n\n$CHECKLIST_HEAD\n" + lines + "\n"), lines, folio.correct.How.COPY, "Checklist row"))
                 notice("Kept ${keep.size} rows in this note. Undo takes them back.")
-            } else work({ Doc(title = "Checklist · ${source.title}".take(120), kind = Kind.DRAFT, project = source.project, localOnly = source.localOnly,
-                text = "$CHECKLIST_HEAD\nMade on this tablet from “${source.title}”.\n\n$lines\n").also { store.save(it) } }) { made -> linkMade(source, made.id, lines, folio.correct.How.COPY, "Checklist row"); notice("Kept ${keep.size} rows as a new note.") }
+            } else work({ folio.correct.Links.made(source, Doc(title = "Checklist · ${source.title}".take(120), kind = Kind.DRAFT, project = source.project, localOnly = source.localOnly,
+                text = "$CHECKLIST_HEAD\nMade on this tablet from “${source.title}”.\n\n$lines\n"), lines, folio.correct.How.COPY, "Checklist row").also { store.save(it) } }) { notice("Kept ${keep.size} rows as a new note.") }
             sheets.lastOrNull()?.dismiss()
         }, FILL)
     }

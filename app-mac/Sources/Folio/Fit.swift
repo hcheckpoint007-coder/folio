@@ -226,7 +226,7 @@ struct SentenceView: View {
                     (Text(f.phrase).bold() + Text("  \(f.why)")).font(.callout).fixedSize(horizontal: false, vertical: true)
                     if let to = f.suggestion { Button { evidence.change(s.doc, f.start, f.phrase, to, lesson: f.teach == true ? s.text : nil) } label: { Text("Change to \u{201c}\(to)\u{201d}").multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true) } }
                     HStack(spacing: 12) {
-                        if s.doc == note { Button("Show") { evidence.workspace?.area.activeEditor?.reveal(f.start, length: (f.phrase as NSString).length) }.accessibilityLabel("Show \(f.phrase) in the draft") }
+                        if s.doc == note { Button("Show") { evidence.workspace?.reveal(f.start, length: (f.phrase as NSString).length) }.accessibilityLabel("Show \(f.phrase) in the draft") }
                         Button("Keep as Written") { evidence.write("keepWords", ["id": .string(s.doc), "evidence": .string(f.evidence), "phrase": .string(f.phrase)], "Keep as Written") }.accessibilityLabel("Keep \(f.phrase) as written")
                     }
                 }.buttonStyle(.link).font(.callout)
@@ -311,7 +311,7 @@ struct ChecksView: View {
             ForEach(report.caught ?? [], id: \.self) { h in
                 VStack(alignment: .leading, spacing: 4) { (Text(h.phrase).bold() + Text("  \(h.say)")).font(.callout).fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 12) { if let to = h.instead { Button("Change to \u{201c}\(to)\u{201d}") { evidence.change(note, h.start, h.phrase, to) } }
-                        Button("Show") { evidence.workspace?.area.activeEditor?.reveal(h.start, length: (h.phrase as NSString).length) }; Button("Edit Check") { editing = h.recipe } }.buttonStyle(.link).font(.callout) } }
+                        Button("Show") { evidence.workspace?.reveal(h.start, length: (h.phrase as NSString).length) }; Button("Edit Check") { editing = h.recipe } }.buttonStyle(.link).font(.callout) } }
             ForEach((report.checks ?? []).filter { !$0.on }) { c in HStack { Text("\(c.name) is paused").font(.callout).foregroundStyle(.secondary); Button("Edit Check") { editing = c.id }.buttonStyle(.link).font(.callout) } }
             if let id = editing, let c = report.checks?.first(where: { $0.id == id }) { CheckForm(evidence: evidence, note: note, seed: ["recipe": .string(id)], check: c) { editing = nil }.id(id) }
         }

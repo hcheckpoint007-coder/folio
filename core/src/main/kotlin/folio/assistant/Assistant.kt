@@ -385,7 +385,7 @@ object Assistant {
             http.setFixedLengthStreamingMode(bytes.size)
             http.outputStream.use { it.write(bytes) }
             if (provider == Provider.CHATGPT && http.responseCode !in 200..299)
-                throw ChatGptPlan.problem(http.responseCode, http.errorStream?.use { it.readNBytes(65_536).decodeToString() }.orEmpty()).let { if (http.responseCode in 400..499) TurnedDown(it) else AssistantError(it) }
+                throw ChatGptPlan.problem(http.responseCode, http.errorStream?.use { ChatGptPlan.atMost(it, 65_536) }.orEmpty()).let { if (http.responseCode in 400..499) TurnedDown(it) else AssistantError(it) }
             checkStatus(http.responseCode)
             return http.inputStream.bufferedReader().use(read)
         } catch (e: IOException) {

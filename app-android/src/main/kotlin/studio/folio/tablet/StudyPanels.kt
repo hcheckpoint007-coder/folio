@@ -25,7 +25,7 @@ import org.json.JSONObject
 internal fun MainActivity.keepDeck(title: String, text: String, from: Doc) {
     val deck = Doc(title = title.take(120), kind = folio.Kind.DRAFT, project = from.project, tags = listOf(CARDS), localOnly = from.localOnly,
         text = "> Made on this tablet from “${from.title.replace("[", "(").replace("]", ")")}”, without an AI.\n\n${text.replace("<", "＜")}\n")
-    work({ store.save(deck) }, { notice("The deck could not be saved. Your cards are still here; try again.") }) { linkMade(from, deck.id, deck.text, folio.correct.How.REVIEW, "Practice card"); notice("Saved. Its cards come back in Review due cards when it is time.") }
+    work({ store.save(folio.correct.Links.made(from, deck, deck.text, folio.correct.How.REVIEW, "Practice card")) }, { notice("The deck could not be saved. Your cards are still here; try again.") }) { notice("Saved. Its cards come back in Review due cards when it is time.") }
 }
 
 /** The words of a note to study from: its typed text, and the words read from its handwriting. */
@@ -108,6 +108,7 @@ internal fun MainActivity.testMe(text: String, source: Doc) {
             when {
                 m is TestMe.Mark.Right -> { if (tries == 0 && hint == 0) right++ else if (q !in missed) missed += q; outcome.text = "Right. ${q.explain}"; next.visibility = View.VISIBLE }
                 giveUp -> { if (q !in missed) missed += q; outcome.text = "The answer: ${q.answer}. ${q.explain}"; next.visibility = View.VISIBLE }
+                m is TestMe.Mark.Open -> outcome.text = "${m.why} This is not counted as a try. Write the steps between, or go on another way."
                 m is TestMe.Mark.Step -> { tries++; outcome.text = "Line ${m.line} does not follow yet. ${m.why}" }
                 m is TestMe.Mark.Wrong -> { tries++; outcome.text = if (q.kind == Question.Kind.WORKING) "Not yet. ${m.why}" else "Not yet. Try again, or ask for a hint." }
             }

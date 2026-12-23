@@ -289,8 +289,10 @@ final class PaperView: PDFView {
     /// Selected lines of the first page the selection touches, in Folio's fractions.
     /// With the highlighter switched on, a passage is marked as soon as selecting it is finished, as in Preview.
     private var marking: Task<Void, Never>?
+    /// What finding selects is shown, not chosen, so the highlighter leaves it alone.
+    private var showing = false
     private func selectionMovedForHighlighter() {
-        guard workspace.highlighting else { return }
+        guard workspace.highlighting, !showing else { return }
         marking?.cancel()
         marking = Task { [weak self] in
             // Wait for the drag to end: the selection has stopped changing and the button is up.
@@ -370,7 +372,9 @@ final class PaperView: PDFView {
     }
     private func showMatch() {
         count.stringValue = matches.isEmpty ? "Not found" : "\(match + 1) of \(matches.count)"
-        if matches.indices.contains(match) { paper.go(to: matches[match]); paper.setCurrentSelection(matches[match], animate: true) }
+        if matches.indices.contains(match) { marking?.cancel(); showing = true; paper.go(to: matches[match]); paper.setCurrentSelection(matches[match], animate: true)
+            // The word of a changed selection can come one turn of the run loop later.
+            DispatchQueue.main.async { DispatchQueue.main.async { [weak self] in self?.showing = false } } }
     }
     @objc private func step(_ control: NSSegmentedControl) { findNext(control.selectedSegment == 0 ? -1 : 1) }
     func findNext(_ by: Int) { guard !matches.isEmpty else { beginFind(); return }; match = (match + by + matches.count) % matches.count; showMatch() }

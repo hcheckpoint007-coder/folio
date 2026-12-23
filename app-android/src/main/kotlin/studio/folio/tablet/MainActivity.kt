@@ -181,6 +181,8 @@ internal open class MainActivity : Activity() {
     var titleView: TextView? = null
     var pendingPaper: PaperDestination? = null
     var pendingOutput: ((OutputStream) -> Unit)? = null
+    /** What the archive just written could not hold, in words. */
+    @Volatile internal var exportLacks: String? = null
     var reattach: Excerpt? = null
     private var opening = true
     internal var failed = false
@@ -200,6 +202,7 @@ internal open class MainActivity : Activity() {
     private val redo = ArrayDeque<Change>()
     var copiedInk: Pair<String, List<Stroke>>? = null
     private var afterSave: (() -> Unit)? = null
+    private var refreshWaits = false
     private val saveText = Runnable { flush() }
 
     /** Coming back, the library reads its own AI switch again: another screen of the same app, such as Learn Folio, may have run in between. */
@@ -237,16 +240,19 @@ internal open class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setBackgroundColor(colors.desk)
         })
-        // Restored after the process ended: the share was handled when it arrived, so it is not saved twice.
-        val shared = if (state == null) sharedItem(intent) else null
+        // Restored after the process ended: the share was handled when it arrived, so it is not saved twice. One that never got as far as an open library still is.
+        val fresh = state == null || state.getBoolean("opening")
+        if (state != null && fresh) early += (if (Build.VERSION.SDK_INT >= 33) state.getParcelableArrayList("early", Intent::class.java)
+            else @Suppress("DEPRECATION") state.getParcelableArrayList<Intent>("early")).orEmpty()
+        val shared = if (fresh) sharedItem(intent) else null
         work({
             store = Store(libraryRoot())
-            val prior = prefs.getString("last", null)?.let(store::get)?.takeUnless { it.deleted }
+            val prior = prefs.getString("last", null)?.let(store::getWhole)?.takeUnless { it.deleted }
             val value = if (sample) store.sample() else prior ?: store.firstActive() ?: blankNote().doc
             val otherId = if (sample) {
                 if (intent.getBooleanExtra("split", false)) "sample-paper" else null
             } else prefs.getString("split.${value.id}", null)
-            value to otherId?.let(store::get)?.takeIf { !it.deleted && it.kind == Kind.PDF }
+            value to otherId?.let(store::getWhole)?.takeIf { !it.deleted && it.kind == Kind.PDF }
         }, failure = {
             dialog("Library unavailable", label("Folio could not open this library. Check available storage and try again. Your files have been left in place."), "Retry") { recreate() }
         }) { value ->
@@ -266,10 +272,12 @@ internal open class MainActivity : Activity() {
                 if (focusMode || settings.mode != Mode.WRITE) render()
             }
             if (shared != null) receiveShared(shared)
-            if (state == null && intent.action == QUICK_NOTE) quickCreate()
+            if (fresh && intent.action == QUICK_NOTE) quickCreate()
             // Opened from the launcher: start where everything is in view. Anything asked for by name opens directly.
-            else if (state == null && shared == null && !sample && profileName == "library" && intent.action == Intent.ACTION_MAIN && prefs.getBoolean("startHome", true)) home()
+            else if (fresh && shared == null && early.isEmpty() && !sample && profileName == "library" && intent.action == Intent.ACTION_MAIN && prefs.getBoolean("startHome", true)) home()
             if (profileName == "library" || BuildConfig.TRIAL) offerQuickNoteShortcut()
+            heldAnswer?.let { (code, uri) -> heldAnswer = null; answered(code, uri) }
+            early.toList().also { early.clear() }.forEach(::take)
         }
     }
 
@@ -292,7 +300,12 @@ internal open class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (opening) return
+        // Kept until the library is open, also where opening has to be tried again.
+        if (opening) { early += intent; return }
+        take(intent)
+    }
+    private val early = ArrayList<Intent>()
+    private fun take(intent: Intent) {
         sharedItem(intent)?.let { receiveShared(it) }
         if (intent.action == QUICK_NOTE) quickCreate()
     }
@@ -302,7 +315,7 @@ internal open class MainActivity : Activity() {
             outState.putString("resumeId",doc.id)
             outState.putBoolean("focus",focusMode)
             outState.putString("tool",settings.mode.name)
-        }
+        } else { outState.putBoolean("opening", true); outState.putParcelableArrayList("early", ArrayList(early)) }
         super.onSaveInstanceState(outState)
     }
 
@@ -312,6 +325,20 @@ internal open class MainActivity : Activity() {
         super.onStart()
         shown = true
         if (::services.isInitialized) services.foreground(true)
+        pageList?.refill()
+    }
+
+    /** What an open window lets go of when nobody looks. Each takes its own away when it closes. */
+    internal val spare = ArrayList<() -> Unit>()
+
+    /** Folio is out of sight. Pictures that can be made again are let go, so that Android has less reason to end it. */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (shown || level < android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) return
+        if (::sheet.isInitialized) { sheet.pdf?.release(); sheet.release() }
+        left?.let { it.pdf?.release(); it.release() }
+        pageList?.release()
+        spare.toList().forEach { it() }
     }
 
     override fun onStop() {
@@ -344,11 +371,14 @@ internal open class MainActivity : Activity() {
         (inspector as? Popover)?.drop()
         sheets.toList().forEach(Sheet::drop)
         (librarySheet as? Full)?.drop()
+        // Its dismissal is told later, or not at all when this screen is made anew: it is closed here.
+        pageList?.let { (it.panel as? Full)?.drop(); it.close() }
         if (staged) leaf.drop()
         if (::directAI.isInitialized) directAI.close()
         if (::services.isInitialized) services.close()
         if (::sheet.isInitialized) sheet.pdf?.close()
         left?.pdf?.close()
+        closeRuns()
         pages.shutdown()
         heavy.shutdown()
         db.shutdown()
@@ -365,6 +395,10 @@ internal open class MainActivity : Activity() {
             (if (long) heavy else db).execute {
                 val value = try { task() } catch (error: Exception) {
                     main.post { if (!isDestroyed) failure(error) }
+                    return@execute
+                } catch (error: OutOfMemoryError) {
+                    // One picture that is too large ends that task, not Folio.
+                    main.post { if (!isDestroyed) failure(java.io.IOException("Not enough memory", error)) }
                     return@execute
                 }
                 main.post { if (!isDestroyed) done(value) }
@@ -386,6 +420,9 @@ internal open class MainActivity : Activity() {
         if (opening || isDestroyed) return
         main.removeCallbacks(laterRefresh)
         if (busyWriting()) { main.postDelayed(laterRefresh, 250); return }
+        flush()
+        // Something a person asked for may already wait for this save. It goes first and is never replaced.
+        if (!failed && (writes > 0 || persisted !== doc)) { refreshWaits = true; return }
         saved {
             val active = doc
             work({ store.get(active.id) to store.conflicts().size }) { (next, conflicts) ->
@@ -575,6 +612,7 @@ internal open class MainActivity : Activity() {
     private fun writeError() {
         failed = true
         afterSave = null
+        refreshWaits = false
         updateState()
         notice("Not saved. Keep Folio open, free space and tap Retry.")
     }
@@ -591,7 +629,11 @@ internal open class MainActivity : Activity() {
                 savedAt=revision.timestamp
                 localBase = snapshot
                 revision.doc
-            } catch (_: Exception) { null }
+            } catch (e: Throwable) {
+                // Too little memory to write it now is a failed save, with Retry, and not the end of Folio and of what is on the page.
+                if (e !is Exception && e !is OutOfMemoryError) throw e
+                null
+            }
             // A decoded revision can own a new list of thousands of equal
             // strokes. Do the deep comparison here, off the input thread.
             val reconciled = result != null && result != snapshot
@@ -616,6 +658,7 @@ internal open class MainActivity : Activity() {
                     val resume = afterSave
                     afterSave = null
                     resume?.invoke()
+                    if (refreshWaits) { refreshWaits = false; refresh() }
                 }
             }
             if (done) return
@@ -1064,6 +1107,37 @@ internal open class MainActivity : Activity() {
         return super.onKeyDown(keyCode, event)
     }
 
+    /** Says how many pages fit in one PDF copy, and leads back to where the pages are chosen. */
+    private fun copyTooLong(limit: CopyTooLong, left: String?) {
+        val file = when (left) {
+            "removed" -> "No file was saved."
+            "kept" -> "The existing file was not changed."
+            else -> "Delete the empty file that was left."
+        }
+        val pages = if (limit.fits < 2) "Page ${limit.first + 1} fits" else "Pages ${limit.first + 1} to ${limit.first + limit.fits} fit"
+        dialog("Too many pages for one copy", label("This tablet does not have enough memory to copy these pages at once. $pages. Make the rest as another copy. $file"), "Choose pages") { exports() }
+    }
+
+    /** The voice note was asked for before the microphone was allowed, so it opens now. */
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == MICROPHONE && !opening && grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) voiceNote()
+    }
+
+    /** What was picked while Folio had to start again behind the picker. It waits here until the library is open. */
+    internal var heldAnswer: Pair<Int, Uri>? = null
+        private set
+
+    private fun answered(code: Int, uri: Uri) {
+        if (opening) { heldAnswer = code to uri; return }
+        when (code) {
+            9620 -> services.readQr(uri)
+            9621 -> services.offerBackupFolder(uri)
+            PICK_ARCHIVE -> importArchive(uri)
+            PICK_BACKUP -> findBackups(uri)
+        }
+    }
+
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -1074,20 +1148,22 @@ internal open class MainActivity : Activity() {
         if (requestCode == EXPORT) pendingOutput = null
         if (resultCode != RESULT_OK || uri == null || uri.scheme != "content") return
         when (requestCode) {
-            9620 -> services.readQr(uri)
-            9621 -> services.offerBackupFolder(uri)
+            9620, 9621, PICK_ARCHIVE, PICK_BACKUP -> answered(requestCode, uri)
             PICK_PDF -> if (destination != null && !opening) receivePaper(uri, destination)
                 else notice("Import paused. Choose the destination and PDF again. No file was added.")
-            PICK_ARCHIVE -> importArchive(uri)
             EXPORT -> if (output != null) work({
-                writeExport(uri, output)
-            }, failure = { error ->
-                notice(when (error.message) {
+                exportLacks = null
+                // Told as a failure of the writing, so that what is said about the file stays true.
+                writeExport(uri) { out -> try { output(out) } catch (error: OutOfMemoryError) { throw java.io.IOException("Not enough memory", error) } }
+            }, long = true, failure = { error ->
+                val tooLong = error.cause as? CopyTooLong
+                if (tooLong != null) copyTooLong(tooLong, error.message)
+                else notice(when (error.message) {
                     "removed" -> "Export failed. No file was saved. Check free space and try again."
                     "kept" -> "Export failed. The existing file was not changed."
                     else -> "Export failed. Delete the incomplete file, then try again."
                 })
-            }) { notice("Export complete") }
+            }) { exportLacks?.let { exportLacks = null; dialog("Exported, but not everything", label(it)) } ?: notice("Export complete") }
             else notice("Export interrupted. Your original is safe. Choose Save a copy again.")
         }
     }

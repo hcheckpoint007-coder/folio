@@ -45,6 +45,11 @@ import AppKit
         let v = view("# A\n\na\n\n## A1\n\n# B\n\nb\n"); at(v, "# B"); v.moveSectionUp(nil); XCTAssertEqual(v.string.components(separatedBy: "\n").filter { !$0.isEmpty }, ["# B", "b", "# A", "a", "## A1"])
         v.moveSectionDown(nil); XCTAssertEqual(v.string.components(separatedBy: "\n").filter { !$0.isEmpty }, ["# A", "a", "## A1", "# B", "b"])
     }
+    /// The caret stood in the empty lines at the end of a section that is now the last one.
+    func testMovingASectionDownNeverPutsTheCaretPastTheEnd() {
+        let v = view("# A\n\n# B"); v.setSelectedRange(NSRange(location: 4, length: 0)); v.moveSectionDown(nil)
+        XCTAssertEqual(v.string, "# B\n\n# A"); XCTAssertLessThanOrEqual(NSMaxRange(v.selectedRange()), (v.string as NSString).length)
+    }
     func testOutlineIgnoresHeadingsInsideCode() { XCTAssertEqual(Outline.headings("# One\n```\n# not\n```\n## Two\n").map(\.title), ["One", "Two"]) }
 
     /// Typing in a long note has to stay well inside one frame.

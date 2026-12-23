@@ -6,7 +6,6 @@ import android.view.Gravity
 import android.widget.RadioButton
 import folio.answer.Purse
 import folio.answer.Reach
-import folio.answer.Spent
 
 /** How far Folio may go for an answer, what it may cost, and what it did cost. Nothing here contacts a service. */
 internal fun MainActivity.aiLimits(changed: () -> Unit = {}) {
@@ -18,6 +17,7 @@ internal fun MainActivity.aiLimits(changed: () -> Unit = {}) {
     val (one, month) = runCatching { purse.limits() }.getOrDefault(0L to 0L); val spent = runCatching { purse.spent() }.getOrNull()
     say("What it may cost", Scale.CONTROL, colors.ink, Space.L)
     say(if (spent == null) "The record of requests cannot be read, so nothing that costs money is sent. Clear it to begin again." else "${Purse.dollars(spent)} of ${Purse.dollars(month)} is used or set aside this month. Plans you already pay for are not counted here.")
+    say("Requests with an unknown price are not counted here, so what they cost can go beyond these limits. They are sent only where you allowed unknown cost.")
     fun money(hint: String, v: Long) = field(hint, java.math.BigDecimal(v).movePointLeft(9).stripTrailingZeros().toPlainString()).apply { inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL; contentDescription = hint }
     say("Most for one request, in dollars", Scale.CAPTION, top = Space.S); val a = money("Most for one request, in dollars", one); box.mount(a, FILL)
     say("Most for a month, in dollars", Scale.CAPTION, top = Space.S); val b = money("Most for a month, in dollars", month); box.mount(b, FILL)
@@ -39,8 +39,7 @@ private fun MainActivity.record() {
     val box = column(); val list = runCatching { purse.entries() }.getOrDefault(emptyList()).asReversed().take(100)
     if (list.isEmpty()) box.mount(label("Nothing has been sent yet.", Scale.CONTROL, colors.soft), FILL)
     for ((i, e) in list.withIndex()) { if (i > 0) box.mount(android.view.View(this).apply { setBackgroundColor(colors.rule) }, FILL, 1)
-        val cost = when { e.again -> "Opened again, nothing sent"; e.plan -> "Your plan"; e.state == Spent.State.UNKNOWN -> "Not known, up to ${Purse.dollars(e.reserved)}"; e.state == Spent.State.FREED -> "Not sent"; e.state == Spent.State.FAILED -> "Refused, nothing charged"; e.state == Spent.State.RESERVED -> "On its way, up to ${Purse.dollars(e.reserved)}"; e.actual != null -> Purse.dollars(e.actual!!); e.reserved == 0L -> "Free"; else -> "Up to ${Purse.dollars(e.reserved)}" }
         val size = listOfNotNull(e.input?.let { "$it in" }, e.output?.let { "$it out" }).joinToString(", ").let { if (it.isEmpty()) "" else " · $it tokens" } + (e.ms?.let { " · ${(it + 500) / 1000} s" } ?: "")
-        box.mount(label("", Scale.SMALL).apply { text = android.text.SpannableStringBuilder("${e.route}${if (e.model.isEmpty()) "" else " · ${e.model}"}\n").apply { val at = length; append("${DateUtils.formatDateTime(this@record, e.at, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_ALL)} · $cost$size"); setSpan(android.text.style.ForegroundColorSpan(colors.soft), at, length, 0) }; gravity = Gravity.START; setPadding(0, dp(8), 0, dp(8)) }, FILL) }
+        box.mount(label("", Scale.SMALL).apply { text = android.text.SpannableStringBuilder("${e.route}${if (e.model.isEmpty()) "" else " · ${e.model}"}\n").apply { val at = length; append("${DateUtils.formatDateTime(this@record, e.at, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_ALL)} · ${e.cost}$size"); setSpan(android.text.style.ForegroundColorSpan(colors.soft), at, length, 0) }; gravity = Gravity.START; setPadding(0, dp(8), 0, dp(8)) }, FILL) }
     dialog("Record of requests", box)
 }

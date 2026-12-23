@@ -96,6 +96,21 @@ class AnswerTest {
         assertEquals("\\unknown x", Tex.plain("\\unknown x").replace("\\unknownx", "\\unknown x")); assertTrue("ε" in Tex.plain("\\varepsilon")); Tex.read("{".repeat(5000)); Tex.read("\\frac".repeat(900))
     }
 
+    @Test fun groupedNumbersAreComparedWholeAndTwoReadingsAreNotJudged() {
+        fun said(source: String, t: String) = Answer("answer-0001", "Q", doc = "n", sources = listOf(Source("E1", source, "X", "x"))).reading(t, true).let { Check.of(it, it.sections[0]) }
+        fun wrong(source: String, t: String) = said(source, t).filter { it.kind == Remark.Kind.TROUBLE }.map { it.text }
+        // The same number in either grouping stands; a different one is named whole.
+        assertEquals(emptyList(), wrong("The flat costs 1250000 rupees.", "The flat costs ₹12,50,000 [E1].")); assertEquals(emptyList(), wrong("The flat costs ₹12,50,000.", "The flat costs 1,250,000 rupees [E1]."))
+        assertEquals(listOf("12,50,000 does not stand in E1"), wrong("The flat costs ₹12,60,000.", "The flat costs ₹12,50,000 [E1]."))
+        assertEquals(listOf("1,250.75 does not stand in E1"), wrong("The desk costs $1,250.50.", "The desk costs $1,250.75 [E1]."))
+        // Two readings: neither right nor wrong, unless the source writes the very same.
+        for (t in listOf("€12,50", "€1.200")) { val r = said("The ticket costs 1250 or 1200 euros.", "The ticket costs $t [E1].")
+            assertTrue(r.none { it.kind == Remark.Kind.TROUBLE } && r.any { it.kind == Remark.Kind.OPEN && "two ways" in it.text }, "$t -> $r")
+            assertTrue(said("The ticket costs $t today.", "The ticket costs $t [E1].").none { "two ways" in it.text || it.kind == Remark.Kind.TROUBLE }, t) }
+        // A plain decimal with three places is a decimal.
+        assertEquals(emptyList(), wrong("Pi is about 3.142 here.", "Pi is about 3.142 [E1]."))
+    }
+
     @Test fun folioChecksWhatItCanWithoutAModel() {
         val a = answer(); fun said(i: Int, b: Answer = a) = Check.of(b, b.sections[i])
         assertTrue(said(1).any { it.kind == Remark.Kind.FOUND && it.text == "14 is 72 − 58" }, said(1).toString())
@@ -175,6 +190,10 @@ class AnswerTest {
         val purse = Purse(File(room(), "p.json")); assertTrue("cannot say" in assertFailsWith<OverLimit> { purse.reserve("a", "Claude key", "m", null) }.message!!)
         purse.allow("Claude key", true); purse.reserve("a", "Claude key", "m", null); purse.reserve("b", "ChatGPT plan", "m", null, plan = true); purse.setLimits(0, 0); purse.reserve("c", "OpenRouter", "free", 0); assertFailsWith<OverLimit> { purse.reserve("d", "OpenRouter", "m", 1) }
         assertNull(Price("x", "0").most(10, 10)); assertTrue(Price("0", "0").free); assertEquals(0L, Price("0", "0").most(90_000, 4000, 1)); assertEquals(Purse.nano(0.0000005 * 1000 + 0.0000025 * 2000), Price("0.0000005", "0.0000025").most(1000, 2000))
+        // A month with very many requests is still counted whole: older entries go, what this month cost does not.
+        val at = room(); val busy = Purse(File(at, "busy.json")); busy.setLimits(100, 100); busy.reserve("paid", "Claude key", "m", 90); busy.again("Claude key", "m")
+        val f = File(at, "many.json"); val book = kotlinx.serialization.json.Json.parseToJsonElement(File(at, "busy.json").readText()) as kotlinx.serialization.json.JsonObject; val (paid, free) = book["entries"] as kotlinx.serialization.json.JsonArray
+        f.writeText(kotlinx.serialization.json.JsonObject(book + ("entries" to kotlinx.serialization.json.JsonArray(listOf(paid) + List(2100) { free }))).toString()); val many = Purse(f); many.again("Claude key", "m"); assertEquals(90, many.spent()); assertTrue("is left" in assertFailsWith<OverLimit> { many.reserve("next", "Claude key", "m", 20) }.message!!)
         val broken = File(room(), "b.json").apply { writeText("{") }; assertFailsWith<OverLimit> { Purse(broken).reserve("a", "r", "m", 1) }; assertEquals("$0.02", Purse.dollars(Purse.nano(0.011)))
     }
 
@@ -250,5 +269,44 @@ class AnswerTest {
         val purse = Purse(File(room(), "p.json")); purse.setLimits(100, 100); purse.allow("X", true); purse.reserve("a", "X", "m", 100); assertTrue("used up" in assertFailsWith<OverLimit> { purse.reserve("b", "X", "m", null) }.message!!)
         val blocked = File(room(), "file").apply { writeText("") }; assertTrue("cannot be written" in assertFailsWith<OverLimit> { Purse(File(blocked, "p.json")).reserve("a", "X", "m", 1) }.message!!); assertFalse(Purse(File(room(), "b.json").apply { writeText("{") }).allows("X"))
         val list = File(room(), "prices.json"); val before = folio.assistant.Assistant.prices; list.writeText("""{"m":{"input":"0.000002","output":"0.00001"}}"""); folio.assistant.Assistant.keepPrices(list); assertEquals("0.000002", folio.assistant.Assistant.prices["m"]?.input); folio.assistant.Assistant.keepPrices(File(room(), "none")); assertTrue(folio.assistant.Assistant.prices.isEmpty() || before.isNotEmpty())
+    }
+
+    @Test fun aSumIsNeverCalledRightOrWrongForAPartOfWhatIsWritten() {
+        fun kind(t: String) = Check.sum(t)?.kind
+        for (t in listOf("1 / 2 = .5", "3² + 4² = 5²", "37 × 33 = 1.2 × 10³", "3.5 m × 3.4 m = 11.9 m²", "0.02 + 0.03 = .05")) assertEquals(Remark.Kind.FOUND, kind(t), "$t -> ${Check.sum(t)}")
+        for (t in listOf("10 / 2 = .5", "2 + 3 = 5²", "37 × 33 = 1.3 × 10³", "1 + 1 = 2 × 10²")) assertEquals(Remark.Kind.TROUBLE, kind(t), "$t -> ${Check.sum(t)}")
+        // Dots where a number should be are not a number, and never stop the answer from being shown.
+        for (t in listOf("30% − 25% = ... points", "30% − 25% = , pp", "2 + 2 = ...")) assertEquals(Remark.Kind.OPEN, kind(t), t)
+        // The fraction as it is drawn and the line it is checked as say the same.
+        for (t in listOf("\\frac{3}{4} \\div \\frac{1}{2} = 1.5", "\\frac{2}{3}^2 = \\frac{4}{9}", "2 \\times \\frac{3}{4} = 1.5")) assertEquals(Remark.Kind.FOUND, kind(Tex.plain(t)), "$t -> ${Tex.plain(t)} ${Check.sum(Tex.plain(t))}")
+        assertEquals(Remark.Kind.TROUBLE, kind(Tex.plain("\\frac{3}{4} \\div \\frac{1}{2} = 0.375")))
+        assertEquals(Remark.Kind.OPEN, kind(Tex.plain("2\\frac{1}{2} = 2.5")), Tex.plain("2\\frac{1}{2} = 2.5"))
+    }
+
+    @Test fun formulasKeepTheirMeaningOnOneLine() {
+        fun p(t: String) = Tex.plain(t)
+        assertEquals("(1/2)mv²", p("\\frac{1}{2}mv^2")); assertEquals("1/2x", p("\\frac{1}{2x}")); assertEquals("(1/2)x", p("\\frac12 x"))
+        assertEquals("(2/3)", p("\\left(\\frac23\\right)")); assertEquals("a/b + c", p("\\frac{a}{b} + c")); assertEquals("2 1/2", p("2\\frac{1}{2}"))
+        assertEquals("A ⇌ B", p("A \\rightleftharpoons B")); assertEquals("(a ⇀ b)", p("\\left(a \\rightharpoonup b\\right)"))
+        assertTrue("\\righttail" in p("a \\righttail b"), "a command it does not know is shown by its name")
+        val grid = p("\\begin{pmatrix} 1 & 2 \\\\[4pt] 3 & 4 \\end{pmatrix}"); assertTrue("4pt" !in grid && "3" in grid, grid)
+        assertTrue(p("\\begin{Bmatrix} 1 \\end{Bmatrix}").let { it.startsWith("{") && it.endsWith("}") }); assertTrue("‖" in p("\\begin{Vmatrix} 1 \\end{Vmatrix}"))
+        assertTrue("*" !in p("\\operatorname*{argmax}_x f"), p("\\operatorname*{argmax}_x f"))
+    }
+
+    @Test fun aPageWithBracketsInItsAddressIsStillASource() {
+        val found = Web.sources(listOf(Page("https://en.wikipedia.org/wiki/Mercury_(planet)", "Mercury")), 1, "")
+        assertEquals("https://en.wikipedia.org/wiki/Mercury_%28planet%29", found.single().url)
+        for (t in listOf("See [Mercury](https://en.wikipedia.org/wiki/Mercury_(planet)).", "See [Mercury](https://en.wikipedia.org/wiki/Mercury_%28planet%29).")) assertEquals("See Mercury [E1].", Web.cite(t, found))
+        assertEquals("See [E1].", Web.cite("See https://en.wikipedia.org/wiki/Mercury_(planet).", found))
+        assertEquals("(see [E1])", Web.cite("(see https://en.wikipedia.org/wiki/Mercury_(planet))", found))
+        assertEquals(found.single().url, Web.safe(found.single().url), "read again from the note, it is the same address")
+    }
+
+    @Test fun aHostileLineDoesNotHoldUpTheFigures() {
+        val line = "a: " + "1/1 ".repeat(2500) + ",".repeat(9000)
+        val from = System.nanoTime(); Live.found(line); assertTrue(System.nanoTime() - from < 2_000_000_000L)
+        assertTrue("belongs to “a”" in Attention.read(listOf("size: 4", "scores: 3, 2", "words: a, b")).drawn.spoken)
+        assertTrue("belong to “a” and “b”" in Attention.read(listOf("size: 4", "scores: 3, 3, 1", "words: a, b, c")).drawn.spoken)
     }
 }

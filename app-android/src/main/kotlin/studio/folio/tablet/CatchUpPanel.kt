@@ -59,14 +59,14 @@ internal fun MainActivity.catchUp(id: String = doc.id) {
         // What a correction left for review: the exact fields, each still saying the old number until the person looks.
         val left = flaggedFor(now)
         if (left.isNotEmpty()) { val src = store.get(left.first().from.doc)
-            val now = src?.let { folio.correct.Quantities.find(it.numberText(), left.first().from.key) }
+            val now = src?.let { folio.correct.Quantities.find(folio.correct.Links.numbers(it), left.first().from.key) }
             box.mount(label("${left.size} linked item${if (left.size == 1) "" else "s"} still need${if (left.size == 1) "s" else ""} review: " + left.joinToString { "${it.label} (${it.field.take(40)})" }, 14, colors.accent), FILL)
             if (src != null && now != null && !folio.correct.Quantities.same(now.value, left.first().from.value))
                 box.mount(primary("Review them") { sheets.lastOrNull()?.dismiss(); reviewCorrection(src, left.first().from, now.value, "plan", left.map { it.id }.toSet()) }, FILL) }
         if (c.changes.isNotEmpty()) box.mount(button("See all changes (${c.changes.size})") { dialog("All changes", label(c.changes.joinToString("\n\n") { (a, b) -> "– ${a ?: "(new)"}\n+ ${b ?: "(removed)"}" })) }, FILL)
         box.mount(row().apply {
-            mount(button("Mark reviewed") { keepCheckpoint(cp.copy(revision = store.headId(id) ?: cp.revision)); notice("Marked reviewed. Changes from now on will be shown next time."); sheets.lastOrNull()?.dismiss() })
-            mount(button("Continue here…") { val f = field("Your next step, in your words", cp.goal.orEmpty()); dialog("Continue here", f, "Keep") { keepCheckpoint(cp.copy(goal = f.text.toString().trim().ifBlank { null })) } })
+            mount(button("Mark reviewed") { val at = checkpoint(id) ?: cp; keepCheckpoint(at.copy(revision = store.headId(id) ?: at.revision)); notice("Marked reviewed. Changes from now on will be shown next time."); sheets.lastOrNull()?.dismiss() })
+            mount(button("Continue here…") { val f = field("Your next step, in your words", cp.goal.orEmpty()); dialog("Continue here", f, "Keep") { keepCheckpoint((checkpoint(id) ?: cp).copy(goal = f.text.toString().trim().ifBlank { null })) } })
         }, FILL)
         box.mount(row().apply {
             mount(button("Wrong place") { sheets.lastOrNull()?.dismiss(); open(now) })

@@ -68,7 +68,7 @@ class Held(docs: Collection<Doc>) {
     fun passage(id: String) = id in passages
     /** The document without what is held back: no passage, no note on it, and none of its words on the page. Null when all of it is. */
     fun cover(d: Doc): Doc? { if (d.id in whole) return null; if (passages.isEmpty()) return d; val shut = d.excerpts.filter { it.id in passages }; if (shut.isEmpty()) return d
-        val pages = d.pageText.mapIndexed { i, t -> shut.filter { it.page == i }.fold(t) { page, e -> val words = e.quote.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }; val at = if (words.isEmpty()) null else Regex(words.joinToString("\\s+") { Regex.escape(it) }).find(page); if (at == null) "" else page.replaceRange(at.range, " ") } }
+        val pages = d.pageText.mapIndexed { i, t -> shut.filter { it.page == i }.fold(t) { page, e -> val words = e.quote.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }; val said = if (words.isEmpty()) null else Regex(words.joinToString("\\s+") { Regex.escape(it) }); if (said == null || !said.containsMatchIn(page)) "" else said.replace(page, " ") } }
         return d.copy(pageText = pages, excerpts = d.excerpts - shut.toSet(), strokes = d.strokes.filterNot { s -> shut.any { it.page == s.page } && s.link?.substringAfterLast('/') in passages }) }
     /** For a search over the whole library: the paper is there, and what it says stays closed. */
     fun mask(h: Hit): Hit = if (shows(h)) h else h.copy(snippet = "Held back until you open it from what you expected", page = null, offset = null, ink = null)

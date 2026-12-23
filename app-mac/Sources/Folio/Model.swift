@@ -61,6 +61,8 @@ struct NoteDocument: Decodable, Identifiable {
     var conflict: Bool?
     var title: String, kind: NoteKind, project: String, notebook: String, tags: [String]
     var pinned: Bool, deleted: Bool, localOnly: Bool, protected: Bool
+    /// True for a note that was kept on this Mac before and is not now. Its history keeps it from syncing; a copy of it syncs.
+    var staysHere: Bool?
     var stamp: Double, pages: Int, strokes: Int, excerpts: Int, snippet: String, author: String, year: String
     var text: String, pdf: String?, source: Source, bookmarks: [Int]
     var passages: [Passage], frames: [InkFrame], inkPages: [Int], transcripts: [Transcript]
@@ -108,6 +110,8 @@ struct Choices: Decodable { struct Choice: Decodable, Identifiable { let excerpt
 struct SyncStatus: Decodable, Equatable {
     var status: String; var paired, listening: Bool; var invitation, fingerprint: String?; var addresses: [String]
     var state: String? = nil, label: String? = nil
+    /// What stops everything from arriving, and what to do about it.
+    var problem: String? = nil
     var pending: Int? = nil, conflicts: Int? = nil, port: Int? = nil
     var confirmed: Double? = nil, received: Double? = nil
     var watching: Bool? = nil, paused: Bool? = nil

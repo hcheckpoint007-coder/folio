@@ -51,6 +51,21 @@ internal class RunFlowTest : WindowWalk() {
         assertTrue(on { openRuns() }.isEmpty())
     }
 
+    /** Learn Folio is a second screen of the same app, with a library of its own. Closing it ends its own work only. */
+    @Test fun closingLearnFolioLeavesTheRunBehindItAlone() = walk {
+        book(); val (atThree, goThree) = hold("q3"); on { makePresentation() }; assertTrue(atThree.await(15, TimeUnit.SECONDS))
+        // Opened and closed the way a person does it: from Folio, so that the screen behind it stays.
+        var learn: PracticeActivity? = null
+        fun closed() = learn!!.isDestroyed
+        on { PracticeActivity.open(this) }
+        val monitor = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
+        until("Learn Folio") { learn = monitor.getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).filterIsInstance<PracticeActivity>().firstOrNull(); learn?.libraryOpen == true }
+        on { learn!!.finish() }; until("Learn Folio closed") { closed() }
+        goThree.countDown(); sees("Ready to review: 8 pages made")
+        assertEquals("the finished run is on the device", 8, on { openRuns().single().done })
+        tap("Keep"); sees("Kept as a new note."); assertEquals(1, on { store.list().count { it.title == "Slides · Book" } })
+    }
+
     @Test fun stopIsImmediateAndFinal() = walk {
         book(); val (atThree, goThree) = hold("q3")
         on { makePresentation() }; assertTrue(atThree.await(15, TimeUnit.SECONDS))

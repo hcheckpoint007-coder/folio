@@ -3,6 +3,7 @@ package folio.answer
 import folio.compute.Exact
 import folio.compute.Formula
 import folio.compute.Refused
+import folio.compute.Roots
 import folio.compute.Term
 import java.math.BigDecimal
 import java.util.Locale
@@ -59,7 +60,7 @@ sealed class Live {
         /** What can be drawn from words that are there: a formula of a curve, counts by kind, or the attention formula with scores to try. Nothing is guessed beyond them. */
         fun found(text: String): List<Live> { val lines = text.take(20_000).lines().map { it.trim().removePrefix("-").removePrefix("•").trim() }; val out = ArrayList<Live>()
             for (l in lines) if (l.length < 80) Graph.from(l.trimEnd('.', ','))?.let { out += it }
-            var i = 0; while (i < lines.size) { var j = i; while (j < lines.size && counts.matches(lines[j])) j++; if (j - i in 2..5) runCatching { Rates.read(lines.subList(i, j)) }.getOrNull()?.let { out += it }; i = maxOf(j, i) + 1 }
+            var i = 0; while (i < lines.size) { var j = i; while (j < lines.size && lines[j].length < 400 && counts.matches(lines[j])) j++; if (j - i in 2..5) runCatching { Rates.read(lines.subList(i, j)) }.getOrNull()?.let { out += it }; i = maxOf(j, i) + 1 }
             if (scaled.containsMatchIn(text)) out += Attention.read(listOf("size: 4", "scores: 0, 2", "words: first word, second word")); return out.distinctBy { it.source() }.take(3) }
         /** An answer made of one figure, on this device. */
         fun answer(l: Live, id: String, question: String, doc: String, route: String, at: Long) = Answer(id, question, doc = doc, route = route, made = at).adding(l.block(), at)
@@ -121,9 +122,9 @@ class Graph private constructor(private val formula: String, private val term: T
     /** Where it meets the axis, exactly when that can be written as a fraction. */
     private fun roots(): List<Pair<Double, String>> { val (c, b, a) = parts; if (a == Z) return if (b == Z) emptyList() else (-c / b).let { listOf(it.double to say(it)) }
         val d = b * b - Exact.of(4L) * a * c; if (d < Z) return emptyList(); val two = Exact.of(2L) * a; if (d == Z) return (-b / two).let { listOf(it.double to say(it)) }
-        val r = d.over.sqrt(); val s = d.under.sqrt(); if (r * r == d.over && s * s == d.under) { val q = Exact.of(r, s); return listOf((-b - q) / two, (-b + q) / two).sorted().map { it.double to say(it) } }
+        val r = Roots.floor(d.over); val s = Roots.floor(d.under); if (r * r == d.over && s * s == d.under) { val q = Exact.of(r, s); return listOf((-b - q) / two, (-b + q) / two).sorted().map { it.double to say(it) } }
         // The larger one first, and the other through their product, so that nothing is lost between two numbers that are nearly the same.
-        val root = d.decimal(java.math.MathContext(40)).sqrt(java.math.MathContext(40)); val bb = b.decimal(java.math.MathContext(40)); val far = (bb.negate() + (if (bb.signum() > 0) root.negate() else root)).divide(two.decimal(java.math.MathContext(40)), java.math.MathContext(34))
+        val root = Roots.of(d.decimal(java.math.MathContext(40))); val bb = b.decimal(java.math.MathContext(40)); val far = (bb.negate() + (if (bb.signum() > 0) root.negate() else root)).divide(two.decimal(java.math.MathContext(40)), java.math.MathContext(34))
         val near = if (far.signum() == 0) far else (c / a).decimal(java.math.MathContext(40)).divide(far, java.math.MathContext(34)); return listOf(far, near).sorted().map { it.toDouble() to "≈ " + it.setScale(3, java.math.RoundingMode.HALF_EVEN).toPlainString().replace('-', '−') } }
 
     override val drawn: Drawn by lazy {
@@ -231,7 +232,8 @@ class Attention private constructor(override val title: String, private val size
     override val drawn: Drawn by lazy {
         val root = sqrt(n.toDouble()); val bare = undivided; val scaled = divided; val says = ArrayList<String>(); val warns = ArrayList<String>(); fun pc(v: Double) = fraction(v * 100, 1) + "%"
         val top = raw.indices.maxBy { raw[it] }
-        if (raw.toSet().size == 1) says += "All scores are the same, so each word gets the same share, ${pc(bare[0])}, divided or not." else { says += "The largest score belongs to “${words[top]}”. It gets ${pc(bare[top])} of the attention without the division and ${pc(scaled[top])} after dividing by √$n ${if (root == Math.floor(root)) "=" else "≈"} ${if (root == Math.floor(root)) root.toLong() else fraction(root, 3)}."
+        if (raw.toSet().size == 1) says += "All scores are the same, so each word gets the same share, ${pc(bare[0])}, divided or not." else { val first = raw.indices.filter { raw[it] == raw[top] }.map { "“${words[it]}”" }
+            says += (if (first.size == 1) "The largest score belongs to ${first[0]}. It gets " else "The largest scores belong to ${first.dropLast(1).joinToString(", ")} and ${first.last()}. Each gets ") + "${pc(bare[top])} of the attention without the division and ${pc(scaled[top])} after dividing by √$n ${if (root == Math.floor(root)) "=" else "≈"} ${if (root == Math.floor(root)) root.toLong() else fraction(root, 3)}."
             if (n == 1) says += "√1 is 1, so dividing changes nothing here." else if (bare[top] > 0.999) says += "Without the division nearly everything goes to one word. The others then hardly change while a model is trained." }
         when { scores != null -> warns += "The scores stay as they are here and only the divisor changes. In a model the scores grow with dₖ too, so this does not show what dₖ does by itself."
             seed != null -> { says += "If every number in the query and the keys has mean 0 and spread 1 and they do not depend on each other, the scores have a spread of √dₖ, here ${fraction(root, 2)}. The division brings that back to 1."; warns += "These numbers are made up, set $seed, and the same on every device. They are no measurement of a real model." }

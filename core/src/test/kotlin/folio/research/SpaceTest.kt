@@ -27,6 +27,17 @@ class SpaceTest {
     @Test fun whatThePersonTypedInTheListStays() {
         val (d, s) = board(); val typed = d.copy(text = d.text + "\nMy own remark.\n- c9 at nowhere: broken\n- c1 → c77: to nothing\n"); assertEquals(s, typed.space()); assertEquals(1, typed.unread()); val again = typed.with(s.move("c1", 5, 5)); assertTrue("My own remark." in again.text && "c9 at nowhere" in again.text); assertEquals(again.text, again.with(again.space()!!).text); assertEquals(5, again.space()!!["c1"]!!.x)
     }
+    /** A line copied to make another card, a second reason, and a connection to a card that was taken out by hand: none of it goes when a card is moved. */
+    @Test fun whatWasWrittenByHandInAListIsNotLostWhenACardMoves() {
+        val (d, s) = board(); val typed = d.copy(text = d.text + "- c5 at 40, 40: My second finding\n- c5 → c1: it was tired students\n- c1 → c77: a card that is gone\n"); val read = typed.space()!!
+        assertEquals(6, read.cards.size); val mine = read.cards.last(); assertEquals("My second finding", mine.words); assertTrue(mine.id !in s.cards.map { it.id } && mine.id != "c77", mine.id); assertEquals("It fades: within a [week]", read["c5"]!!.words)
+        assertEquals(listOf("a day is not a week; it was tired students"), read.lines.map { it.why })
+        val again = typed.with(read.move("c2", 5, 5)); assertEquals(6, again.space()!!.cards.size); assertTrue("My second finding" in again.text && "it was tired students" in again.text && "a card that is gone" in again.text, again.text); assertEquals(again.text, again.with(again.space()!!).text); assertEquals(1, again.unread())
+        // A number that an old line still names is not given to a new card, which that line would then be tied to.
+        var more = again; repeat(90) { more = more.with(more.space()!!.add(null, "Card $it", 0, 0).first) }; assertNull(more.space()!!["c77"]); assertEquals(96, more.space()!!.cards.size); assertEquals(1, more.space()!!.lines.size); assertTrue("a card that is gone" in more.text)
+        // What is taken off the board goes with its own lines and no others.
+        val less = again.with(again.space()!!.remove("c5")); assertTrue("It fades" !in less.text && "tired" !in less.text && "My second finding" in less.text, less.text); assertEquals(5, less.space()!!.cards.size)
+    }
     @Test fun cardsShowTheirSourceAsItIsNow() {
         val (_, s) = board(); val x = s.faces(docs, true).associateBy { it.card.id }; assertEquals("72% against 58% after a day", x["c1"]!!.words); assertEquals(1, x["c1"]!!.page); assertEquals("It helps A.", x["c3"]!!.words); assertEquals("why a week?", x["c4"]!!.words); assertEquals(Space.State.OWN, x["c5"]!!.state)
         assertEquals(Space.State.GONE, s.faces(docs - a, true)[0].state); assertEquals(Space.State.GONE, s.faces(docs - a + a.copy(deleted = true), true)[0].state); val shut = s.faces(docs - a + a.copy(localOnly = true), false)[0]; assertEquals(Space.State.CLOSED, shut.state); assertTrue("72%" !in shut.words && "Paper A" !in shut.title)
@@ -38,4 +49,9 @@ class SpaceTest {
     }
     @Test fun aFindingIsGatheredWithWhereItCameFrom() { val e = Space("M", emptyList(), emptyList()); val s = e.gather("folio://stroke/s1" to "why?", listOf("folio://excerpt/xa" to "A", "folio://excerpt/xb" to "B", "folio://excerpt/xa" to "A"), "It fades."); assertEquals(4, s.cards.size); assertEquals(listOf("asked here", "cited for this", "cited for this"), s.lines.map { it.why }); val t = s.gather("folio://stroke/s1" to "why?", listOf("folio://excerpt/xa" to "A"), "Another."); assertEquals(5, t.cards.size); assertEquals(5, t.lines.size); assertEquals(t, newSpace("M", "P", false).with(t).space()) }
     @Test fun aListOfNotesSaysWhatABoardHolds() { assertEquals("5 cards: It fades: within a [week], Paper A, p. 2, Paper B, p. 1", board().first.gist()); assertEquals("An empty board", newSpace("x", "P", false).gist()); assertNull(draft.gist()); assertTrue(prediction("It will fade.", "", "", emptyList(), listOf("folio://doc/pa" to "Paper A"), null, LocalDate.of(2026, 12, 20), "P", false).gist() == "Closed until you open it: It will fade."); assertTrue(ownTag("folio-space") && ownTag("folio-practice") && !ownTag("memory")) }
+
+    @Test fun headingsAndGapsThePersonTypedStayToo() {
+        val (d, s) = board(); val typed = d.copy(text = d.text + "\n# My conclusions\nFirst thought.\n\nSecond thought.\n"); val again = typed.with(s.move("c1", 7, 7))
+        assertTrue("# My conclusions\nFirst thought.\n\nSecond thought." in again.text, again.text); assertEquals(d.space()!!.title, again.space()!!.title); assertEquals(again.text, again.with(again.space()!!).text)
+    }
 }

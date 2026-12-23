@@ -131,6 +131,9 @@ private fun normalize(value: String) = value
     .replace('“', '"').replace('”', '"').replace('‘', '\'').replace('’', '\'')
     .replace(spaces, " ").trim()
 
+/** Whether no word runs across [at]. A script written without spaces can be quoted from anywhere. */
+private fun edge(text: String, at: Int) = at <= 0 || at >= text.length || !text[at - 1].isLetterOrDigit() || !text[at].isLetterOrDigit() || folio.unspaced(text.substring(at - 1, at + 1))
+
 /** Literal comparison after whitespace and typographic quotes. Ellipses may join parts quoted in order. */
 internal fun sameWords(draft: String, reviewed: String): Boolean {
     val source = normalize(reviewed)
@@ -138,7 +141,9 @@ internal fun sameWords(draft: String, reviewed: String): Boolean {
     if (parts.isEmpty()) return false
     var from = 0
     for (part in parts) {
-        val at = source.indexOf(part, from)
+        // “effective” is not what “ineffective” says.
+        var at = source.indexOf(part, from)
+        while (at >= 0 && !(edge(source, at) && edge(source, at + part.length))) at = source.indexOf(part, at + 1)
         if (at < 0) return false
         from = at + part.length
     }

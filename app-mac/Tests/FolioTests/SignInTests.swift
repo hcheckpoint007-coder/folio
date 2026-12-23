@@ -36,6 +36,9 @@ import XCTest
     func testContinueWithChatGptOpensOpenAiAndDecliningSavesNothing() async throws {
         let before = Preferences.store.object(forKey: "outsideAI"); Preferences.store.set(true, forKey: "outsideAI")
         defer { if let before { Preferences.store.set(before, forKey: "outsideAI") } else { Preferences.store.removeObject(forKey: "outsideAI") } }
+        // Allowed in words, not carried over from an earlier version.
+        let words = Preferences.store.object(forKey: "outsideAIInWords"); Preferences.store.set(true, forKey: "outsideAIInWords")
+        defer { if let words { Preferences.store.set(words, forKey: "outsideAIInWords") } else { Preferences.store.removeObject(forKey: "outsideAIInWords") } }
         let l = Library(profile: folder.appending(path: "library")); await l.open(); XCTAssertEqual(l.state, .ready)
         var pages: [URL] = [], saved = 0, finished = 0
         let s = PlanSignIn(); s.start(l, open: { pages.append($0) }, save: { _ in saved += 1 }, done: { finished += 1 }); await wait("the page") { pages.count == 1 }

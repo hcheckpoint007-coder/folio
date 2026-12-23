@@ -62,14 +62,23 @@ import Vision
         func unit(_ v: CGFloat) -> Double { Double(min(1, max(0, v))) }
         return PageRect(left: unit(box.minX), top: unit(1 - box.maxY), right: unit(box.maxX), bottom: unit(1 - box.minY))
     }
-    /// The same, line by line with each line's place.
-    static func place(pdf url: URL, page index: Int) async throws -> ([(String, CGRect)], Int) {
+    /// The same, line by line with each line's place. The page is drawn away from the main thread, so typing never waits for it.
+    static func place(pdf url: URL, page index: Int, draw: @escaping @Sendable (URL, Int) throws -> Picture = { try ScanReader.picture(pdf: $0, page: $1) }) async throws -> ([(String, CGRect)], Int) {
+        let drawn = try await Task.detached(priority: .utility) { try draw(url, index) }.value
+        return (inOrder(try await Recognizer.sure(drawn.image)), drawn.rotation)
+    }
+    /// A page as shown, ready to be read. The image is never changed after it is made.
+    struct Picture: @unchecked Sendable { let image: CGImage; let rotation: Int }
+    /// The longest side of a drawn page, in pixels. A poster at the usual scale would take hundreds of megabytes.
+    nonisolated static let longSide: CGFloat = 4096
+    /// Width and height shrink together, and places are fractions of the page, so they are the same at every scale.
+    nonisolated static func picture(pdf url: URL, page index: Int) throws -> Picture {
         guard let doc = PDFDocument(url: url), let page = doc.page(at: index) else { throw Recognizer.NotRead() }
-        let box = page.bounds(for: .cropBox), scale: CGFloat = 2.5
+        let box = page.bounds(for: .cropBox), scale = min(2.5, longSide / max(box.width, box.height, 1))
         let upright = page.rotation % 180 == 0 ? box.size : NSSize(width: box.height, height: box.width)
         let image = page.thumbnail(of: NSSize(width: upright.width * scale, height: upright.height * scale), for: .cropBox)
         guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { throw Recognizer.NotRead() }
-        return (inOrder(try await Recognizer.sure(cg)), page.rotation)
+        return Picture(image: cg, rotation: page.rotation)
     }
 
     /// Reading order: on a two-column page the whole left column comes before the right one, with headings

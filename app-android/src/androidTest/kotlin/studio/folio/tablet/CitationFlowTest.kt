@@ -219,6 +219,36 @@ class CitationFlowTest {
         }
     }
 
+    /** Every copy of a private note, and what another app would be given, waits for a yes. A note that is not private is not asked about. */
+    @Test fun aPrivateNoteIsAskedAboutBeforeAnyCopyLeaves() {
+        launch().use { scenario ->
+            fun open(show: DeskFixtureActivity.() -> Unit, choice: String) { scenario.onActivity { it.show() }; tap(choice) }
+            scenario.onActivity { a -> a.store.save(a.doc.copy(localOnly = true)); a.open(a.store.get("sample-draft")!!) }
+            waitFor(scenario) { it.doc.localOnly && it.editor != null }
+            for (choice in listOf("Markdown source · text only", "One note · for iPad and iPhone", "Portable Markdown · readable citations")) {
+                open({ exports() }, choice); find("This note is private"); tap("Cancel"); scenario.onActivity { assertNull(it.pendingOutput) }
+            }
+            open({ sharePage() }, "Share document text"); find("This note is private"); assertEquals(context.packageName, automation.rootInActiveWindow?.packageName); tap("Cancel")
+            scenario.onActivity { a -> a.store.save(a.doc.copy(localOnly = false)); a.open(a.store.get("sample-draft")!!) }
+            waitFor(scenario) { !it.doc.localOnly && it.editor != null }
+            open({ exports() }, "Portable Markdown · readable citations"); find("1 numbered reference from cited sources"); assertTrue(nodes("This note is private").isEmpty())
+        }
+    }
+
+    @Test fun privateInkAndFramesAreAskedAboutToo() {
+        launch().use { scenario ->
+            scenario.onActivity { a -> a.open(a.store.save(Doc(id = "private-sketch", title = "Sketch", kind = Kind.CANVAS, localOnly = true, frames = listOf(Frame("Frame 1", 0f, 0f, 400f, 300f)),
+                strokes = listOf(Stroke(id = "ink", samples = listOf(Sample(40f, 40f), Sample(240f, 160f)))))).doc) }
+            waitFor(scenario) { it.doc.id == "private-sketch" }
+            for (choice in listOf("Export frame as SVG", "Export frame as PNG")) {
+                scenario.onActivity { it.frames() }; tap("Frame 1"); tap(choice); find("This note is private"); tap("Cancel"); scenario.onActivity { assertNull(it.pendingOutput) }
+            }
+            for (choice in listOf("Export as SVG", "Export as PNG")) {
+                scenario.onActivity { it.selection(it.doc.strokes) }; tap("More selection actions"); tap(choice); find("This note is private"); tap("Cancel"); scenario.onActivity { assertNull(it.pendingOutput) }
+            }
+        }
+    }
+
     @Test fun offlineComparisonNamesWhatWouldLeaveAndLabelsEachParagraph() {
         launch().use { scenario ->
             scenario.onActivity { it.projectAssistant() }

@@ -157,26 +157,36 @@ import kotlinx.serialization.Serializable
     fun markdown(ids: Collection<String>, marked: Boolean = true): String {
         val picked = shown.filter { it.id in ids }; val model = picked.any { it.now.by == By.MODEL }
         val body = picked.joinToString("\n\n") { s -> s.now.blocks.joinToString("\n\n") { Writer.markdown(it) }.let { if (s.now.by == By.PERSON) it else unaddressed(it) } }
-        return linked(body).replace(GAP, "$1").let { if (marked && model) "$it\n\n*AI · ${inert(makers(ids))}*" else it }
+        return linked(body).let { if (marked && model) "$it\n\n*AI · ${inert(makers(ids))}*" else it }
     }
     /** Which models wrote the chosen sections. */
     fun makers(ids: Collection<String>) = shown.filter { it.id in ids && it.now.by == By.MODEL }.map { it.now.route.ifEmpty { route } }.distinct().joinToString(" and ")
-    private fun linked(text: String): String = CITE.replace(text) { m ->
+    private fun linked(text: String): String = text.cites { m ->
         m.groupValues[1].split(Regex("[,;]\\s*")).joinToString(" ") { a ->
             val s = sources.firstOrNull { it.alias.equals(a.trim(), true) }
             if (s == null) "(source not known)" else if (s.own) "" else { val name = s.place.replace('[', '(').replace(']', ')'); if (s.url.isNotEmpty()) Web.safe(s.url)?.let { "[$name]($it)" + if (s.found.isEmpty()) "" else ", found ${s.found}" } ?: "($name)" else if (s.passage != null) "[$name](folio://excerpt/${s.passage})" else if (s.doc.isNotEmpty()) "[$name](folio://doc/${s.doc})" else "($name)" }
         }
     }
+    /** The answer as it goes along with a follow-up: without the names of its sources, which never leave this device. */
+    fun unsourced(): String = shown.joinToString("\n\n") { s -> s.now.blocks.joinToString("\n\n") { Writer.plain(it) } }.cites { "" }
     /** As words alone, for a page of handwriting, the clipboard and reading aloud. */
-    fun plain(ids: Collection<String>): String = shown.filter { it.id in ids }.joinToString("\n\n") { s -> s.now.blocks.joinToString("\n\n") { Writer.plain(it) } }.let { CITE.replace(it) { m -> m.groupValues[1].split(Regex("[,;]\\s*")).mapNotNull { a -> val x = sources.firstOrNull { s -> s.alias.equals(a.trim(), true) }; if (x == null) "source not known" else if (x.own) null else x.place }.joinToString(", ").let { p -> if (p.isEmpty()) "" else "($p)" } } }.replace(GAP, "$1")
+    fun plain(ids: Collection<String>): String = shown.filter { it.id in ids }.joinToString("\n\n") { s -> s.now.blocks.joinToString("\n\n") { Writer.plain(it) } }.let { it.cites { m -> m.groupValues[1].split(Regex("[,;]\\s*")).mapNotNull { a -> val x = sources.firstOrNull { s -> s.alias.equals(a.trim(), true) }; if (x == null) "source not known" else if (x.own) null else x.place }.joinToString(", ").let { p -> if (p.isEmpty()) "" else "($p)" } } }
 
     /** Written into the document in the same step as the words, so that pressing twice, or a crash in between, cannot put them in twice. */
     fun tag(ids: Collection<String>) = TAG + id + ":" + shown.filter { it.id in ids }.joinToString(",") { it.id + "." + it.shown }
 
     companion object {
         const val TAG = "folio-answer:"
-        /** The blank a mark leaves before a full stop when it goes. */
-        private val GAP = Regex("[ \\t]+([.,;:!?)])")
+        /** Every mark by what [with] says for it. One that goes takes the blank before it along; every other blank is somebody's own. */
+        private fun String.cites(with: (MatchResult) -> String): String {
+            val out = StringBuilder(); var from = 0
+            for (m in CITE.findAll(this)) {
+                out.append(this, from, m.range.first); from = m.range.last + 1; val says = with(m).trim()
+                if (says.isEmpty() && (from == length || this[from].isWhitespace() || this[from] in ".,;:!?)")) while (out.isNotEmpty() && (out.last() == ' ' || out.last() == '\t') && out.length > 1 && !out[out.length - 2].let { it == '\n' }) out.setLength(out.length - 1)
+                out.append(says)
+            }
+            return out.append(this, from, length).toString()
+        }
         val CITE = Regex("""\[(E\d{1,2}(?:[,;]\s*E\d{1,2})*)]""", RegexOption.IGNORE_CASE)
     }
 }

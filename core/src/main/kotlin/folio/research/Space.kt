@@ -67,13 +67,27 @@ private val named = Regex("""^\[(.*)]\((folio://(?:doc|excerpt|stroke)/[^)\s]+)\
 private val line = Regex("""^- (c\d+) (?:→|->) (c\d+): (.+)$""")
 
 fun newSpace(title: String, project: String, private: Boolean): Doc = Doc(id = uid(), title = title, kind = Kind.DRAFT, project = project, localOnly = private, tags = listOf(SPACE), text = Space(title, emptyList(), emptyList()).text())
-/** A line that cannot be read is skipped, never guessed. [Doc.unread] tells how many. */
-fun Doc.space(): Space? { if (SPACE !in tags) return null; val cards = LinkedHashMap<String, Space.Card>(); val lines = ArrayList<Space.Line>()
-    for (l in text.lines()) { card.matchEntire(l.trimEnd())?.let { m -> val (id, x, y, w) = m.destructured; val n = named.matchEntire(w); if (id !in cards) cards[id] = Space.Card(id, x.toInt(), y.toInt(), n?.groupValues?.get(2), n?.groupValues?.get(1) ?: w) } ?: line.matchEntire(l.trimEnd())?.let { m -> lines += Space.Line(m.groupValues[1], m.groupValues[2], m.groupValues[3]) } }
-    return Space(text.lines().firstOrNull { it.startsWith("# ") }?.drop(2)?.trim() ?: title, cards.values.toList(), lines.filter { it.from in cards && it.to in cards && it.from != it.to }.distinctBy { setOf(it.from, it.to) }) }
+/**
+ * A line that cannot be read is skipped, never guessed. [Doc.unread] tells how many. A card written under a number that is
+ * taken, as when a line was copied to make another, is a card of its own under the next free number. Two reasons given for
+ * the same connection stand together.
+ */
+fun Doc.space(): Space? { if (SPACE !in tags) return null; val cards = LinkedHashMap<String, Space.Card>(); val lines = ArrayList<Space.Line>(); val all = text.lines().map { it.trimEnd() }
+    var last = all.flatMap { l -> card.matchEntire(l)?.let { listOf(it.groupValues[1]) } ?: line.matchEntire(l)?.let { listOf(it.groupValues[1], it.groupValues[2]) } ?: emptyList() }.maxOfOrNull { it.drop(1).toIntOrNull() ?: 0 } ?: 0
+    for (l in all) { card.matchEntire(l)?.let { m -> val (id, x, y, w) = m.destructured; val n = named.matchEntire(w); val own = if (id in cards) "c${++last}" else id; cards[own] = Space.Card(own, x.toInt(), y.toInt(), n?.groupValues?.get(2), n?.groupValues?.get(1) ?: w) } ?: line.matchEntire(l)?.let { m -> lines += Space.Line(m.groupValues[1], m.groupValues[2], m.groupValues[3]) } }
+    val joined = lines.filter { it.from in cards && it.to in cards && it.from != it.to }.groupBy { setOf(it.from, it.to) }.values.map { l -> l[0].copy(why = l.map { it.why }.distinct().joinToString("; ")) }
+    return Space(all.firstOrNull { it.startsWith("# ") }?.drop(2)?.trim() ?: title, cards.values.toList(), joined) }
 fun Doc.unread(): Int = if (SPACE !in tags) 0 else text.lines().count { l -> l.startsWith("- ") && !card.matches(l.trimEnd()) && !line.matches(l.trimEnd()) }
-/** The board's cards and connections with the person's other lines left as they are. */
-fun Doc.with(s: Space): Doc { val other = text.lines().filter { l -> l.isNotBlank() && !l.startsWith("# ") && l.trim() != "## Cards" && l.trim() != "## Connections" && !card.matches(l.trimEnd()) && !line.matches(l.trimEnd()) }; return copy(text = s.text() + if (other.isEmpty()) "" else "\n## Also here\n\n" + other.filter { it.trim() != "## Also here" }.joinToString("\n") + "\n") }
+/**
+ * The board's cards and connections with the person's other lines left as they are. A connection to a card that is not there
+ * is kept in words that say so: read again as it stood, it would tie itself to whatever card gets that number next.
+ */
+fun Doc.with(s: Space): Doc { val all = text.lines(); val title = all.indexOfFirst { it.startsWith("# ") }
+    val there = all.mapNotNull { card.matchEntire(it.trimEnd())?.groupValues?.get(1) }.toSet()
+    fun loose(l: String) = line.matchEntire(l.trimEnd())?.destructured?.let { (from, to, why) -> if (from in there && to in there && from != to) null else "- $from → $to (not two cards of this board): $why" } ?: l
+    val other = all.filterIndexed { i, _ -> i != title }.map(::loose).filter { l -> l.trim() !in own && !card.matches(l.trimEnd()) && !line.matches(l.trimEnd()) }.joinToString("\n") { it.ifBlank { "" } }.replace(Regex("\n{3,}"), "\n\n").trim('\n')
+    return copy(text = s.text() + if (other.isEmpty()) "" else "\n## Also here\n\n$other\n") }
+private val own = setOf("## Cards", "## Connections", "## Also here")
 
 /** What a list of notes says about one whose words are kept in a form of their own. Null for every other note. */
 fun Doc.gist(): String? = space()?.let { s -> if (s.cards.isEmpty()) "An empty board" else "${s.cards.size} ${if (s.cards.size == 1) "card" else "cards"}: " + s.cards.sortedBy { if (it.link == null) 0 else 1 }.take(3).joinToString(", ") { it.words.take(60) } }

@@ -88,6 +88,7 @@ private struct InfoPanel: View {
     @State private var tags = ""
     @State private var notebook = ""
     @State private var source = Source()
+    @State private var was = (tags: "", notebook: "", source: Source())
     @State private var pasted = ""
     @State private var problem: String?
     @State private var asksPaste = false
@@ -104,12 +105,12 @@ private struct InfoPanel: View {
             }
             Section {
                 Toggle("Keep on this Mac", isOn: Binding(get: { d.localOnly }, set: { set(["localOnly": .bool($0)]) })).disabled(d.protected)
-            } footer: { Text(d.protected ? "Everything in this project stays on this Mac." : (d.localOnly ? "This note isn\u{2019}t synced to a tablet or sent to a cloud service." : "Turn this on to keep the note off the tablet and away from cloud services.")).font(.caption).foregroundStyle(.secondary) }
+            } footer: { Text(d.protected ? "Everything in this project stays on this Mac." : (d.localOnly ? "This note isn\u{2019}t synced to a tablet or sent to a cloud service. It won\u{2019}t sync later either, even with this off; a duplicate of it can." : d.staysHere == true ? "This note was kept on this Mac before, so it still doesn\u{2019}t sync. To sync what is in it, choose File \u{203a} Duplicate." : "Turn this on to keep the note off the tablet and away from cloud services.")).font(.caption).foregroundStyle(.secondary) }
             if d.kind == .pdf {
                 Section("Source") {
                     TextField("Author", text: $source.author).onSubmit(saveSource); TextField("Year", text: $source.date).onSubmit(saveSource)
                     TextField("DOI", text: $source.doi).onSubmit(saveSource); TextField("URL", text: $source.url).onSubmit(saveSource); TextField("Citation key", text: $source.citeKey).onSubmit(saveSource)
-                    HStack { Button("Paste Citation\u{2026}") { asksPaste = true }.help("Fill these fields from BibTeX or CSL-JSON"); Spacer(); if source != d.source { Button("Save", action: saveSource).keyboardShortcut(.defaultAction) } }
+                    HStack { Button("Paste Citation\u{2026}") { asksPaste = true }.help("Fill these fields from BibTeX or CSL-JSON"); Spacer(); if source != was.source { Button("Save", action: saveSource).keyboardShortcut(.defaultAction) } }
                 }
             }
             Section {
@@ -121,20 +122,26 @@ private struct InfoPanel: View {
             }
         }
         .formStyle(.grouped).scrollContentBackground(.hidden)
-        .onAppear(perform: load).onChange(of: d.token) { if !editing { load() } }.onDisappear { if tags != shownTags || notebook != d.notebook { saveText() } }
+        .onAppear(perform: follow).onChange(of: d.token) { follow() }.onDisappear { if tags != was.tags || notebook != was.notebook { saveText() }; saveSource() }
         .alert("Paste a citation", isPresented: $asksPaste) { TextField("BibTeX or CSL-JSON", text: $pasted); Button("Use") { read() }; Button("Cancel", role: .cancel) {} } message: { Text("Folio fills in the source\u{2019}s details. You can change them before saving.") }
         .alert("That didn\u{2019}t work", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) { Button("OK") {} } message: { Text(problem ?? "") }
     }
-    private var editing: Bool { source != d.source && !source.author.isEmpty }
     private var status: String { switch session.save { case .saved: "Saved on this Mac"; case .edited, .saving: "Saving\u{2026}"; case .failed: "Not saved" } }
     private var shownTags: String { Tag.shown(d.tags).joined(separator: ", ") }
-    private func load() { tags = shownTags; notebook = d.notebook; source = d.source }
+    /// What each field showed before it was changed here. A field nobody is changing follows the note.
+    private func follow() {
+        if tags == was.tags { tags = shownTags; was.tags = tags }
+        if notebook == was.notebook { notebook = d.notebook; was.notebook = notebook }
+        if source == was.source { source = d.source; was.source = source }
+    }
     private func set(_ f: [String: JSON]) { Task { await session.patch(f) } }
     private func saveText() {
         let mine = tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !Tag.reserved.contains($0) }
-        set(["notebook": .string(notebook.trimmingCharacters(in: .whitespaces)), "tags": JSON(mine + d.tags.filter { Tag.reserved.contains($0) || Tag.internalTag($0) })])
+        let sent = (tags, notebook)
+        Task { if await session.patch(["notebook": .string(notebook.trimmingCharacters(in: .whitespaces)), "tags": JSON(mine + d.tags.filter { Tag.reserved.contains($0) || Tag.internalTag($0) })]) {
+            if tags == sent.0 { was.tags = tags }; if notebook == sent.1 { was.notebook = notebook }; follow() } }
     }
-    private func saveSource() { if source != d.source { set(["source": source.json]) } }
+    private func saveSource() { guard source != was.source else { return }; let sent = source; Task { if await session.patch(["source": sent.json]) { if source == sent { was.source = sent }; follow() } } }
     /// Short enough for one line: the time for today and yesterday, the day for anything older.
     static func edited(_ date: Date) -> String {
         let calendar = Calendar.current
@@ -144,7 +151,7 @@ private struct InfoPanel: View {
     }
     private struct Meta: Decodable { let title: String; let source: Source }
     private func read() {
-        Task { do { let m: Meta = try await model.library.call("metadata", ["text": .string(pasted)]); source = m.source; if !m.title.isEmpty { await session.patch(["title": .string(m.title), "source": m.source.json]) } else { saveSource() }; pasted = "" } catch { problem = error.localizedDescription } }
+        Task { do { let m: Meta = try await model.library.call("metadata", ["text": .string(pasted)]); source = m.source; if !m.title.isEmpty { if await session.patch(["title": .string(m.title), "source": m.source.json]) { if source == m.source { was.source = source }; follow() } } else { saveSource() }; pasted = "" } catch { problem = error.localizedDescription } }
     }
 }
 
@@ -162,7 +169,7 @@ private struct ContentsPanel: View {
             } }
             if !model.places.isEmpty { Section(d.kind == .pdf && d.text.isEmpty ? "Outline" : "Headings") {
                 ForEach(model.places) { p in
-                    Button { if let o = p.offset { if workspace?.area.editor == nil { workspace?.showText(nil) }; workspace?.area.activeEditor?.reveal(o) } else if let page = p.page { go(page) } } label: {
+                    Button { if let o = p.offset { workspace?.reveal(o) } else if let page = p.page { go(page) } } label: {
                         HStack { Text(p.title).lineLimit(2); Spacer(); if let page = p.page { Text("\(page + 1)").foregroundStyle(.tertiary).monospacedDigit() } }.padding(.leading, CGFloat(p.level) * 12).contentShape(Rectangle())
                     }.buttonStyle(.plain)
                 }
@@ -185,7 +192,7 @@ private struct ResearchPanel: View {
     var body: some View {
         let d = session.document
         List {
-            if d.kind == .pdf { VersionsSection(model: model, session: session) }
+            if d.kind == .pdf { VersionsSection(model: model, session: session).id(session.id) }
             if !d.passages.isEmpty { Section("Passages") { ForEach(d.passages.sorted { ($0.page, $0.rects.first?.top ?? 0) < ($1.page, $1.rects.first?.top ?? 0) }) { p in PassageRow(p: p, source: nil, quoteAction: { model.workspace?.quote(p.id) }) { open(p) } } } }
             if let l = model.links {
                 if !l.out.isEmpty { Section("Links in This Note") { ForEach(l.out) { o in

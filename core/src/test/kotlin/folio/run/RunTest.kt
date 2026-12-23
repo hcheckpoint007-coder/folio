@@ -34,6 +34,21 @@ class RunTest {
         assertEquals(State.REVIEW, r.job.now.state); assertTrue(r.asked.values.all { it.get() == 1 }, "no page done twice")
     }
 
+    @Test fun aRunThatCannotBeSavedPausesAndSaysSo() {
+        val full = java.util.concurrent.atomic.AtomicBoolean(); val pool = Executors.newSingleThreadExecutor()
+        val job = Job(Snapshot("r", "slides", "doc", "slides", parts), { if (full.get()) throw java.io.IOException("No space left") }, { p, _ -> if (p.id == "p2") full.set(true); p.label }, pool)
+        job.go(); repeat(20) { pool.submit {}.get(5, TimeUnit.SECONDS) }
+        assertEquals(State.PAUSED, job.now.state); assertTrue("No space left" in job.now.note, job.now.note); assertEquals(2, job.now.done, "what was made is still shown")
+        full.set(false); job.resume(parts.associate { it.id to it.source }); repeat(20) { pool.submit {}.get(5, TimeUnit.SECONDS) }; assertEquals(State.REVIEW, job.now.state)
+        var kept = 0; full.set(true); assertFalse(job.keep(parts.associate { it.id to it.source }, { "receipt" }) { _, _ -> kept++ }); assertEquals(0, kept, "nothing is kept before its receipt is written"); assertEquals(State.REVIEW, job.now.state)
+        full.set(false); assertTrue(job.keep(parts.associate { it.id to it.source }, { "receipt" }) { _, _ -> kept++ }); assertEquals(1, kept)
+    }
+    @Test fun pageNumbersPastTheEndAreAnsweredNotACrash() {
+        assertEquals(setOf("p1", "p2"), assertIs<Instruction.Scope>(Instruction.read("only pages 3 to 99999999999", parts, chapters)).skipped)
+        assertEquals((1..4).map { "p$it" }.toSet(), assertIs<Instruction.Scope>(Instruction.read("only chapters 3 to 2000000000", parts, chapters)).skipped)
+        assertIs<Instruction.Ask>(Instruction.read("only pages 90 to 99", parts, chapters)); assertIs<Instruction.Ask>(Instruction.read("only pages 5 to 3", parts, chapters))
+    }
+
     @Test fun stopIsImmediateFinalAndNothingLateIsAccepted() {
         val r = Rig(); r.job.go(); assertTrue(r.reached.await(5, TimeUnit.SECONDS))
         r.job.stop(); assertEquals(State.STOPPED, r.job.now.state)
@@ -85,5 +100,22 @@ class RunTest {
         assertEquals(setOf("p1", "p2", "p6", "p7", "p8"), assertIs<Instruction.Scope>(Instruction.read("only pages 3 to 5", parts, chapters)).skipped)
         assertIs<Instruction.Ask>(Instruction.read("make it nicer", parts, chapters))
         assertIs<Instruction.Ask>(Instruction.read("skip chapter 9", parts, chapters))
+    }
+
+    @Test fun myWordsOnAChangedPageCanStillBeKept() {
+        val r = Rig(); r.held.countDown(); r.job.go(); r.settle(); r.job.edit("p5", "my words")
+        val now = parts.associate { it.id to if (it.id == "p5") "v2" else "v1" }
+        assertEquals(listOf("p5"), r.job.stale(now).map { it.id }); r.job.resume(now); r.settle()
+        assertEquals("my words", r.job.now.output("p5")!!.text); assertTrue(r.job.keep(now, { "k" }) { _, _ -> }, "not blocked for ever")
+    }
+    @Test fun aKeepThatCouldNotBeWrittenComesBackToReview() {
+        val r = Rig(); r.held.countDown(); r.job.go(); r.settle(); val now = parts.associate { it.id to it.source }
+        assertFalse(r.job.keep(now, { "k1" }) { _, _ -> error("disk full") }); assertEquals(State.REVIEW, r.job.now.state); assertTrue("disk full" in r.job.now.note)
+        val used = ArrayList<String>(); assertTrue(r.job.keep(now, { "k2" }) { id, _ -> used += id }); assertEquals(listOf("k1"), used, "the same receipt")
+    }
+    @Test fun aPageThatIsGoneIsSkippedNotRetriedForEver() {
+        val r = Rig(); r.job.go(); assertTrue(r.reached.await(5, TimeUnit.SECONDS)); r.job.pause(); r.held.countDown(); r.settle()
+        r.job.resume(parts.filter { it.id != "p6" }.associate { it.id to it.source }); r.settle()
+        assertEquals(State.REVIEW, r.job.now.state); assertTrue("p6" in r.job.now.skipped)
     }
 }

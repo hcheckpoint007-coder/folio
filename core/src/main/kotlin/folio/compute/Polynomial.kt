@@ -30,7 +30,7 @@ class Poly(coefficients: List<Exact>) {
             val k = this[i]; if (k.isZero) continue
             val size = if (k.sign < 0) -k else k
             out.append(if (out.isEmpty()) (if (k.sign < 0) "−" else "") else if (k.sign < 0) " − " else " + ")
-            val number = if (i > 0 && size == Exact.ONE) "" else size.toString()
+            val number = if (i > 0 && size == Exact.ONE) "" else size.toString().let { if (i > 0 && '/' in it) "($it)" else it }
             out.append(number).append(when (i) { 0 -> ""; 1 -> x; 2 -> "$x²"; else -> "$x^$i" })
         }
         return out.toString()
@@ -114,7 +114,7 @@ object Algebra {
     }
     /** The exact square root of a fraction, where there is one. */
     private fun root(v: Exact): Exact? {
-        fun whole(n: java.math.BigInteger) = n.sqrt().takeIf { it * it == n }
+        fun whole(n: java.math.BigInteger) = if (n.signum() < 0) null else Roots.floor(n).takeIf { it * it == n }
         val o = whole(v.over) ?: return null; val u = whole(v.under) ?: return null
         return Exact.of(o, u)
     }
@@ -130,7 +130,7 @@ object Algebra {
     /** a(x + h)² where it is a square, a(x − r)(x − s) where the roots are fractions, or null. */
     fun factor(p: Poly): String? {
         if (p.degree != 2) return null
-        val a = p[2]; val lead = if (a == Exact.ONE) "" else if (a == -Exact.ONE) "−" else a.toString()
+        val a = p[2]; val lead = if (a == Exact.ONE) "" else if (a == -Exact.ONE) "−" else a.toString().let { if ('/' in it) "($it)" else it }
         fun bracket(r: Exact) = if (r.isZero) "x" else if (r.sign > 0) "(x − $r)" else "(x + ${-r})"
         return when (val s = solve(p, Poly.ZERO)) {
             is Solution.Values -> if (s.double) "$lead${bracket(s.x[0]).let { if (it == "x") "x²" else "$it²" }}" else "$lead${bracket(s.x[0])}${bracket(s.x[1])}"
@@ -189,44 +189,48 @@ object Algebra {
     private fun within(x: Exact, domain: Written?): Boolean { val d = domain as? Written.Inequality ?: return true
         val v = d.left.at(x) - d.right.at(x); val z = v.compareTo(Exact.ZERO)
         return when (d.op) { "<" -> z < 0; ">" -> z > 0; "<=", "≤" -> z <= 0; ">=", "≥" -> z >= 0; else -> true } }
-    /** Where a line of working stops following from the line before it. With a stated [domain] (x ≥ 0), only solutions inside it count. */
-    fun check(before: Written, after: Written, domain: Written? = null): String? {
+    /** What can be said of a line of working: it follows from the one before, it does not, or Folio has no exact way to tell, which is never called a mistake. */
+    sealed interface Step { object Follows : Step; data class Wrong(val why: String) : Step; data class Unsure(val why: String) : Step }
+    /** The reason [step] gives, or null where the line follows. For telling a mistake from what cannot be told, ask [step]. */
+    fun check(before: Written, after: Written, domain: Written? = null, tell: Boolean = true): String? = when (val s = step(before, after, domain, tell)) { Step.Follows -> null; is Step.Wrong -> s.why; is Step.Unsure -> s.why }
+    /** Whether a line of working follows from the line before it. With a stated [domain] (x ≥ 0), only solutions inside it count. Without [tell], a lost solution is said but not named. */
+    fun step(before: Written, after: Written, domain: Written? = null, tell: Boolean = true): Step {
         if (before is Written.Inequality && after is Written.Inequality) {
-            if (before.unknown != after.unknown) return "These two lines are in different letters, ${before.unknown} and ${after.unknown}, so one cannot follow from the other."
-            val was = runCatching { solve(before) }.getOrElse { return "The line before cannot be worked here: ${(it as? Refused)?.why ?: "it was not read"}." }
-            val now = runCatching { solve(after) }.getOrElse { return "This line cannot be worked here: ${(it as? Refused)?.why ?: "it was not read"}." }
-            if (was == now) return null
+            if (before.unknown != after.unknown) return Step.Wrong("These two lines are in different letters, ${before.unknown} and ${after.unknown}, so one cannot follow from the other.")
+            val was = runCatching { solve(before) }.getOrElse { return Step.Unsure("The line before cannot be worked here: ${(it as? Refused)?.why ?: "it was not read"}.") }
+            val now = runCatching { solve(after) }.getOrElse { return Step.Unsure("This line cannot be worked here: ${(it as? Refused)?.why ?: "it was not read"}.") }
+            if (was == now) return Step.Follows
             // Said only when this is what happened: the same line multiplied by a negative number, with the comparison kept the same way.
             val pb = before.left - before.right; val pa = after.left - after.right
             if (pb.c.isNotEmpty() && pa.c.isNotEmpty() && after.op == before.op) { val k = pa.c.last() / pb.c.last(); if (k.sign < 0 && pa == pb * Poly.constant(k))
-                return "Multiplying or dividing both sides by a negative number turns the comparison round; this line kept it the same way." }
-            return "These two lines do not describe the same numbers, so a step between them does not follow."
+                return Step.Wrong("Multiplying or dividing both sides by a negative number turns the comparison round; this line kept it the same way.") }
+            return Step.Wrong("These two lines do not describe the same numbers, so a step between them does not follow.")
         }
-        if (before is Written.Inequality || after is Written.Inequality) return "This step cannot be checked here: one line is a comparison and the other is not."
+        if (before is Written.Inequality || after is Written.Inequality) return Step.Unsure("This step cannot be checked here: one line is a comparison and the other is not.")
         // Expressions are compared as they stand; so are two curves. Lines of different kinds cannot be checked one against the other.
-        if (before is Written.Expression && after is Written.Expression) return if (before.p == after.p && (before.unknown == after.unknown || before.p.degree <= 0)) null else "${before.text.trim()} is not the same as ${after.text.trim()}. Expand both and compare each term."
-        if (before is Written.Curve && after is Written.Curve) return if (before.p == after.p && before.name == after.name) null else "These two lines describe different curves, so a step between them does not follow."
-        if (before !is Written.Equation || after !is Written.Equation) return "This step cannot be checked here: one line is an equation and the other is not."
-        if (before.unknown != after.unknown && maxOf(before.left.degree, before.right.degree) > 0 && maxOf(after.left.degree, after.right.degree) > 0) return "These two lines are in different letters, ${before.unknown} and ${after.unknown}, so one cannot follow from the other."
+        if (before is Written.Expression && after is Written.Expression) return if (before.p == after.p && (before.unknown == after.unknown || before.p.degree <= 0)) Step.Follows else Step.Wrong("${before.text.trim()} is not the same as ${after.text.trim()}. Expand both and compare each term.")
+        if (before is Written.Curve && after is Written.Curve) return if (before.p == after.p && before.name == after.name) Step.Follows else Step.Wrong("These two lines describe different curves, so a step between them does not follow.")
+        if (before !is Written.Equation || after !is Written.Equation) return Step.Unsure("This step cannot be checked here: one line is an equation and the other is not.")
+        if (before.unknown != after.unknown && maxOf(before.left.degree, before.right.degree) > 0 && maxOf(after.left.degree, after.right.degree) > 0) return Step.Wrong("These two lines are in different letters, ${before.unknown} and ${after.unknown}, so one cannot follow from the other.")
         // The same equation scaled, or one with exactly the same solutions, follows.
-        if (normal(before.left - before.right) == normal(after.left - after.right)) return null
-        val was = runCatching { solve(before.left, before.right) }.getOrElse { return "The line before cannot be checked here: ${(it as? Refused)?.why ?: "it was not read"}." }
-        val now = runCatching { solve(after.left, after.right) }.getOrElse { return "This line cannot be checked here: ${(it as? Refused)?.why ?: "it was not read"}." }
-        if (was is Solution.Values && now is Solution.Values && was.x.toSet() == now.x.toSet() || was === Solution.Every && now === Solution.Every || was === Solution.None && now === Solution.None) return null
+        if (normal(before.left - before.right) == normal(after.left - after.right)) return Step.Follows
+        val was = runCatching { solve(before.left, before.right) }.getOrElse { return Step.Unsure("The line before cannot be checked here: ${(it as? Refused)?.why ?: "it was not read"}.") }
+        val now = runCatching { solve(after.left, after.right) }.getOrElse { return Step.Unsure("This line cannot be checked here: ${(it as? Refused)?.why ?: "it was not read"}.") }
+        if (was is Solution.Values && now is Solution.Values && was.x.toSet() == now.x.toSet() || was === Solution.Every && now === Solution.Every || was === Solution.None && now === Solution.None) return Step.Follows
         // A step can lose a solution (dividing by something with the unknown in it) or add one (squaring both sides): each is said apart, without the value.
         if (was is Solution.Values && now is Solution.Values) {
             val wasIn = was.x.filter { within(it, domain) }.toSet(); val nowIn = now.x.filter { within(it, domain) }.toSet()
-            if (domain != null && wasIn == nowIn) return null
+            if (domain != null && wasIn == nowIn) return Step.Follows
             val lost = wasIn - nowIn; val added = nowIn - wasIn
-            if (lost.isNotEmpty() && added.isEmpty()) return "This step loses a solution the line before has: ${lost.joinToString(" and ") { "${before.unknown} = ${it.toString().replace("-", "−")}" }}" +
-                (if (domain == null) " (over the real numbers)" else " (within ${domain.text})") + ". Taking a square root or dividing by something with ${before.unknown} in it can do that."
-            if (added.isNotEmpty() && lost.isEmpty()) return "This step adds a solution the line before does not have, so it only works one way (as squaring both sides does). Check every answer in the first line."
+            if (lost.isNotEmpty() && added.isEmpty()) return Step.Wrong("This step loses a solution the line before has" + (if (!tell) "" else ": ${lost.joinToString(" and ") { "${before.unknown} = ${it.toString().replace("-", "−")}" }}") +
+                (if (domain == null) " (over the real numbers)" else " (within ${domain.text})") + ". Taking a square root or dividing by something with ${before.unknown} in it can do that.")
+            if (added.isNotEmpty() && lost.isEmpty()) return Step.Wrong("This step adds a solution the line before does not have, so it only works one way (as squaring both sides does). Check every answer in the first line.")
         }
-        return when {
+        return Step.Wrong(when {
             before.left != after.left && before.right == after.right -> "The left side changed: ${before.leftText} is not the same as ${after.leftText}. Expand it again and compare each term."
             before.right != after.right && before.left == after.left -> "The right side changed: ${before.rightText} is not the same as ${after.rightText}."
             else -> "These two lines do not have the same solution, so a step between them does not follow. Do the same thing to both sides and compare."
-        }
+        })
     }
     /** Divided by its highest coefficient, so that 2x² − 4 and x² − 2 are one equation. */
     private fun normal(p: Poly): Poly = if (p.c.isEmpty()) p else Poly(p.c.map { it / p.c.last() })

@@ -38,7 +38,10 @@ private data class Preview(
 )
 
 private fun MainActivity.loadPreview(entry: GalleryEntry, searching: Boolean, query: String = ""): Preview {
-    val hit = requireNotNull(store.galleryHit(entry))
+    val hit = store.galleryHit(entry) ?: run {
+        check(store.headId(entry.id) == entry.head)
+        return Preview(null, store.called(entry.id), "", "Damaged. Restore a backup to get it back.", "")
+    }
     val item = hit.doc
     val path = listOf(item.project, item.notebook).filter(String::isNotBlank).joinToString(" / ")
     val type = when (item.kind) {
@@ -220,6 +223,9 @@ internal fun MainActivity.library(query: String = "", at: Int = -1, place: Strin
     var serial = 0
     var position = if (at >= 0) at else if (query.isBlank()) prefs.getInt("libraryPosition", 0) else 0
     val thumbnails = LruCache<String, Preview>(32)
+    // Rows on the screen keep their picture. Others are made again when they come into view.
+    val release = { thumbnails.evictAll() }
+    spare += release
     val missing = mutableSetOf<String>()
     var computing = false
     fun active(token: Int) = menu.isShowing && librarySheet === menu && serial == token
@@ -376,7 +382,7 @@ internal fun MainActivity.library(query: String = "", at: Int = -1, place: Strin
                 Triple(hit, ink, if (placed || ink.isNotEmpty() || hit.ink != null || hit.doc.namedBy(q)) null else scans.matches(hit.doc, q).firstOrNull())
             } }) { found ->
                 if (!active(token)) return@work
-                if (found == null) { load(); return@work }
+                if (found == null) { work({ store.headId(item.id) == item.head }) { if (it) notice("This note is damaged on this tablet and cannot be opened. A backup made before that can still have it.") else load() }; return@work }
                 val (hit, ink, scan) = found
                 if (ink.isNotEmpty()) { openInk(hit, ink, q, at); return@work }
                 if (scan != null) { open(hit.doc, scan.page) { showScanned(scan) }; return@work }
@@ -661,6 +667,7 @@ internal fun MainActivity.library(query: String = "", at: Int = -1, place: Strin
     grid.addOnLayoutChangeListener { _, l, _, r, _, oldL, _, oldR, _ -> if (r - l != oldR - oldL) layout() }
     menu.setOnDismissListener {
         ++serial
+        spare -= release
         main.removeCallbacks(searchTask)
         if (librarySheet === menu) librarySheet = null
         if (scope == "All documents" && folder == null && kind == null && search.text.isBlank()) {

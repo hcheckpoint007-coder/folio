@@ -230,4 +230,50 @@ class RelayTest {
             assertEquals(0, d.mac.peerState(RelaySync.RELAY)!!.pending)
         }
     }
+
+    @Test fun aPaperWithoutItsPdfHoldsBackOnlyItselfAndStaysOwed() = profiles { home ->
+        Apart(home).use { d ->
+            fun owed() = d.mac.peerState("tablet")!!.pending to d.mac.peerState(RelaySync.RELAY)!!.pending
+            val pdf = "%PDF-1.7 a synthetic paper".toByteArray()
+            val hash = d.mac.putBlob(pdf.inputStream())
+            d.mac.save(Doc(id = "paper", kind = Kind.PDF, pdfHash = hash))
+            assertTrue(d.mac.blob(hash).delete())
+            // Made from the change that needs the file, so the tablet could not take it alone.
+            val paper = d.mac.get("paper")!!; d.mac.save(paper.copy(kind = Kind.NOTE, pdfHash = null, text = "Now a note"), paper)
+            d.mac.save(Doc(id = "note", text = "Travels anyway"))
+            assertEquals(1, d.fromMac.push())
+            assertEquals(1, d.fromTab.pull())
+            assertEquals("Travels anyway", d.tab.get("note")!!.text); assertNull(d.tab.get("paper"))
+            assertEquals(0, d.fromMac.push(), "nothing else is left to send")
+            assertEquals(2 to 2, owed(), "the receipt confirms only what was in the batch")
+            assertEquals(hash, d.mac.putBlob(pdf.inputStream()))
+            assertEquals(2, d.fromMac.push()); assertEquals(2, d.fromTab.pull())
+            assertEquals(d.mac.inventory(), d.tab.inventory())
+            d.fromMac.push(); assertEquals(0 to 0, owed())
+        }
+    }
+
+    @Test fun aLostBatchGoesUpAgainWithoutThePaperWhosePdfIsGone() = profiles { home ->
+        Apart(home).use { d ->
+            val pdf = "%PDF-1.7 a synthetic paper".toByteArray()
+            val hash = d.mac.putBlob(pdf.inputStream())
+            d.mac.save(Doc(id = "paper", kind = Kind.PDF, pdfHash = hash)); d.mac.save(Doc(id = "one", text = "One"))
+            assertEquals(2, d.fromMac.push())
+            val before = d.files()
+            d.mac.save(Doc(id = "two", text = "Two"))
+            assertEquals(1, d.fromMac.push())
+            // The drive loses the first batch and the PDF, and the Mac has lost its own copy.
+            assertEquals(2, before.size); before.forEach { assertTrue(it.delete()) }
+            assertTrue(d.mac.blob(hash).delete())
+            d.fromMac.push()
+            assertEquals(2, d.fromTab.pull(), "both batches are read in order")
+            assertEquals("One", d.tab.get("one")!!.text); assertEquals("Two", d.tab.get("two")!!.text); assertNull(d.tab.get("paper"))
+            d.fromMac.push()
+            assertEquals(1, d.mac.peerState("tablet")!!.pending); assertEquals(1, d.mac.peerState(RelaySync.RELAY)!!.pending)
+            assertEquals(hash, d.mac.putBlob(pdf.inputStream()))
+            assertEquals(1, d.fromMac.push()); assertEquals(1, d.fromTab.pull())
+            assertEquals(d.mac.inventory(), d.tab.inventory())
+            d.fromMac.push(); assertEquals(0, d.mac.peerState("tablet")!!.pending)
+        }
+    }
 }

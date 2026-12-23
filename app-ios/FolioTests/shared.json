@@ -1,0 +1,1298 @@
+{
+    "quantities": [
+        {
+            "text": "Print 15 copies at ₹8 each\nRoom 15\nTotal for copies: 15 × ₹8 = ₹120",
+            "found": [
+                [
+                    0,
+                    6,
+                    8,
+                    "15",
+                    "-ik136h.0#0"
+                ],
+                [
+                    0,
+                    20,
+                    21,
+                    "8",
+                    "-ik136h.0#1"
+                ],
+                [
+                    1,
+                    5,
+                    7,
+                    "15",
+                    "-fawu02.0#0"
+                ],
+                [
+                    2,
+                    18,
+                    20,
+                    "15",
+                    "-nquu7j.0#0"
+                ],
+                [
+                    2,
+                    24,
+                    25,
+                    "8",
+                    "-nquu7j.0#1"
+                ],
+                [
+                    2,
+                    29,
+                    32,
+                    "120",
+                    "-nquu7j.0#2"
+                ]
+            ]
+        },
+        {
+            "text": "Room 15\nRoom 16\n  Room   15 ",
+            "found": [
+                [
+                    0,
+                    5,
+                    7,
+                    "15",
+                    "-fawu02.0#0"
+                ],
+                [
+                    1,
+                    5,
+                    7,
+                    "16",
+                    "-fawu02.1#0"
+                ],
+                [
+                    2,
+                    9,
+                    11,
+                    "15",
+                    "-fawu02.2#0"
+                ]
+            ]
+        },
+        {
+            "text": "2.5 and 25, 1,200 or 4K, x2",
+            "found": [
+                [
+                    0,
+                    0,
+                    3,
+                    "2.5",
+                    "8luxn8.0#0"
+                ],
+                [
+                    0,
+                    8,
+                    10,
+                    "25",
+                    "8luxn8.0#1"
+                ],
+                [
+                    0,
+                    12,
+                    17,
+                    "1,200",
+                    "8luxn8.0#2"
+                ]
+            ]
+        },
+        {
+            "text": "ఇల్లు 3 గదులు\nCafé 12,50,000",
+            "found": [
+                [
+                    0,
+                    6,
+                    7,
+                    "3",
+                    "8vzbit.0#0"
+                ],
+                [
+                    1,
+                    5,
+                    14,
+                    "12,50,000",
+                    "-mmdh5o.0#0"
+                ]
+            ]
+        },
+        {
+            "text": "Buy 12.5kg rice and 3 pans\n1,500kg at 10.30am\n12,5 kg",
+            "found": [
+                [
+                    0,
+                    20,
+                    21,
+                    "3",
+                    "-pubff5.0#1"
+                ]
+            ]
+        },
+        {
+            "text": "Pay €12,50 or €1.200, not 1.200 or Rs 1,250.75",
+            "found": [
+                [
+                    0,
+                    26,
+                    31,
+                    "1.200",
+                    "6q02g0.0#2"
+                ],
+                [
+                    0,
+                    38,
+                    46,
+                    "1,250.75",
+                    "6q02g0.0#3"
+                ]
+            ]
+        },
+        {
+            "text": "Room 15 at ₹ 1.200\nRoom 15 at ₹ 1.200\nRoom  15",
+            "found": [
+                [
+                    0,
+                    5,
+                    7,
+                    "15",
+                    "a3aki9.0#0"
+                ],
+                [
+                    1,
+                    5,
+                    7,
+                    "15",
+                    "a3aki9.1#0"
+                ],
+                [
+                    2,
+                    6,
+                    8,
+                    "15",
+                    "-fawu02.0#0"
+                ]
+            ]
+        },
+        {
+            "text": "कमरा १५ और १२.५ किलो\nकमरा 15 और 12.5 किलो\n१२,५० या १,२५०",
+            "found": [
+                [
+                    0,
+                    5,
+                    7,
+                    "१५",
+                    "89mjse.0#0"
+                ],
+                [
+                    0,
+                    11,
+                    15,
+                    "१२.५",
+                    "89mjse.0#1"
+                ],
+                [
+                    1,
+                    5,
+                    7,
+                    "15",
+                    "89mjse.1#0"
+                ],
+                [
+                    1,
+                    11,
+                    15,
+                    "12.5",
+                    "89mjse.1#1"
+                ]
+            ]
+        }
+    ],
+    "totals": [
+        {
+            "text": "Print 15 copies at ₹8 each",
+            "line": "Total for copies: 15 × ₹8 = ₹120"
+        },
+        {
+            "text": "3 tickets at $12.50 each",
+            "line": "Total for tickets: 3 × $12.50 = $37.5"
+        },
+        {
+            "text": "1200 bricks at Rs 9 each",
+            "line": "Total for bricks: 1200 × ₹9 = ₹10,800"
+        },
+        {
+            "text": "Room 15",
+            "line": null
+        },
+        {
+            "text": "2 kg at ₹1,250 per bag",
+            "line": "Total for kg: 2 × ₹1,250 = ₹2,500"
+        },
+        {
+            "text": "15 copies at €12,50 each",
+            "line": null
+        },
+        {
+            "text": "4 desks at $1,250.75 each",
+            "line": "Total for desks: 4 × $1,250.75 = $5,003"
+        },
+        {
+            "text": "1,500 copies at ₹8 each",
+            "line": "Total for copies: 1,500 × ₹8 = ₹12,000"
+        },
+        {
+            "text": "2.125 kg at ₹8 per kg",
+            "line": null
+        },
+        {
+            "text": "15 copies at ₹ 8 each",
+            "line": "Total for copies: 15 × ₹8 = ₹120"
+        },
+        {
+            "text": "१५ copies at ₹८ each",
+            "line": "Total for copies: १५ × ₹८ = ₹120"
+        }
+    ],
+    "corrections": [
+        {
+            "anchor": {
+                "doc": "n",
+                "key": "-ik136h.0#0",
+                "value": "15"
+            },
+            "value": "12",
+            "keep": [
+                "sum",
+                "two"
+            ],
+            "uses": [
+                {
+                    "id": "sum",
+                    "from": {
+                        "doc": "n",
+                        "key": "-ik136h.0#0",
+                        "value": "15"
+                    },
+                    "doc": "n",
+                    "line": "Total for copies: 15 × ₹8 = ₹120",
+                    "field": "15 × ₹8 = ₹120",
+                    "how": "PRODUCT",
+                    "label": "Total",
+                    "factor": "8",
+                    "currency": "₹",
+                    "review": false,
+                    "note": "",
+                    "at": -1,
+                    "price": false,
+                    "seen": ""
+                },
+                {
+                    "id": "cost",
+                    "from": {
+                        "doc": "n",
+                        "key": "-ik136h.0#1",
+                        "value": "8"
+                    },
+                    "doc": "n",
+                    "line": "Total for copies: 15 × ₹8 = ₹120",
+                    "field": "15 × ₹8 = ₹120",
+                    "how": "PRODUCT",
+                    "label": "Total",
+                    "factor": "15",
+                    "currency": "₹",
+                    "review": false,
+                    "note": "",
+                    "at": -1,
+                    "price": true,
+                    "seen": ""
+                },
+                {
+                    "id": "card",
+                    "from": {
+                        "doc": "n",
+                        "key": "-ik136h.0#0",
+                        "value": "15"
+                    },
+                    "doc": "c",
+                    "line": "A: 15",
+                    "field": "A: 15",
+                    "how": "REVIEW",
+                    "label": "Practice card",
+                    "factor": "",
+                    "currency": "",
+                    "review": false,
+                    "note": "",
+                    "at": -1,
+                    "price": false,
+                    "seen": ""
+                },
+                {
+                    "id": "two",
+                    "from": {
+                        "doc": "n",
+                        "key": "-ik136h.0#0",
+                        "value": "15"
+                    },
+                    "doc": "c",
+                    "line": "15 now, 15 later",
+                    "field": "15 now, 15 later",
+                    "how": "COPY",
+                    "label": "Row",
+                    "factor": "",
+                    "currency": "",
+                    "review": false,
+                    "note": "",
+                    "at": 1,
+                    "price": false,
+                    "seen": ""
+                },
+                {
+                    "id": "on",
+                    "from": {
+                        "doc": "n",
+                        "key": "use:sum",
+                        "value": "120"
+                    },
+                    "doc": "c",
+                    "line": "Budget ₹120",
+                    "field": "Budget ₹120",
+                    "how": "REVIEW",
+                    "label": "Slide",
+                    "factor": "",
+                    "currency": "",
+                    "review": false,
+                    "note": "",
+                    "at": -1,
+                    "price": false,
+                    "seen": ""
+                }
+            ],
+            "texts": {
+                "n": "Print 12 copies at ₹8 each\nRoom 15\nTotal for copies: 15 × ₹8 = ₹120",
+                "c": "A: 15\n15 now, 15 later\nBudget ₹120"
+            },
+            "changes": [
+                [
+                    "sum",
+                    "Total for copies: 12 × ₹8 = ₹96",
+                    "Recalculated: ₹120 → ₹96, ₹24 less"
+                ],
+                [
+                    "card",
+                    "A: 12",
+                    "Written from 15. Check the wording before it says 12."
+                ],
+                [
+                    "two",
+                    "15 now, 12 later",
+                    "Uses this number: 15 → 12"
+                ],
+                [
+                    "on",
+                    "Budget ₹96",
+                    "Written from 120. Check the wording before it says 96."
+                ]
+            ],
+            "after": {
+                "n": "Print 12 copies at ₹8 each\nRoom 15\nTotal for copies: 12 × ₹8 = ₹96",
+                "c": "A: 15\n15 now, 12 later\nBudget ₹120"
+            },
+            "usesAfter": [
+                {
+                    "id": "sum",
+                    "from": {
+                        "doc": "n",
+                        "key": "-ik136h.0#0",
+                        "value": "12"
+                    },
+                    "doc": "n",
+                    "line": "Total for copies: 12 × ₹8 = ₹96",
+                    "field": "12 × ₹8 = ₹96",
+                    "how": "PRODUCT",
+                    "label": "Total",
+                    "factor": "8",
+                    "currency": "₹",
+                    "review": false,
+                    "note": "",
+                    "at": -1,
+                    "price": false,
+                    "seen": "12"
+                },
+                {
+                    "id": "cost",
+                    "from": {
+                        "doc": "n",
+                        "key": "-ik136h.0#1",
+                        "value": "8"
+                    },
+                    "doc": "n",
+                    "line": "Total for copies: 12 × ₹8 = ₹96",
+                    "field": "12 × ₹8 = ₹96",
+                    "how": "PRODUCT",
+                    "label": "Total",
+                    "factor": "12",
+                    "currency": "₹",
+                    "review": false,
+                    "note": "",
+                    "at": -1,
+                    "price": true,
+                    "seen": ""
+                },
+                {
+                    "id": "card",
+                    "from": {
+                        "doc": "n",
+                        "key": "-ik136h.0#0",
+                        "value": "15"
+                    },
+                    "doc": "c",
+                    "line": "A: 15",
+                    "field": "A: 15",
+                    "how": "REVIEW",
+                    "label": "Practice card",
+                    "factor": "",
+                    "currency": "",
+                    "review": true,
+                    "note": "Still says A: 15 after 15 became 12",
+                    "at": -1,
+                    "price": false,
+                    "seen": "12"
+                },
+                {
+                    "id": "two",
+                    "from": {
+                        "doc": "n",
+                        "key": "-ik136h.0#0",
+                        "value": "12"
+                    },
+                    "doc": "c",
+                    "line": "15 now, 12 later",
+                    "field": "15 now, 12 later",
+                    "how": "COPY",
+                    "label": "Row",
+                    "factor": "",
+                    "currency": "",
+                    "review": false,
+                    "note": "",
+                    "at": 1,
+                    "price": false,
+                    "seen": "12"
+                },
+                {
+                    "id": "on",
+                    "from": {
+                        "doc": "n",
+                        "key": "use:sum",
+                        "value": "120"
+                    },
+                    "doc": "c",
+                    "line": "Budget ₹120",
+                    "field": "Budget ₹120",
+                    "how": "REVIEW",
+                    "label": "Slide",
+                    "factor": "",
+                    "currency": "",
+                    "review": true,
+                    "note": "Still says Budget ₹120 after 15 became 12",
+                    "at": -1,
+                    "price": false,
+                    "seen": ""
+                }
+            ]
+        },
+        {
+            "anchor": {
+                "doc": "n",
+                "key": "-ik136h.0#1",
+                "value": "8"
+            },
+            "value": "9",
+            "keep": [
+                "cost"
+            ],
+            "uses": [
+                {
+                    "id": "sum",
+                    "from": {
+                        "doc": "n",
+                        "key": "-ik136h.0#0",
+                        "value": "15"
+                    },
+                    "doc": "n",
+                    "line": "Total for copies: 15 × ₹8 = ₹120",
+                    "field": "15 × ₹8 = ₹120",
+                    "how": "PRODUCT",
+                    "label": "Total",
+                    "factor": "8",
+                    "currency": "₹",
+                    "review": false,
+                    "note": "",
+                    "at": -1,
+                    "price": false,
+                    "seen": ""
+                },
+                {
+                    "id": "cost",
+                    "from": {
+                        "doc": "n",
+                        "key": "-ik136h.0#1",
+                        "value": "8"
+                    },
+                    "doc": "n",
+                    "line": "Total for copies: 15 × ₹8 = ₹120",
+                    "field": "15 × ₹8 = ₹120",
+                    "how": "PRODUCT",
+                    "label": "Total",
+                    "factor": "15",
+                    "currency": "₹",
+                    "review": false,
+                    "note": "",
+                    "at": -1,
+                    "price": true,
+                    "seen": ""
+                },
+                {
+                    "id": "card",
+                    "from": {
+                        "doc": "n",
+                        "key": "-ik136h.0#0",
+                        "value": "15"
+                    },
+                    "doc": "c",
+                    "line": "A: 15",
+                    "field": "A: 15",
+                    "how": "REVIEW",
+                    "label": "Practice card",
+                    "factor": "",
+                    "currency": "",
+                    "review": false,
+                    "note": "",
+                    "at": -1,
+                    "price": false,
+                    "seen": ""
+                },
+                {
+                    "id": "two",
+                    "from": {
+                        "doc": "n",
+                        "key": "-ik136h.0#0",
+                        "value": "15"
+                    },
+                    "doc": "c",
+                    "line": "15 now, 15 later",
+                    "field": "15 now, 15 later",
+                    "how": "COPY",
+                    "label": "Row",
+                    "factor": "",
+                    "currency": "",
+                    "review": false,
+                    "note": "",
+                    "at": 1,
+                    "price": false,
+                    "seen": ""
+                },
+                {
+                    "id": "on",
+                    "from": {
+                        "doc": "n",
+                        "key": "use:sum",
+                        "value": "120"
+                    },
+                    "doc": "c",
+                    "line": "Budget ₹120",
+                    "field": "Budget ₹120",
+                    "how": "REVIEW",
+                    "label": "Slide",
+                    "factor": "",
+                    "currency": "",
+                    "review": false,
+                    "note": "",
+                    "at": -1,
+                    "price": false,
+                    "seen": ""
+                }
+            ],
+            "texts": {
+                "n": "Print 15 copies at ₹9 each\nRoom 15\nTotal for copies: 15 × ₹8 = ₹120",
+                "c": "A: 15\n15 now, 15 later\nBudget ₹120"
+            },
+            "changes": [
+                [
+                    "cost",
+                    "Total for copies: 15 × ₹9 = ₹135",
+                    "Recalculated: ₹120 → ₹135, ₹15 more"
+                ]
+            ],
+            "after": {
+                "n": "Print 15 copies at ₹9 each\nRoom 15\nTotal for copies: 15 × ₹9 = ₹135",
+                "c": "A: 15\n15 now, 15 later\nBudget ₹120"
+            },
+            "usesAfter": [
+                {
+                    "id": "sum",
+                    "from": {
+                        "doc": "n",
+                        "key": "-ik136h.0#0",
+                        "value": "15"
+                    },
+                    "doc": "n",
+                    "line": "Total for copies: 15 × ₹9 = ₹135",
+                    "field": "15 × ₹9 = ₹135",
+                    "how": "PRODUCT",
+                    "label": "Total",
+                    "factor": "9",
+                    "currency": "₹",
+                    "review": false,
+                    "note": "",
+                    "at": -1,
+                    "price": false,
+                    "seen": ""
+                },
+                {
+                    "id": "cost",
+                    "from": {
+                        "doc": "n",
+                        "key": "-ik136h.0#1",
+                        "value": "9"
+                    },
+                    "doc": "n",
+                    "line": "Total for copies: 15 × ₹9 = ₹135",
+                    "field": "15 × ₹9 = ₹135",
+                    "how": "PRODUCT",
+                    "label": "Total",
+                    "factor": "15",
+                    "currency": "₹",
+                    "review": false,
+                    "note": "",
+                    "at": -1,
+                    "price": true,
+                    "seen": "9"
+                },
+                {
+                    "id": "card",
+                    "from": {
+                        "doc": "n",
+                        "key": "-ik136h.0#0",
+                        "value": "15"
+                    },
+                    "doc": "c",
+                    "line": "A: 15",
+                    "field": "A: 15",
+                    "how": "REVIEW",
+                    "label": "Practice card",
+                    "factor": "",
+                    "currency": "",
+                    "review": false,
+                    "note": "",
+                    "at": -1,
+                    "price": false,
+                    "seen": ""
+                },
+                {
+                    "id": "two",
+                    "from": {
+                        "doc": "n",
+                        "key": "-ik136h.0#0",
+                        "value": "15"
+                    },
+                    "doc": "c",
+                    "line": "15 now, 15 later",
+                    "field": "15 now, 15 later",
+                    "how": "COPY",
+                    "label": "Row",
+                    "factor": "",
+                    "currency": "",
+                    "review": false,
+                    "note": "",
+                    "at": 1,
+                    "price": false,
+                    "seen": ""
+                },
+                {
+                    "id": "on",
+                    "from": {
+                        "doc": "n",
+                        "key": "use:sum",
+                        "value": "120"
+                    },
+                    "doc": "c",
+                    "line": "Budget ₹120",
+                    "field": "Budget ₹120",
+                    "how": "REVIEW",
+                    "label": "Slide",
+                    "factor": "",
+                    "currency": "",
+                    "review": false,
+                    "note": "",
+                    "at": -1,
+                    "price": false,
+                    "seen": ""
+                }
+            ]
+        },
+        {
+            "anchor": {
+                "doc": "n",
+                "key": "-ik136h.0#0",
+                "value": "15"
+            },
+            "value": "12.5",
+            "keep": [
+                "sum",
+                "card",
+                "two",
+                "on"
+            ],
+            "uses": [
+                {
+                    "id": "sum",
+                    "from": {
+                        "doc": "n",
+                        "key": "-ik136h.0#0",
+                        "value": "15"
+                    },
+                    "doc": "n",
+                    "line": "Total for copies: 15 × ₹8 = ₹120",
+                    "field": "15 × ₹8 = ₹120",
+                    "how": "PRODUCT",
+                    "label": "Total",
+                    "factor": "8",
+                    "currency": "₹",
+                    "review": false,
+                    "note": "",
+                    "at": -1,
+                    "price": false,
+                    "seen": ""
+                },
+                {
+                    "id": "cost",
+                    "from": {
+                        "doc": "n",
+                        "key": "-ik136h.0#1",
+                        "value": "8"
+                    },
+                    "doc": "n",
+                    "line": "Total for copies: 15 × ₹8 = ₹120",
+                    "field": "15 × ₹8 = ₹120",
+                    "how": "PRODUCT",
+                    "label": "Total",
+                    "factor": "15",
+                    "currency": "₹",
+                    "review": false,
+                    "note": "",
+                    "at": -1,
+                    "price": true,
+                    "seen": ""
+                },
+                {
+                    "id": "card",
+                    "from": {
+                        "doc": "n",
+                        "key": "-ik136h.0#0",
+                        "value": "15"
+                    },
+                    "doc": "c",
+                    "line": "A: 15",
+                    "field": "A: 15",
+                    "how": "REVIEW",
+                    "label": "Practice card",
+                    "factor": "",
+                    "currency": "",
+                    "review": false,
+                    "note": "",
+                    "at": -1,
+                    "price": false,
+                    "seen": ""
+                },
+                {
+                    "id": "two",
+                    "from": {
+                        "doc": "n",
+                        "key": "-ik136h.0#0",
+                        "value": "15"
+                    },
+                    "doc": "c",
+                    "line": "15 now, 15 later",
+                    "field": "15 now, 15 later",
+                    "how": "COPY",
+                    "label": "Row",
+                    "factor": "",
+                    "currency": "",
+                    "review": false,
+                    "note": "",
+                    "at": 1,
+                    "price": false,
+                    "seen": ""
+                },
+                {
+                    "id": "on",
+                    "from": {
+                        "doc": "n",
+                        "key": "use:sum",
+                        "value": "120"
+                    },
+                    "doc": "c",
+                    "line": "Budget ₹120",
+                    "field": "Budget ₹120",
+                    "how": "REVIEW",
+                    "label": "Slide",
+                    "factor": "",
+                    "currency": "",
+                    "review": false,
+                    "note": "",
+                    "at": -1,
+                    "price": false,
+                    "seen": ""
+                }
+            ],
+            "texts": {
+                "n": "Print 12.5 copies at ₹8 each\nRoom 15\nTotal for copies: 15 × ₹8 = ₹120",
+                "c": "A: 15\n15 now, 15 later\nBudget ₹120"
+            },
+            "changes": [
+                [
+                    "sum",
+                    "Total for copies: 12.5 × ₹8 = ₹100",
+                    "Recalculated: ₹120 → ₹100, ₹20 less"
+                ],
+                [
+                    "card",
+                    "A: 12.5",
+                    "Written from 15. Check the wording before it says 12.5."
+                ],
+                [
+                    "two",
+                    "15 now, 12.5 later",
+                    "Uses this number: 15 → 12.5"
+                ],
+                [
+                    "on",
+                    "Budget ₹100",
+                    "Written from 120. Check the wording before it says 100."
+                ]
+            ],
+            "after": {
+                "n": "Print 12.5 copies at ₹8 each\nRoom 15\nTotal for copies: 12.5 × ₹8 = ₹100",
+                "c": "A: 12.5\n15 now, 12.5 later\nBudget ₹100"
+            },
+            "usesAfter": [
+                {
+                    "id": "sum",
+                    "from": {
+                        "doc": "n",
+                        "key": "-ik136h.0#0",
+                        "value": "12.5"
+                    },
+                    "doc": "n",
+                    "line": "Total for copies: 12.5 × ₹8 = ₹100",
+                    "field": "12.5 × ₹8 = ₹100",
+                    "how": "PRODUCT",
+                    "label": "Total",
+                    "factor": "8",
+                    "currency": "₹",
+                    "review": false,
+                    "note": "",
+                    "at": -1,
+                    "price": false,
+                    "seen": "12.5"
+                },
+                {
+                    "id": "cost",
+                    "from": {
+                        "doc": "n",
+                        "key": "-ik136h.0#1",
+                        "value": "8"
+                    },
+                    "doc": "n",
+                    "line": "Total for copies: 12.5 × ₹8 = ₹100",
+                    "field": "12.5 × ₹8 = ₹100",
+                    "how": "PRODUCT",
+                    "label": "Total",
+                    "factor": "12.5",
+                    "currency": "₹",
+                    "review": false,
+                    "note": "",
+                    "at": -1,
+                    "price": true,
+                    "seen": ""
+                },
+                {
+                    "id": "card",
+                    "from": {
+                        "doc": "n",
+                        "key": "-ik136h.0#0",
+                        "value": "12.5"
+                    },
+                    "doc": "c",
+                    "line": "A: 12.5",
+                    "field": "A: 12.5",
+                    "how": "REVIEW",
+                    "label": "Practice card",
+                    "factor": "",
+                    "currency": "",
+                    "review": false,
+                    "note": "",
+                    "at": -1,
+                    "price": false,
+                    "seen": "12.5"
+                },
+                {
+                    "id": "two",
+                    "from": {
+                        "doc": "n",
+                        "key": "-ik136h.0#0",
+                        "value": "12.5"
+                    },
+                    "doc": "c",
+                    "line": "15 now, 12.5 later",
+                    "field": "15 now, 12.5 later",
+                    "how": "COPY",
+                    "label": "Row",
+                    "factor": "",
+                    "currency": "",
+                    "review": false,
+                    "note": "",
+                    "at": 1,
+                    "price": false,
+                    "seen": "12.5"
+                },
+                {
+                    "id": "on",
+                    "from": {
+                        "doc": "n",
+                        "key": "use:sum",
+                        "value": "120"
+                    },
+                    "doc": "c",
+                    "line": "Budget ₹100",
+                    "field": "Budget ₹100",
+                    "how": "REVIEW",
+                    "label": "Slide",
+                    "factor": "",
+                    "currency": "",
+                    "review": false,
+                    "note": "",
+                    "at": -1,
+                    "price": false,
+                    "seen": ""
+                }
+            ]
+        }
+    ],
+    "checklists": [
+        {
+            "text": "Mira will send the draft Friday. Could Dev review it? Do not book flights. Update — Mira will send it Monday instead. [x] Room reserved. [ ] Attach the budget.",
+            "rows": [
+                [
+                    "send the draft",
+                    "Mira",
+                    "Monday",
+                    "AGREED",
+                    "due Friday → Monday"
+                ],
+                [
+                    "Could Dev review it?",
+                    null,
+                    null,
+                    "QUESTION",
+                    null
+                ],
+                [
+                    "Do not book flights",
+                    null,
+                    null,
+                    "PROHIBITED",
+                    null
+                ],
+                [
+                    "Room reserved",
+                    null,
+                    null,
+                    "COMPLETED",
+                    null
+                ],
+                [
+                    "Attach the budget",
+                    null,
+                    null,
+                    "PROPOSED",
+                    null
+                ]
+            ],
+            "written": "- [ ] send the draft · owner: Mira · due: Monday · due Friday → Monday\n- [x] Room reserved\n- [ ] Attach the budget"
+        },
+        {
+            "text": "# Printing\nPrint 15 copies at ₹8 each\nTotal for copies: 15 × ₹8 = ₹120\n2x + 3 = 11\nPay rent.\n- call Ana tomorrow",
+            "rows": [
+                [
+                    "Print 15 copies at ₹8 each",
+                    null,
+                    null,
+                    "UNRESOLVED",
+                    null
+                ],
+                [
+                    "Pay rent",
+                    null,
+                    null,
+                    "UNRESOLVED",
+                    null
+                ],
+                [
+                    "call Ana tomorrow",
+                    null,
+                    "tomorrow",
+                    "UNRESOLVED",
+                    null
+                ]
+            ],
+            "written": "- [ ] Print 15 copies at ₹8 each\n- [ ] Pay rent\n- [ ] call Ana tomorrow · due: tomorrow"
+        },
+        {
+            "text": "Introduction to algebra\nMira to send the draft\nWe will meet on Friday.\nThere will be rain on Friday.\nMira will send the plans Friday.\nThe author uses wood instead of steel.\nMira will send it Monday instead.\nUpdate: the room is free.",
+            "rows": [
+                [
+                    "Introduction to algebra",
+                    null,
+                    null,
+                    "UNRESOLVED",
+                    null
+                ],
+                [
+                    "Mira to send the draft",
+                    null,
+                    null,
+                    "UNRESOLVED",
+                    null
+                ],
+                [
+                    "We will meet on Friday",
+                    null,
+                    "Friday",
+                    "UNRESOLVED",
+                    null
+                ],
+                [
+                    "There will be rain on Friday",
+                    null,
+                    null,
+                    "UNRESOLVED",
+                    null
+                ],
+                [
+                    "send the plans",
+                    "Mira",
+                    "Monday",
+                    "AGREED",
+                    "due Friday → Monday"
+                ],
+                [
+                    "The author uses wood instead of steel",
+                    null,
+                    null,
+                    "UNRESOLVED",
+                    null
+                ],
+                [
+                    "the room is free",
+                    null,
+                    null,
+                    "UNRESOLVED",
+                    "an update with nothing earlier to update"
+                ]
+            ],
+            "written": "- [ ] Introduction to algebra\n- [ ] Mira to send the draft\n- [ ] We will meet on Friday · due: Friday\n- [ ] There will be rain on Friday\n- [ ] send the plans · owner: Mira · due: Monday · due Friday → Monday\n- [ ] The author uses wood instead of steel\n- [ ] the room is free · an update with nothing earlier to update"
+        },
+        {
+            "text": "deposit = 200 by friday\nrent = 500\nx >= 3 by friday\nx >= 3\n2x + 3 = 11 + 4x - 2x + 3x - 7x + 100 - 40 + 12\ny = 2x + 1\nv = 3 · 6\nx = 5 mm by friday\nx = 2 (today)\n(x + 1)(x − 1) = 0.\nf(x) = x² + 1\na = b on friday\nX = 4\nPay x = 500 tomorrow",
+            "rows": [
+                [
+                    "deposit = 200 by friday",
+                    null,
+                    "by friday",
+                    "UNRESOLVED",
+                    null
+                ],
+                [
+                    "rent = 500",
+                    null,
+                    null,
+                    "UNRESOLVED",
+                    null
+                ],
+                [
+                    "x >= 3 by friday",
+                    null,
+                    "by friday",
+                    "UNRESOLVED",
+                    null
+                ],
+                [
+                    "x = 5 mm by friday",
+                    null,
+                    "by friday",
+                    "UNRESOLVED",
+                    null
+                ],
+                [
+                    "x = 2 (today)",
+                    null,
+                    "today",
+                    "UNRESOLVED",
+                    null
+                ],
+                [
+                    "a = b on friday",
+                    null,
+                    "friday",
+                    "UNRESOLVED",
+                    null
+                ],
+                [
+                    "Pay x = 500 tomorrow",
+                    null,
+                    "tomorrow",
+                    "UNRESOLVED",
+                    null
+                ]
+            ],
+            "written": "- [ ] deposit = 200 by friday · due: by friday\n- [ ] rent = 500\n- [ ] x >= 3 by friday · due: by friday\n- [ ] x = 5 mm by friday · due: by friday\n- [ ] x = 2 (today) · due: today\n- [ ] a = b on friday · due: friday\n- [ ] Pay x = 500 tomorrow · due: tomorrow"
+        },
+        {
+            "text": "x = today\nx = 4 5 on friday\nx = 1/x by friday\nx = 2/4\nx^4 = 16 by friday\nx^3 = 8\nx = 3 = y by friday\nx = .5\nx = 1.2.3 by friday\nx ≤ 7\nx < 3 > 1 = by friday\n((x) = 2 by friday\nx = ५",
+            "rows": [
+                [
+                    "x = today",
+                    null,
+                    "today",
+                    "UNRESOLVED",
+                    null
+                ],
+                [
+                    "x = 4 5 on friday",
+                    null,
+                    "friday",
+                    "UNRESOLVED",
+                    null
+                ],
+                [
+                    "x = 1/x by friday",
+                    null,
+                    "by friday",
+                    "UNRESOLVED",
+                    null
+                ],
+                [
+                    "x^4 = 16 by friday",
+                    null,
+                    "by friday",
+                    "UNRESOLVED",
+                    null
+                ],
+                [
+                    "x = 3 = y by friday",
+                    null,
+                    "by friday",
+                    "UNRESOLVED",
+                    null
+                ],
+                [
+                    "x = 1.2.3 by friday",
+                    null,
+                    "by friday",
+                    "UNRESOLVED",
+                    null
+                ],
+                [
+                    "x < 3 > 1 = by friday",
+                    null,
+                    "by friday",
+                    "UNRESOLVED",
+                    null
+                ],
+                [
+                    "((x) = 2 by friday",
+                    null,
+                    "by friday",
+                    "UNRESOLVED",
+                    null
+                ]
+            ],
+            "written": "- [ ] x = today · due: today\n- [ ] x = 4 5 on friday · due: friday\n- [ ] x = 1/x by friday · due: by friday\n- [ ] x^4 = 16 by friday · due: by friday\n- [ ] x = 3 = y by friday · due: by friday\n- [ ] x = 1.2.3 by friday · due: by friday\n- [ ] x < 3 > 1 = by friday · due: by friday\n- [ ] ((x) = 2 by friday · due: by friday"
+        }
+    ],
+    "catchUps": [
+        {
+            "before": "Seaview hotel: ₹4,000 per night for 3 nights\n- [ ] Review the total",
+            "now": "Seaview hotel: ₹4,600 per night for 3 nights\n- [ ] Review the total",
+            "changed": "The amount changed from ₹4,000 to ₹4,600. For 3 nights the total increases by ₹1,800."
+        },
+        {
+            "before": "Bring water",
+            "now": "Bring water\nAnd maps",
+            "changed": "Added: “And maps”."
+        },
+        {
+            "before": "Print 15 copies at ₹8 each",
+            "now": "Print 12 copies at ₹8 each",
+            "changed": "“Print 15 copies at ₹8 each” now reads “Print 12 copies at ₹8 each”."
+        },
+        {
+            "before": "one\ntwo",
+            "now": "one",
+            "changed": "Removed: “two”."
+        },
+        {
+            "before": "Hotel quote $50 today",
+            "now": "Hotel quote €50 today",
+            "changed": "Two amounts differ: $50 and €50. Compare quotes."
+        },
+        {
+            "before": "Total for 3 nights: ₹12,000",
+            "now": "Total for 3 nights: ₹13,800",
+            "changed": "The amount changed from ₹12,000 to ₹13,800."
+        },
+        {
+            "before": "₹4,000 per night\nStaying 3 nights",
+            "now": "₹4,600 per night\nStaying 3 nights",
+            "changed": "The amount changed from ₹4,000 to ₹4,600."
+        },
+        {
+            "before": "Paid ₹500\nPaid ₹500",
+            "now": "Paid ₹500",
+            "changed": "Removed: “Paid ₹500”."
+        },
+        {
+            "before": "Desk price $1,250.75 today",
+            "now": "Desk price $1,250.5 today",
+            "changed": "The amount changed from $1,250.75 to $1,250.50."
+        },
+        {
+            "before": "Flat price ₹2 lakh now",
+            "now": "Flat price ₹1.5 crore now",
+            "changed": "The amount changed from ₹200,000 to ₹15,000,000."
+        },
+        {
+            "before": "Desk price $5m today",
+            "now": "Desk price $6m today",
+            "changed": "“Desk price $5m today” now reads “Desk price $6m today”."
+        },
+        {
+            "before": "Hotel price €1.200 today",
+            "now": "Hotel price €1.300 today",
+            "changed": "“Hotel price €1.200 today” now reads “Hotel price €1.300 today”."
+        },
+        {
+            "before": "Run 5k tonight",
+            "now": "Run 6k tonight",
+            "changed": "“Run 5k tonight” now reads “Run 6k tonight”."
+        },
+        {
+            "before": "₹500 a day for two days",
+            "now": "₹450 a day for two days",
+            "changed": "The amount changed from ₹500 to ₹450. For 2 days the total falls by ₹100."
+        }
+    ]
+}

@@ -103,7 +103,7 @@ class PageReadings(private val file: File) : Closeable {
                 val (text, boxes) = reading(requireNotNull(d.pdfHash), page, recognizer) ?: continue
                 val lower = text.lowercase()
                 if (!words.all { lower.contains(it) }) continue
-                val at = lower.indexOf(words.first())
+                val at = maxOf(0, text.indexOf(words.first(), ignoreCase = true))  // lower case can be longer than what it stands for
                 val places = if (boxes.isEmpty()) emptyList() else text.lines().zip(boxes).filter { (line, _) -> words.any { it in line.lowercase() } }.map { it.second }.take(40)
                 out += MachineHit(d, page, text.substring(maxOf(0, at - 60), minOf(text.length, at + 100)).replace('\n', ' ').trim(), places)
                 if (out.size >= limit) return out

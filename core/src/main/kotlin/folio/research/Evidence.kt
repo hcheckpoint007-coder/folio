@@ -63,7 +63,8 @@ data class Flag(val check: Check, val start: Int, val end: Int, val phrase: Stri
 /** A sentence that cites confirmed evidence. [start] and [end] index the draft's text. */
 data class Statement(val doc: Doc, val start: Int, val end: Int, val text: String, val cites: List<Evidenced>, val flags: List<Flag>,
                      val counts: List<Counted> = emptyList(), /** What can be said when nothing in it is questioned. Only a sentence that was tested and holds in every history is said to follow. */ val note: String = "",
-                     /** Every passage it cites, with or without numbers. */ val passages: List<String> = emptyList()) {
+                     /** Every passage it cites, with or without numbers. */ val passages: List<String> = emptyList(),
+                     /** The words of cited passages whose values nobody confirmed. */ val beside: List<String> = emptyList()) {
     val open get() = flags.filter { it.kept == null }
 }
 
@@ -95,7 +96,8 @@ class Evidence(docs: List<Doc>, isPrivate: (Doc) -> Boolean = { it.localOnly }, 
     fun records(c: Counted): List<Noted> = noted.filter { it.row.settles == c.id }
     /** Everything that fits these counts and the records about them. [without] leaves papers out, as a trial does. */
     fun fit(c: Counted, without: Set<String> = emptySet()): Fit = c.paired.fit(records(c).filter { it.source.id !in without }.map { it.row })
-    private val known = docs.flatMapTo(hashSetOf()) { d -> d.excerpts.map { it.id } }
+    private val known = docs.filter { !it.deleted }.flatMapTo(hashSetOf()) { d -> d.excerpts.map { it.id } }
+    private val binned = docs.filter { it.deleted }.flatMapTo(hashSetOf()) { d -> d.excerpts.map { it.id } }
 
     operator fun get(id: String) = byId[id]
 
@@ -130,7 +132,7 @@ class Evidence(docs: List<Doc>, isPrivate: (Doc) -> Boolean = { it.localOnly }, 
         it.finding.key == e.finding.key && it.source.project == e.source.project && it.id !in newer
     }.sortedWith { a, b ->
         val x = a.finding.window; val y = b.finding.window
-        if (x != null && y != null) x.compare(y) ?: a.id.compareTo(b.id) else if (x != null) -1 else if (y != null) 1 else a.id.compareTo(b.id)
+        if (x != null && y != null) x.order(y) else if (x != null) -1 else if (y != null) 1 else a.id.compareTo(b.id)
     }
 
     /** Passages that report one study count as one: leaving out a paper leaves out what repeats it. */
@@ -165,18 +167,21 @@ class Evidence(docs: List<Doc>, isPrivate: (Doc) -> Boolean = { it.localOnly }, 
         val words = StringBuilder(text)
         for (l in links) for (i in l.start - range.first until l.end - range.first) words[i] = ' '
         val lost = links.filter { it.id !in known }.map {
-            Flag(Check.SOURCE, it.start, it.end, it.caption, "The linked passage is no longer in this library.", evidence = it.id, kept = d.kept()[it.id to plainer(it.caption)])
+            Flag(Check.SOURCE, it.start, it.end, it.caption, if (it.id in binned) "The linked passage is in the Trash." else "The linked passage is no longer in this library.", evidence = it.id, kept = d.kept()[it.id to plainer(it.caption.replace(',', ' '))])
         }
         val kept = d.kept(); val plain = words.toString()
         val said = about.map { it to readClaim(plain, it.paired) }
-        val flags = lost + (if (cites.isEmpty()) emptyList() else check(plain, range.first, cites, kept)) +
+        val flags = lost + (if (cites.isEmpty()) emptyList() else check(plain, range.first, cites, links, kept)) +
             said.mapNotNull { (c, s) -> (s as? Said.Testable)?.let { question(it.claim, c, plain, range.first, links, kept) } } + reasons(plain, range.first, links, kept)
         if (cites.isEmpty() && about.isEmpty() && flags.isEmpty()) return@mapNotNull null
-        Statement(d, range.first, range.last + 1, text, cites, flags.sortedBy { it.start }, about, note(said), links.map { it.id }.distinct())
+        Statement(d, range.first, range.last + 1, text, cites, flags.sortedBy { it.start }, about, note(said, plain, cites), links.map { it.id }.distinct(),
+            links.map { it.id }.distinct().filter { id -> cites.none { it.id == id } }.mapNotNull { quotes[it] })
     }
 
-    private fun note(said: List<Pair<Counted, Said>>): String {
-        if (said.isEmpty()) return "Nothing here disagrees with what is linked."
+    private fun note(said: List<Pair<Counted, Said>>, text: String, cites: List<Evidenced>): String {
+        // Two numbers can both be right and stand beside the wrong groups. That is for the reader to see.
+        val both = cites.map { current(it).finding }.any { f -> f.first.value.compareTo(f.second.value) != 0 && figures(text).map { BigDecimal(it.groupValues[1]) }.let { n -> n.any { it.compareTo(f.first.value) == 0 } && n.any { it.compareTo(f.second.value) == 0 } } }
+        if (said.isEmpty()) return if (both) "Both numbers stand in what is linked. Check which group each one belongs to." else "Nothing here disagrees with what is linked."
         val tested = said.mapNotNull { (c, s) -> (s as? Said.Testable)?.takeIf { judge(it.claim, fit(c)).standing == Standing.REQUIRED } }
         val open = said.map { it.second }.firstOrNull { it == Said.Unclear || it == Said.Careful }
         return if (open != null) open.note else if (tested.isEmpty()) Said.Other.note else if (tested.any { it.rest.isNotEmpty() }) "The number follows from the counts. ${tested.first { it.rest.isNotEmpty() }.note}" else "Follows from the counts."
@@ -204,16 +209,16 @@ class Evidence(docs: List<Doc>, isPrivate: (Doc) -> Boolean = { it.localOnly }, 
         }.toList()
     }
 
-    private fun check(text: String, base: Int, cites: List<Evidenced>, kept: Map<Pair<String, String>, String>): List<Flag> = buildList {
+    private fun check(text: String, base: Int, cites: List<Evidenced>, links: List<FolioLink>, kept: Map<Pair<String, String>, String>): List<Flag> = buildList {
         fun flag(check: Check, range: IntRange, why: String, suggestion: String?, from: Evidenced) {
             val phrase = text.substring(range)
             add(Flag(check, base + range.first, base + range.last + 1, phrase, why, suggestion, from.id, kept[from.id to plainer(phrase.replace(',', ' '))]))
         }
-        val taken = mutableListOf<IntRange>()
-        for (m in figure.findAll(text)) {
+        // A passage that is cited beside these, with no values confirmed, speaks through its own words.
+        val beside = links.map { it.id }.distinct().filter { id -> cites.none { it.id == id } }.mapNotNull { quotes[it] }
+        for (m in figures(text)) {
             val n = BigDecimal(m.groupValues[1])
             val points = inPoints(m)
-            taken += m.range
             val current = cites.map(::current)
             fun gaps(of: List<Evidenced>) = of.mapNotNull { e -> (e.finding.gap as? Outcome.Value)?.takeIf { it.unit == "%" }?.let { e to it } }
             val fits = current.any { e ->
@@ -223,7 +228,7 @@ class Evidence(docs: List<Doc>, isPrivate: (Doc) -> Boolean = { it.localOnly }, 
                 else listOf(f.first, f.second).any { it.unit == "%" && it.value.compareTo(n) == 0 } ||
                     relative != null && relative.abs().setScale(n.scale(), java.math.RoundingMode.HALF_UP).compareTo(n) == 0
             }
-            if (fits) continue
+            if (fits || beside.any { says(it, n, points) }) continue
             val asGap = gaps(current).firstOrNull { it.second.amount.abs().compareTo(n) == 0 }
             val old = cites.firstOrNull { c -> newer[c.id] != null && (gaps(listOf(c)).any { it.second.amount.abs().compareTo(n) == 0 } ||
                 listOf(c.finding.first, c.finding.second).any { it.value.compareTo(n) == 0 }) }
@@ -233,11 +238,13 @@ class Evidence(docs: List<Doc>, isPrivate: (Doc) -> Boolean = { it.localOnly }, 
                     unitBefore(asGap.second.size.title, text.substring(m.range.last + 1)), asGap.first)
                 old != null -> current(old).let { now ->
                     val was = listOf(old.finding.first to now.finding.first, old.finding.second to now.finding.second)
-                    val direct = if (points) null else was.firstOrNull { it.first.value.compareTo(n) == 0 }
+                    val direct = if (points) null else was.filter { it.first.value.compareTo(n) == 0 }.let { hits -> if (hits.size == 2 && hits[0].second.value.compareTo(hits[1].second.value) != 0) null else hits.firstOrNull() }
                     // A gap that has changed direction is no longer a matter of swapping a number.
                     val value = direct?.second?.title ?: (now.finding.gap as? Outcome.Value)?.takeIf { g -> sameWay(old.finding, now.finding) }?.size?.title
                     flag(Check.EDITION, m.range, "The edition you accepted reports ${now.finding.first.title} and ${now.finding.second.title}.", value, now)
                 }
+                // It stands in the passage, only not among the two values that were confirmed.
+                cites.any { c -> quotes[c.id]?.let { says(it, n, points) } == true } -> {}
                 else -> flag(Check.NUMBER, m.range, "The linked passage gives ${current.joinToString("; ") { "${it.finding.first.title} and ${it.finding.second.title}, ${(it.finding.gap as? Outcome.Value)?.size?.title ?: it.finding.gap.text}" }}.", null, current.first())
             }
         }
@@ -246,7 +253,7 @@ class Evidence(docs: List<Doc>, isPrivate: (Doc) -> Boolean = { it.localOnly }, 
             if (exact && !window.beyond) continue
             val near = cites.flatMap(::thread).distinctBy { it.id }
             val there = near.firstOrNull { it.finding.window?.same(window) == true }
-            val longer = near.any { o -> o.finding.window?.compare(window)?.let { it > 0 } == true }
+            val longer = near.any { o -> o.finding.window?.order(window)?.let { it > 0 } == true }
             val from = there ?: cites.first()
             val why = buildString {
                 if (there != null) append("At ${there.time} the difference is ${(there.finding.gap as? Outcome.Value)?.size?.title ?: there.finding.gap.text}.")
@@ -362,7 +369,7 @@ class Evidence(docs: List<Doc>, isPrivate: (Doc) -> Boolean = { it.localOnly }, 
             d.pageText.flatMapIndexed { page, text ->
                 proposals(text).filter { p ->
                     (like == null || p.finding.key == like.key) && d.excerpts.none { e -> e.page == page && e.finding()?.let { f ->
-                        f.key == p.finding.key && f.first.value == p.finding.first.value && f.window?.same(p.finding.window) != false } == true }
+                        f.key == p.finding.key && p.finding.along(f).first.value.compareTo(f.first.value) == 0 && f.window?.same(p.finding.window) != false } == true }
                 }.map { p ->
                     val f = p.finding
                     val gap = (f.gap as? Outcome.Value)?.amount?.abs()
@@ -420,10 +427,19 @@ data class RowLead(val source: Doc, val page: Int, val proposal: RowProposal)
 data class Lead(val source: Doc, val page: Int, val proposal: Proposal, val score: Int) {
     /** A passage already saved from these words, so that what cites it gains its values too. */
     val passage: Excerpt? get() = source.excerpts.firstOrNull { e -> e.page == page && e.hash == source.pdfHash && e.finding() == null &&
-        e.quote.isNotBlank() && proposals(e.quote).any { p -> p.finding.key == proposal.finding.key && p.finding.first.value == proposal.finding.first.value && p.finding.second.value == proposal.finding.second.value } }
+        e.quote.isNotBlank() && proposals(e.quote).any { p -> p.finding.key == proposal.finding.key && p.finding.along(proposal.finding).let { it.first.value.compareTo(proposal.finding.first.value) == 0 && it.second.value.compareTo(proposal.finding.second.value) == 0 } } }
 }
 
 private val figure = Regex("""(?<![\p{L}\d.,])(\d+(?:\.\d+)?)[\s-]?(%|percentage[\s-]points?\b|percent\b|per cent\b|points?\b|pp\b)""", RegexOption.IGNORE_CASE)
+private val notAResult = Regex("""^[\s-]*(?:CI\b|CrI\b|HDI\b|(?:confidence|credible)(?:[\s-]+(?:interval|level|limit|region|band|bound)s?\b|\s*(?:[,;.:(\[]|$))|significance\b)""", RegexOption.IGNORE_CASE)
+/** The rest of "5-point Likert scale". Only points make a scale: "40% in large-scale trials" is a result. */
+private val ofAScale = Regex("""^[\s-]+(?:(?!(?:in|on|at|of|for|to|by|across|from|with|over|under|after|during|and)\b)\p{L}+[\s-]+){0,2}scales?\b""", RegexOption.IGNORE_CASE)
+private val level = Regex("""(?:confidence|credible)\s+(?:level|interval|limit)s?\s*(?:of|at|:|=|\()?\s*$""", RegexOption.IGNORE_CASE)
+/** Percentages and points that can be a result: not the 95% of a confidence interval, and not the points of a 7-point scale. */
+internal fun figures(text: String): List<MatchResult> = figure.findAll(text).filter { m -> val after = text.substring(m.range.last + 1); !notAResult.containsMatchIn(after) && !(inPoints(m) && ofAScale.containsMatchIn(after)) && !level.containsMatchIn(text.substring(0, m.range.first)) }.toList()
+private fun says(quote: String, n: BigDecimal, points: Boolean) = figures(quote).any { BigDecimal(it.groupValues[1]).compareTo(n) == 0 && inPoints(it) == points }
+/** The same values, with the groups in the order [other] names them. */
+internal fun Finding.along(other: Finding) = if (plainer(first.label) == plainer(other.first.label)) this else turned()
 /** The same sentence with its difference widened to what every reading allows. Null when the readings do not even agree who is ahead. */
 fun survives(s: Statement, flag: Flag, r: Readings): String? {
     val amounts = r.all.mapNotNull { it.amount }; if (amounts.isEmpty() || amounts.size != r.all.size || r.left > 0) return null
@@ -453,7 +469,7 @@ internal fun blocks(text: String): List<Pair<IntRange, List<FolioLink>>> {
             val cuts = mutableListOf(from)
             for (m in Regex("""[.!?][”"’')]?\s+""").findAll(line)) {
                 val at = from + m.range.last + 1
-                if (links.any { at - 1 in it.start until it.end }) continue
+                if (links.any { at - 1 in it.start until it.end } || shortened(line, m.range.first)) continue
                 cuts += at
             }
             cuts += to
@@ -520,12 +536,14 @@ data class Correction(val old: Evidenced, val paper: Doc, val page: Int, val pro
         val same = sameWay(was, now)
         // What another cited passage also reports may be that passage's number, so it is not touched.
         val others = s.cites.filter { it.id != old.id }.map { it.finding.ahead() }
-        fun shared(n: BigDecimal, points: Boolean) = others.any { f -> if (points) (f.gap as? Outcome.Value)?.amount?.abs()?.compareTo(n) == 0
+        fun shared(n: BigDecimal, points: Boolean) = s.beside.any { says(it, n, points) } || others.any { f -> if (points) (f.gap as? Outcome.Value)?.amount?.abs()?.compareTo(n) == 0
             else listOf(f.first.value, f.second.value).any { it.compareTo(n) == 0 } || (relative(f.first, f.second) as? Outcome.Value)?.amount?.abs()?.setScale(n.scale(), java.math.RoundingMode.HALF_UP)?.compareTo(n) == 0 }
         val gaps = (was.gap as? Outcome.Value) to (now.gap as? Outcome.Value)
         fun next(n: BigDecimal, points: Boolean): String? {
-            val direct = if (points) null else listOf(was.first to now.first, was.second to now.second).firstOrNull { it.first.value.compareTo(n) == 0 }
-            if (direct != null) return direct.second.title
+            val direct = if (points) emptyList() else listOf(was.first to now.first, was.second to now.second).filter { it.first.value.compareTo(n) == 0 }
+            // Both groups had this value and no longer do: which one the sentence means is for the writer to say.
+            if (direct.size == 2 && direct[0].second.value.compareTo(direct[1].second.value) != 0) return null
+            if (direct.isNotEmpty()) return direct[0].second.title
             if (!points) {
                 val a = (relative(was.first, was.second) as? Outcome.Value)?.amount; val b = (relative(now.first, now.second) as? Outcome.Value)?.amount
                 if (same && a != null && b != null && a.abs().setScale(n.scale(), java.math.RoundingMode.HALF_UP).compareTo(n) == 0) return plain(b.abs().setScale(n.scale(), java.math.RoundingMode.HALF_UP)) + "%"
@@ -534,7 +552,7 @@ data class Correction(val old: Evidenced, val paper: Doc, val page: Int, val pro
             return gaps.second?.size?.title?.takeIf { same && gaps.first?.amount?.abs()?.compareTo(n) == 0 }
         }
         val links = folioLinks(s.doc.text)
-        return figure.findAll(s.text).mapNotNull { m ->
+        return figures(s.text).mapNotNull { m ->
             val at = s.start + m.range.first
             if (links.any { at in it.start until it.end }) return@mapNotNull null
             val points = inPoints(m)
@@ -546,7 +564,7 @@ data class Correction(val old: Evidenced, val paper: Doc, val page: Int, val pro
             if (points && m.groupValues[2].equals("pp", true)) after = after.substringBefore(' ') + " pp"
             after = unitBefore(after, s.text.substring(m.range.last + 1))
             if (after == m.value) null else Edit(at, at + m.value.length, m.value, after)
-        }.toList()
+        }
     }
 }
 
@@ -567,7 +585,7 @@ fun corrections(paper: Doc, docs: List<Doc>, isPrivate: (Doc) -> Boolean = { it.
         val f = old.finding
         val same = found.filter { (_, p) -> p.finding.key == f.key && (f.window == null || p.finding.window == null || f.window.same(p.finding.window)) }
         // Two different answers for the same question are for the person to sort out, not for a guess.
-        val hit = same.distinctBy { it.second.finding.first.value to it.second.finding.second.value }.singleOrNull() ?: return@mapNotNull null
+        val hit = same.distinctBy { it.second.finding.along(f).let { x -> x.first.value.stripTrailingZeros() to x.second.value.stripTrailingZeros() } }.singleOrNull() ?: return@mapNotNull null
         val straight = if (plainer(hit.second.finding.first.label) == plainer(f.first.label)) hit.second
             else hit.second.copy(finding = hit.second.finding.copy(first = hit.second.finding.second, second = hit.second.finding.first))
         if (straight.finding.first.value.compareTo(f.first.value) == 0 && straight.finding.second.value.compareTo(f.second.value) == 0) return@mapNotNull null
@@ -592,7 +610,7 @@ fun accept(c: Correction, chosen: List<Statement>, docs: List<Doc>, rects: List<
     val paper = now[c.paper.id]?.takeIf { !it.deleted && it.pdfHash == c.paper.pdfHash } ?: throw Outdated("This paper changed. Review it again.")
     if (docs.none { d -> !d.deleted && d.id == c.old.source.id && d.excerpts.any { it.id == c.old.id && it.finding() == c.old.finding } })
         throw Outdated("The earlier passage changed. Review it again.")
-    if (docs.any { d -> d.excerpts.any { it.finding()?.replaces == c.old.id } }) throw Outdated("This correction was already accepted.")
+    if (docs.any { d -> !d.deleted && d.excerpts.any { it.finding()?.replaces == c.old.id } }) throw Outdated("This correction was already accepted.")
     val passage = Excerpt(id = uid(), sourceId = paper.id, hash = requireNotNull(paper.pdfHash), page = c.page, label = label, rects = rects,
         quote = c.proposal.quote, role = c.old.excerpt.role, claim = c.old.excerpt.claim).with(c.now, "")
     val drafts = chosen.groupBy { it.doc.id }.map { (id, list) ->

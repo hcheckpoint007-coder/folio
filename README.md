@@ -35,24 +35,24 @@ That idea runs through the whole app: **your notes stay connected to where they 
 
 ## Why it is different
 
-- **Works offline, with no account and no subscription.** Everything above runs on the device. No AI is needed, and nothing leaves the device unless you choose to.
-- **Your library is yours.** Plain, documented files on your own devices, daily backups, and export to Markdown, BibTeX or a full archive.
+- **Works offline, with no account and no subscription.** Everything above runs on your own devices. No AI is needed, and nothing leaves the device unless you choose to.
+- **Your library is yours.** A documented format on your own devices, daily backups, and export to Markdown, BibTeX or a full archive.
 - **AI when you want it, on your terms.** Sign in with an account you already have and the answer appears beside your page, in type you can edit. Folio never spends money for you; paid routes are always marked.
-- **Built to be trusted.** Every change is reviewable and undoable, every answer points to its source, and practice and experiments never touch your real notes.
+- **Built to be trusted.** Every change is reviewable and undoable, passages lead back to their source, and practice and experiments never touch your real notes.
 
 ## Where it runs
 
 | Android tablet | Mac | iPhone and iPad |
 |---|---|---|
-| The full app: handwriting, papers, workflows, corrections, Catch me up | Drafts, papers, search, sync with the tablet | First release: handwriting with Apple Pencil, typed notes, search, same file format |
+| The full app: handwriting, papers, workflows, corrections, Catch me up | Drafts, papers, search, the same workflows and corrections, sync with the tablet | Early: handwriting with Apple Pencil, typed notes, search, corrections, checklists; notes are handed over as files, not synced |
 
 **Status:** working preview, built from source; store releases are in preparation. Tested automatically on an Android emulator, the Mac, and the iPad and iPhone simulators. Testing on physical tablets with a real stylus comes next.
 
 ## What comes next
 
 - Store releases on Google Play and the App Store
-- The correction, workflows and Catch me up on iPad and Mac
-- Sync between iPad, tablet and Mac
+- Papers and the remaining workflows on iPad
+- Automatic sync for iPad and iPhone
 - Small on-device models that make the workflows smarter, still with no subscription
 
 ## Build it
@@ -102,7 +102,7 @@ Tap the selected pen again to change its width and colour. Advanced has the test
 | Android | The app's private storage. Not included in Android cloud backup | **… → Export → Entire library · editable archive**. Folio also keeps the last seven daily copies on the device |
 | Mac | `~/Library/Application Support/Folio Preview` | **Settings → Back Up Now**, or **File → Export → Library Archive…** |
 
-Bring an archive back with **… → Library tools → Import Folio archive** on Android, or **File → Import…** on the Mac. On the Mac, **Settings → Restore Copy…** opens one of the daily backups as a separate library in a new folder, leaving the current one alone. An archive is the whole library, private notes included, and it is not encrypted.
+Bring an archive back with **… → Library tools → Import Folio archive** on Android, or **File → Import…** on the Mac. On Android, **… → Library tools → Bring back a backup** adds what is missing from one of the daily copies, or from copies in a folder you choose, and replaces nothing newer. On the Mac, **Settings → Restore Copy…** opens one of the daily backups as a separate library in a new folder, leaving the current one alone. An archive is the whole library, private notes included, and it is not encrypted.
 
 ## Pairing and sync
 

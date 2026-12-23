@@ -109,7 +109,16 @@ internal class PageList(private val activity: MainActivity, private val doc: Doc
         main.post { if (!closed) { adapter = Pages(); setSelection(page.coerceIn(0, doc.pages - 1)) } }
     }
 
+    private var resting = false
+    /** Nobody looks: the pictures go, and [refill] makes those on the screen again. */
+    fun release() { resting = true; wanted = IntRange.EMPTY; pictures.evictAll(); (0 until childCount).forEach { getChildAt(it).invalidate() } }
+    fun refill() { resting = false; if (childCount > 0) want(firstVisiblePosition, lastVisiblePosition) }
+
+    /** Its thread has ended, and with it the renderer. */
+    val ended get() = worker.isTerminated
+
     fun close() {
+        if (closed) return
         closed = true; wanted = IntRange.EMPTY
         // The renderer is closed on its own thread, after any page it is drawing.
         worker.execute { runCatching { paper?.close() }; paper = null }
@@ -140,7 +149,7 @@ internal class PageList(private val activity: MainActivity, private val doc: Doc
     }
 
     private fun want(first: Int, last: Int) {
-        if (closed) return
+        if (closed || resting) return
         wanted = max(0, first - 1)..minOf(doc.pages - 1, last + 1)
         // What is on screen first, then one page either way.
         for (i in (first..last) + (first - 1) + (last + 1)) if (i in 0 until doc.pages && pictures[i] == null && asked.add(i)) {
@@ -151,7 +160,7 @@ internal class PageList(private val activity: MainActivity, private val doc: Doc
                 main.post {
                     asked.remove(i)
                     if (closed) return@post
-                    if (picture != null) { drawn++; pictures.put(i, picture); (0 until childCount).map(::getChildAt).filterIsInstance<PageRow>().firstOrNull { it.index == i }?.invalidate() }
+                    if (picture != null && !resting) { drawn++; pictures.put(i, picture); (0 until childCount).map(::getChildAt).filterIsInstance<PageRow>().firstOrNull { it.index == i }?.invalidate() }
                     else if (i in wanted && childCount > 0) want(firstVisiblePosition, lastVisiblePosition)
                 }
             }

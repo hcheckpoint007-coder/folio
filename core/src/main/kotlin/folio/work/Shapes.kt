@@ -39,15 +39,20 @@ object Shapes {
             return before && after != null && !titleLike0(after) }
         var titled = src.any { it.trim().startsWith("# ") }
         val out = ArrayList<String>()
+        var code = false
         for ((k, raw) in src.withIndex()) {
+            // Code is kept exactly: its spaces mean something.
+            if (raw.trim().startsWith("```")) { code = !code; out += raw.trimEnd(); continue }
+            if (code) { out += raw; continue }
             val l = raw.trimEnd().let { if (it.trim().startsWith("![")) it else it.replace(Regex("[ \\t]{2,}"), " ") }
             val t = l.trim()
             val line = when {
                 t.isEmpty() -> ""
                 t.startsWith("![") -> t
-                Regex("^#{1,6}\\s*").containsMatchIn(t) -> "#".repeat(minOf(3, t.takeWhile { it == '#' }.length)) + " " + t.trimStart('#', ' ')
-                Regex("^[-*•·]\\s*").containsMatchIn(t) && !t.startsWith("**") -> "- " + t.replace(Regex("^[-*•·]\\s*"), "")
-                Regex("^\\d+[.)]\\s*").containsMatchIn(t) -> t.replace(Regex("^(\\d+)[.)]\\s*"), "$1. ")
+                heading.containsMatchIn(t) -> "#".repeat(minOf(3, t.takeWhile { it == '#' }.length)) + " " + t.replace(heading, "")
+                rule.matches(t) -> t
+                bullet.containsMatchIn(t) -> "- " + t.replace(bullet, "")
+                numbered.containsMatchIn(t) -> t.replace(numbered, "$1. ")
                 titleLike(k) -> (if (!titled) "# " else "## ").also { titled = true } + t
                 else -> t
             }
@@ -62,8 +67,15 @@ object Shapes {
     /** Every word of the original is still there, in the same order. */
     fun keepsEveryWord(before: String, after: String): Boolean {
         fun w(s: String) = s.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
-        return w(before) == w(after)
+        // A number is more than its digits: 3.5 is not 3. 5, and -5 is not - 5.
+        fun n(s: String) = Regex("(?<![\\p{L}\\p{N}.,])[-−]?\\d+(?:[.,:/]\\d+)*").findAll(s).map { it.value }.toList()
+        return w(before) == w(after) && n(before) == n(after)
     }
+    /** What starts a list item, a numbered one or a heading, and not a number below zero, a decimal, bold words or a tag. “#Results” alone is a heading, “#todo” a tag. */
+    private val bullet = Regex("^(?:[-*]\\s+|[•·]\\s*|-(?=\\p{L}{2}))")
+    private val numbered = Regex("^(\\d{1,3})[.)](?:\\s+|(?=\\p{L}{2}))")
+    private val heading = Regex("^(?:#{1,6}\\s+|#{2,6}(?=[^#\\s])|#(?=\\p{L}\\S*\\s|\\p{Lu}\\p{Ll}+$))")
+    private val rule = Regex("^(?:-{3,}|\\*{3,}|_{3,})$")
 
     /** A slide: its own id, its words, where they came from, and any words moved to the notes so the slide stays readable. */
     data class Slide(val title: String, val points: List<String>, val notes: String = "", val source: String = "", val id: String = folio.uid())
@@ -75,21 +87,26 @@ object Shapes {
             if (points.isEmpty()) out += Slide(t, emptyList(), notes.joinToString("\n"), source)
             else points.chunked(density).forEachIndexed { i, c -> out += Slide(if (i == 0) t else "$t (continued)", c, if (i == 0) notes.joinToString("\n") else "", source) }
             points.clear(); notes.clear() }
-        for (raw in text.lines()) { val l = raw.trim(); if (l.isEmpty()) continue
-            if (l.startsWith("#")) { close(); title = l.trimStart('#', ' ') } else { if (title == null) title = "Overview"
-                val p = l.trimStart('-', '*', '•', ' ')
+        for (raw in text.lines()) { val l = raw.trim(); if (l.isEmpty() || rule.matches(l)) continue
+            if (heading.containsMatchIn(l)) { close(); title = l.replace(heading, "") } else { if (title == null) title = "Overview"
+                val p = l.replace(bullet, "").replace(Regex("^\\[[ xX]\\]\\s*"), "")
                 if (p.length <= LONGEST) points += p else { val cut = p.lastIndexOf(' ', LONGEST - 1).takeIf { it > 40 } ?: LONGEST; points += p.substring(0, cut).trimEnd() + " …"; notes += "…" + p.substring(cut).trimStart() } } }
         close()
         return out
     }
     fun writeDeck(slides: List<Slide>) = slides.joinToString("\n\n---\n\n") { s -> "# ${s.title}\n" + s.points.joinToString("\n") { "- $it" } +
         (if (s.notes.isNotBlank()) "\n\nNotes: ${s.notes.replace("\n", " / ")}" else "") + (if (s.source.isNotBlank()) "\nSource: ${s.source}" else "") } + "\n"
+    /** The one line of a page with nothing to show. Decks kept by early versions have it without the mark of a title. */
+    const val EMPTY = "(nothing on this page to show)"
     /** A saved deck read back into slides, in its order, with its notes and sources. */
     fun readDeck(text: String): List<Slide> = text.split(Regex("\\n\\s*---\\s*\\n")).mapNotNull { b ->
         val lines = b.lines().map { it.trim() }.filter { it.isNotEmpty() }
-        val title = lines.firstOrNull { it.startsWith("# ") }?.removePrefix("# ") ?: return@mapNotNull null
+        val title = lines.firstOrNull { it == "#" || it.startsWith("# ") || it == EMPTY }?.removePrefix("#")?.trim() ?: return@mapNotNull null
         Slide(title, lines.filter { it.startsWith("- ") }.map { it.removePrefix("- ") }, lines.firstOrNull { it.startsWith("Notes: ") }?.removePrefix("Notes: ")?.replace(" / ", "\n") ?: "",
             lines.firstOrNull { it.startsWith("Source: ") }?.removePrefix("Source: ") ?: "") }
+    /** A deck Folio wrote, and nothing else in the note: only then may the slides be written over it. Any other words would be lost. */
+    fun isDeck(text: String): Boolean { fun plain(s: String) = s.lines().joinToString("") { if (it.trim() == EMPTY) "# $EMPTY" else it }.filterNot { it.isWhitespace() }
+        return text.contains("\n---\n") && readDeck(text).let { it.isNotEmpty() && plain(writeDeck(it)) == plain(text) } }
     /** Moves slide [i] one place up or down; false at either end. */
     fun moved(slides: List<Slide>, i: Int, up: Boolean): List<Slide>? { val j = if (up) i - 1 else i + 1; if (i !in slides.indices || j !in slides.indices) return null
         return slides.toMutableList().also { val t = it[i]; it[i] = it[j]; it[j] = t } }

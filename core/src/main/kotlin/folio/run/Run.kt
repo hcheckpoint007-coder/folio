@@ -29,7 +29,12 @@ class Job(start: Snapshot, private val save: (Snapshot) -> Unit, private val wor
     @Volatile var now: Snapshot = start; private set
     private var busy = false
 
-    private fun set(s: Snapshot) { now = s; save(s); seen(s) }
+    /** False where the run could not be written down. It then pauses and says so: what is not on the device would be lost, or done twice, if Folio stopped. */
+    private fun set(s: Snapshot): Boolean {
+        val failed = runCatching { save(s) }.exceptionOrNull()
+        now = if (failed != null && s.state in setOf(State.RUNNING, State.PAUSING)) s.copy(state = State.PAUSED, note = "Paused: this run could not be saved on this device (${failed.message ?: "unknown error"}). Free some space, then resume.") else s
+        seen(now); return failed == null
+    }
 
     /** Starts the next part, if the run is going and nothing is in flight. One part at a time. */
     @Synchronized fun go() {
@@ -65,7 +70,10 @@ class Job(start: Snapshot, private val save: (Snapshot) -> Unit, private val wor
         val s = now; if (s.state != State.PAUSED && s.state != State.REVIEW) return emptyList()
         val changed = s.parts.filter { p -> current[p.id] != null && current[p.id] != p.source }
         val parts = s.parts.map { p -> current[p.id]?.let { p.copy(source = it) } ?: p }
-        set(s.copy(parts = parts, outputs = s.outputs.filter { o -> changed.none { it.id == o.part } || o.edited }, state = State.RUNNING, note = ""))
+        // The person's own wording stays and is now measured against the page as it is, so it can be kept. A page that is gone is skipped, not retried.
+        val outputs = s.outputs.filter { o -> changed.none { it.id == o.part } || o.edited }.map { o -> if (o.edited) o.copy(source = current[o.part] ?: o.source) else o }
+        val gone = if (current.isEmpty()) emptySet() else s.parts.filter { it.id !in current && s.output(it.id) == null }.map { it.id }.toSet()
+        set(s.copy(parts = parts, outputs = outputs, skipped = s.skipped + gone, state = State.RUNNING, note = ""))
         go(); return changed
     }
 
@@ -101,8 +109,12 @@ class Job(start: Snapshot, private val save: (Snapshot) -> Unit, private val wor
      */
     @Synchronized fun keep(current: Map<String, String>, receipt: () -> String, commit: (String, Snapshot) -> Unit): Boolean {
         val s = now; if (s.state != State.REVIEW || stale(current).isNotEmpty()) return false
-        val r = s.receipt ?: receipt(); set(s.copy(state = State.KEEPING, receipt = r))
-        commit(r, now); set(now.copy(state = State.KEPT)); return true
+        val r = s.receipt ?: receipt()
+        // The receipt is what stops a second copy, so nothing is kept before it is safely written.
+        if (!set(s.copy(state = State.KEEPING, receipt = r))) { now = s.copy(note = "Could not keep it: this device could not save the run. Nothing was lost; free some space and try again."); seen(now); return false }
+        // Not written: back to review with the reason and the same receipt, so trying again can never make a second one.
+        runCatching { commit(r, now) }.onFailure { e -> set(now.copy(state = State.REVIEW, note = "Could not keep it: ${e.message ?: "unknown error"}. Nothing was lost; try again.")); return false }
+        set(now.copy(state = State.KEPT)); return true
     }
 
     companion object {
@@ -127,8 +139,9 @@ object Instruction {
     data class Ask(val question: String) : Read
     fun read(text: String, parts: List<Part>, chapters: Map<Int, List<String>> = emptyMap()): Read {
         val skipped = LinkedHashSet<String>(); val said = ArrayList<String>()
-        ONLY.find(text)?.let { m -> val (a, b) = m.groupValues[2].toInt() to m.groupValues[3].toInt()
-            val keep = if (m.groupValues[1].lowercase() == "chapter") (a..b).flatMap { chapters[it].orEmpty() }.toSet() else parts.filterIndexed { i, _ -> i + 1 in a..b }.map { it.id }.toSet()
+        ONLY.find(text)?.let { m -> val (a, b) = m.groupValues.slice(2..3).map { it.toIntOrNull() ?: Int.MAX_VALUE }
+            val keep = if (m.groupValues[1].lowercase() == "chapter") chapters.filterKeys { it in a..b }.values.flatten().toSet() else parts.filterIndexed { i, _ -> i + 1 in a..b }.map { it.id }.toSet()
+            if (keep.isEmpty()) return Ask("There is no ${m.groupValues[1].lowercase()} from $a to $b here. There ${if (parts.size == 1) "is 1 part" else "are ${parts.size} parts"}.")
             parts.filter { it.id !in keep }.forEach { skipped += it.id }; said += "only ${m.groupValues[1]}s $a–$b" }
         for (m in SKIP.findAll(text)) {
             val kind = m.groupValues[2].lowercase(); val what = m.groupValues[3].trim(); val n = what.toIntOrNull()

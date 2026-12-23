@@ -42,6 +42,30 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(Ink.color(Ink.argb(.red)).cgColor.components?.first ?? 0, 1, accuracy: 0.01)
     }
 
+    func testWideAndBrokenColoursNeverCrashAndPlainOnesAreExact() {
+        XCTAssertEqual(Ink.argb(UIColor(red: -0.2, green: 1.4, blue: 0.5, alpha: 1)) & 0xffffff, 0x00ff80)
+        XCTAssertEqual(Ink.argb(UIColor(displayP3Red: 1, green: 0, blue: 0, alpha: 1)) & 0xff0000, 0xff0000)
+        for c: Int64 in [-14670302, -16777216, -1] { XCTAssertEqual(Ink.argb(Ink.color(c)), c, "a colour from the tablet comes back exactly") }
+    }
+
+    @MainActor func testTwoIdenticalLinesKeepTwoIds() {
+        var d = Doc.new(.note)
+        let line = [Sample(x: 10, y: 10, ms: 0, pressure: 1), Sample(x: 90, y: 90, ms: 40, pressure: 1)]
+        d.strokes = [.made(id: "one", page: 0, tool: "PEN", color: -16777216, width: 2, order: 1, samples: line)]
+        var out: [Stroke] = []
+        let c = InkCanvas.Coordinator(InkCanvas(doc: d) { s, _ in out = s }); let v = FolioCanvas()
+        c.load(v, d, width: 768)
+        c.loading = true; v.drawing = PKDrawing(strokes: v.drawing.strokes + v.drawing.strokes); c.loading = false
+        c.canvasViewDrawingDidChange(v)
+        XCTAssertEqual(out.count, 2); XCTAssertEqual(Set(out.map(\.id)).count, 2, "the same line twice is two strokes"); XCTAssertTrue(out.contains { $0.id == "one" })
+    }
+
+    func testAFileCannotChooseWhereItIsWritten() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let d = try Library(folder: dir).bring(Data(tablet.replacingOccurrences(of: "\"id\":\"n1\"", with: "\"id\":\"../../outside\"").utf8))
+        XCTAssertFalse(d.id.contains("/")); XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).count, 1)
+    }
+
     func testTheLibrarySavesWholeKeepsCopiesAndSearchesReadHandwriting() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let lib = Library(folder: dir)

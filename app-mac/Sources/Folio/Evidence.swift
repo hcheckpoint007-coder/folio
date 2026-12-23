@@ -82,24 +82,25 @@ private struct Step: Decodable { let step: String; let library: LibrarySnapshot;
             guard await w.library.flushAll() else { return }
             let s: Step = try await w.library.call(op, .object(p))
             await w.library.reload(s.library)
-            Self.reverse(Holder(s.step), name, w)
+            Self.reverse(Holder(s.step), name, w.library)
             w.inspector.flash(name)
             await load(note)
         }
     }
+    /// Makes Command-Z take back a step that was already written.
+    static func undoable(_ step: String, _ name: String, _ w: WorkspaceController) { reverse(Holder(step), name, w.library) }
     private final class Holder { var step: String; init(_ s: String) { step = s } }
-    private static func reverse(_ held: Holder, _ name: String, _ w: WorkspaceController) {
+    private static func reverse(_ held: Holder, _ name: String, _ library: Library) {
         let undo = App.shared.undo
-        undo.registerUndo(withTarget: App.shared) { [weak w] _ in MainActor.assumeIsolated {
-            guard let w else { return }
+        undo.registerUndo(withTarget: App.shared) { _ in MainActor.assumeIsolated {
             // Registered at once, so this becomes Redo.
-            reverse(held, name, w)
-            w.perform {
-                guard await w.library.flushAll() else { return }
-                let s: Step = try await w.library.call("takeBack", ["step": .string(held.step)])
+            reverse(held, name, library)
+            StepQueue.add {
+                guard await library.flushAll() else { return }
+                let s: Step = try await library.call("takeBack", ["step": .string(held.step)])
                 held.step = s.step
-                await w.library.reload(s.library)
-                NotificationCenter.default.post(name: .libraryChanged, object: w.library)
+                await library.reload(s.library)
+                NotificationCenter.default.post(name: .libraryChanged, object: library)
             }
         } }
         undo.setActionName(name)

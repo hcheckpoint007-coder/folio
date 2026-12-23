@@ -22,6 +22,9 @@ data class Window(val words: String, private val amount: BigDecimal, private val
 
     /** Negative, zero or positive; null when days and months cannot be compared exactly. */
     fun compare(other: Window): Int? = if (calendar != other.calendar) null else clock.compareTo(other.clock)
+    private val days = clock.toDouble() * (if (calendar) 30.44 else 1.0 / 1440)
+    /** Which is longer, roughly where it cannot be exact: a month is longer than two weeks. For putting results in order, never for calling two times the same. */
+    fun order(other: Window): Int = compare(other) ?: days.compareTo(other.days)
     fun same(other: Window?) = other != null && compare(other) == 0
 
     companion object {
@@ -249,6 +252,12 @@ private fun left(before: String): String? {
  * beside each number; one that cannot be read is left blank for the person to fill in.
  */
 fun proposals(text: String): List<Proposal> {
+    synchronized(pages) { pages[text] }?.let { return it }
+    return propose(text).also { synchronized(pages) { pages[text] = it } }
+}
+/** What was read from the pages looked at last. The same pages are asked about once for every comparison in a project. */
+private val pages = object : LinkedHashMap<String, List<Proposal>>(64, .75f, true) { override fun removeEldestEntry(e: MutableMap.MutableEntry<String, List<Proposal>>?) = size > 2000 }
+private fun propose(text: String): List<Proposal> {
     val limits = paragraphs(text.lines()).flatMap(::sentences).filter { limit.containsMatchIn(it) && !amount.containsMatchIn(it) }.joinToString(" ")
     val rows = tables(text)
     val lines = text.lines()
@@ -270,8 +279,21 @@ internal fun paragraphs(lines: List<String>): List<String> = buildList {
     add(now.toString())
 }.map { it.replace('\n', ' ') }.filter { it.isNotBlank() }
 
+private val goesOn = setOf("vs", "approx", "ca", "cf", "e.g", "i.e", "eg", "ie", "viz", "resp", "incl", "Dr", "Mr", "Mrs", "Prof")
+private val numbered = setOf("no", "nos", "p", "pp", "fig", "figs", "eq", "eqs", "ch", "sec", "vol", "tab", "ref", "refs")
+/** Whether the full stop at [at] belongs to a shortened word and ends no sentence: “72% vs. 58%”, “Lee et al. found”, “Fig. 3”. */
+internal fun shortened(text: String, at: Int): Boolean {
+    if (text.getOrNull(at) != '.') return false
+    val before = text.substring(maxOf(0, at - 60), at); val word = before.takeLastWhile { it.isLetter() || it == '.' }
+    val rest = text.substring(at + 1, minOf(text.length, at + 60)).trimStart(); val next = rest.firstOrNull() ?: return false
+    // "It took 30 sec. 72% recalled it." is two sentences: seconds were counted, or a percentage begins the next one. "Ch. 4 sec. 2" is a place.
+    val counted = word.lowercase() == "sec" && before.removeSuffix(word).trimEnd().let { b -> b.lastOrNull()?.isDigit() == true && !b.dropLastWhile { it.isDigit() || it == '.' }.trimEnd().endsWith('.') }
+    if (word.lowercase() in numbered && (counted || Regex("""^\d+(?:\.\d+)?\s?%""").containsMatchIn(rest))) return false
+    return word in goesOn || word.lowercase() in goesOn || word.lowercase() in numbered && next.isDigit() || word.lowercase() in setOf("al", "etc") && !next.isUpperCase()
+}
 internal fun sentences(text: String): List<String> =
-    Regex("""(?<=[.!?])\s+(?=[\p{Lu}\p{Lo}\d“"])""").split(text).map { it.trim().replace(Regex("\\s+"), " ") }.filter { it.isNotEmpty() }
+    Regex("""(?<=[.!?])\s+(?=[\p{Lu}\p{Lo}\d“"])""").findAll(text).filter { !shortened(text, it.range.first - 1) }.fold(mutableListOf(0)) { cuts, m -> cuts.also { it += m.range.first } }
+        .let { cuts -> cuts.zip(cuts.drop(1) + text.length) { a, b -> text.substring(a, b) } }.map { it.trim().replace(Regex("\\s+"), " ") }.filter { it.isNotEmpty() }
 
 private fun population(text: String) = people.find(text)?.let { m ->
     if (m.groupValues[3].isNotEmpty()) "${m.groupValues[3]} ${m.groupValues[4].ifEmpty { "participants" }}" else m.value.replace(Regex("\\s+"), " ").replace(Regex("""\s+(?:recalled|scored)$"""), "")

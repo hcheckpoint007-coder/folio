@@ -35,15 +35,29 @@ data class CatchUp(
 
 object CatchUps {
     private val unchecked = Regex("^\\s*[-*]?\\s*\\[ \\]\\s*(.+)$")
+    /** “per night”, “a day”, “/ticket”: what one amount is for. */
+    private val each = Regex("(?:\\b(?:per|a|an|each|every)\\s|/\\s?)(night|day|person|ticket|room)\\b", RegexOption.IGNORE_CASE)
     private val nights = Regex("\\b(\\d+|one|two|three|four|five|six|seven|eight|nine|ten)\\s+(nights?|days?|people|persons|tickets|rooms)\\b", RegexOption.IGNORE_CASE)
     private val small = listOf("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
+
+    /**
+     * How many of its own unit [line] pays for (“₹4,000 per night for 3 nights”: 3 and “nights”). Null unless the line has one amount, for one kind of unit,
+     * and one count of that unit: a total, or a taxi beside three nights, is not multiplied.
+     */
+    private fun times(line: String): Pair<Int, String>? {
+        if (Detail.amounts(line).size != 1) return null
+        val unit = each.findAll(line).map { it.groupValues[1].lowercase() }.toList().singleOrNull() ?: return null
+        val m = nights.findAll(line).filter { val u = it.groupValues[2].lowercase(); u.removeSuffix("s") == unit || unit == "person" && u == "people" }.toList().singleOrNull() ?: return null
+        val n = m.groupValues[1].toIntOrNull() ?: small.indexOf(m.groupValues[1].lowercase()); return if (n > 0) n to m.groupValues[2] else null
+    }
 
     private fun lines(t: String) = t.lines().map { it.trim() }.filter { it.isNotEmpty() }
 
     /** Lines removed and added, paired where a removed line and an added one share most words: a change rather than two separate edits. */
     fun changes(before: String, after: String): List<Pair<String?, String?>> {
         val was = lines(before); val now = lines(after)
-        val gone = was.filter { it !in now }.toMutableList(); val came = now.filter { it !in was }.toMutableList()
+        // Counted, not only looked up: one of two equal lines taken away is a change.
+        val came = now.toMutableList(); val gone = was.filter { !came.remove(it) }.toMutableList()
         fun words(s: String) = s.lowercase().split(Regex("[^\\p{L}]+")).filter { it.length > 2 }.toSet()
         val out = ArrayList<Pair<String?, String?>>()
         for (g in gone.toList()) { val need = minOf(2, words(g).size).coerceAtLeast(1)
@@ -64,20 +78,21 @@ object CatchUps {
         fun next(cp: Checkpoint, now: Doc) = if (cp.goal == null && context.next != null) context.next else next0(cp, now)
         if (before == null) return CatchUp(stopped, context.changed, next(cp, now), if (cp.goal != null) "your goal" else context.signal ?: "your last place", earlier = false, nothingChanged = false, changes = emptyList())
         val ch = changes(before.text, now.text)
-        val inkBefore = before.strokes.size; val inkNow = now.strokes.size
-        val inkSaid = if (inkNow != inkBefore) Said("${kotlin.math.abs(inkNow - inkBefore)} handwritten marks ${if (inkNow > inkBefore) "added" else "removed"} since then.", Lead.Place(cp.page, null)) else null
+        // Mark by mark: one rubbed out and another written leaves the same number of them.
+        val inkBefore = before.strokes.map { it.id }.toSet(); val inkNow = now.strokes.map { it.id }.toSet(); val added = (inkNow - inkBefore).size; val removed = (inkBefore - inkNow).size
+        fun marks(n: Int) = "$n handwritten mark${if (n == 1) "" else "s"}"
+        val inkSaid = if (added + removed == 0) null else Said((if (added > 0 && removed > 0) "${marks(added)} added and $removed removed" else if (added > 0) "${marks(added)} added" else "${marks(removed)} removed") + " since then.", Lead.Place(cp.page, null))
         // An amount that changed is the change that matters most; a difference is given only when what it multiplies is written down.
-        val money = ch.firstOrNull { (a, b) -> a != null && b != null && Detail.amounts(a).isNotEmpty() && Detail.amounts(b).isNotEmpty() }
+        val money = ch.firstOrNull { (a, b) -> a != null && b != null && Detail.amounts(a).firstOrNull().let { x -> val y = Detail.amounts(b).firstOrNull(); x != null && y != null && (x.currency != y.currency || x.value.compareTo(y.value) != 0) } }
         val changed = when {
             context.changed != null -> context.changed
             money != null -> {
                 val a = Detail.amounts(money.first!!).first(); val b = Detail.amounts(money.second!!).first()
                 if (a.currency != b.currency || a.value == b.value) Said("Two amounts differ: ${a} and ${b}. Compare quotes.", Lead.Compare(money.first!!, money.second!!))
                 else {
-                    val count = (nights.find(now.text) ?: nights.find(before.text))?.let { m -> m.groupValues[1].toIntOrNull() ?: small.indexOf(m.groupValues[1].lowercase()).takeIf { it > 0 } }
-                    val unit = (nights.find(now.text) ?: nights.find(before.text))?.groupValues?.get(2)
+                    val many = times(money.second!!)?.takeIf { it == times(money.first!!) }
                     val base = "The amount changed from $a to $b."
-                    if (count != null && count > 0) {
+                    if (many != null) { val (count, unit) = many
                         val diff = Amount((b.value - a.value) * BigDecimal(count), b.currency)
                         Said("$base For $count $unit the total ${if (b.value > a.value) "increases" else "falls"} by ${Amount(diff.value.abs(), b.currency)}.", Lead.Sum(listOf("$a → $b", "$count $unit"), diff.toString()))
                     } else Said(base, Lead.Compare(money.first!!, money.second!!))
@@ -117,10 +132,14 @@ object Contexts {
             else runCatching { folio.compute.Algebra.read(t) }.getOrNull()?.takeIf { it is folio.compute.Written.Equation || it is folio.compute.Written.Inequality }?.let { Triple(i, t, it) } }
         if (rows.size < 2) return null
         val offset = { i: Int -> now.text.lines().take(i).sumOf { it.length + 1 } }
-        for (k in 1 until rows.size) { val why = runCatching { folio.compute.Algebra.check(rows[k - 1].third, rows[k].third) }.getOrNull() ?: continue
+        // Only a line written directly under another is a step from it, and only in the same letter: two separate problems are not one proof.
+        fun letter(w: folio.compute.Written) = (w as? folio.compute.Written.Equation)?.unknown ?: (w as? folio.compute.Written.Inequality)?.unknown
+        for (k in 1 until rows.size) { if (rows[k].first != rows[k - 1].first + 1 || letter(rows[k].third) != letter(rows[k - 1].third)) continue
+            // A step Folio has no exact way to check is passed over: it is not the first that does not follow.
+            val why = (runCatching { folio.compute.Algebra.step(rows[k - 1].third, rows[k].third, tell = false) }.getOrNull() as? folio.compute.Algebra.Step.Wrong)?.why ?: continue
             return Found(Said("You were working on “${rows.first().second}”.", Lead.Place(0, offset(rows.first().first))), null,
                 Said("Resume at “${rows[k].second}”: $why", Lead.Place(0, offset(rows[k].first))), "the first step that does not follow") }
-        val last = rows.last(); val solved = Regex("^[a-zA-Z]\\s*=\\s*-?[\\d./]+(\\s*(or|,)\\s*[a-zA-Z]?\\s*=?\\s*-?[\\d./]+)*$").matches(last.second)
+        val last = rows.last(); val solved = Regex("^[a-zA-Z]\\s*=\\s*[-−]?[\\d./]+(\\s*(or|,)\\s*[a-zA-Z]?\\s*=?\\s*[-−]?[\\d./]+)*$").matches(last.second)
         if (solved) return null
         val hint = (last.third as? folio.compute.Written.Equation)?.let { runCatching { folio.study.Hints.forEquation(it).firstOrNull() }.getOrNull() } ?: "Write the next step."
         return Found(null, null, Said("Resume after “${last.second}”. Hint: $hint", Lead.Place(0, offset(last.first) + last.second.length)), "an unfinished solution")

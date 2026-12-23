@@ -42,7 +42,7 @@ More detail, including what happens offline and on conflict, is in [docs/sync.md
 
 ### AI requests
 
-**On a new install, Folio contacts no AI service at all:** no questions, no sign-in refreshes, no lists of models, no checks. The setting is *Never contact AI services*. It is tested where connections are opened, not where buttons are drawn, so nothing in the background can get past it. If you had already connected an account before version 1.2.0, it stays connected until you turn the setting on. Disconnecting an account while the setting is on removes it from this device without contacting the provider; to end it there too, use the provider's own page.
+**On a new install, Folio contacts no AI service at all:** no questions, no sign-in refreshes, no lists of models, no checks. The setting is *Never contact AI services*. It is tested where connections are opened, not where buttons are drawn, so nothing in the background can get past it. It stays on until you allow contact in words; an account or key you saved earlier is not taken as permission. After an update, Folio may ask you once more. Your saved keys and sign-ins are kept. Disconnecting an account while the setting is on removes it from this device without contacting the provider; to end it there too, use the provider's own page.
 
 Linking handwriting to a source, comparing findings, testing an idea and reviewing a corrected paper are worked out on the device and need no AI. The values you confirm are kept with the passage in your library and sync like any other words you write.
 
@@ -56,13 +56,13 @@ What follows applies only if you allow Folio to contact a provider.
 - A request goes straight from your device to the provider you chose: OpenRouter, Anthropic, OpenAI or Google on Android; OpenRouter, Anthropic, OpenAI or a local Ollama server on the Mac. It does not pass through any Folio service, because there is none. A local Ollama server is reached only on the Mac itself (127.0.0.1).
 - Nothing is sent until you press Send. Before that, the panel shows what will go: your question, the text you selected (or the page or whole note you chose), in a follow-up the earlier questions and answers, a picture of the ink or page area you selected, and any passages you ticked as evidence. Notes in a project kept on one device are blocked.
 - **Asking all your notes** (Android) first searches on the tablet. Only the matching passages are sent, you can read them before you press Send, and notes in a project kept on one device are never among them.
-- **Searching the web** (Android) sends only the question you type. OpenRouter passes it to a search service and charges your credit for it.
+- **Searching the web** (Android and Mac, with OpenRouter) is part of the same request, so OpenRouter receives everything the panel shows: your question, the passages and any picture, not only the question. OpenRouter runs the search and charges your credit for it. What it passes to its search service is up to OpenRouter.
 - **Voice notes** (Android) ask for the microphone when you first use one. Folio uses only speech recognition that Android reports as working on the tablet itself. If there is none, the feature says so and does nothing. No recording is kept, and the text is not sent anywhere unless you ask for meeting notes and press Send.
 - **Listening** uses the text-to-speech voice installed on the tablet. Some voices you can install there work over the network; that is your tablet's setting, not Folio's.
 - When a flashcard is next due, and questions you keep, are stored on the tablet only. Decks you save are ordinary drafts and sync like them.
 - What the provider does with a request is governed by your agreement with them, not by Folio.
 - Keys and sign-in tokens are stored encrypted with the Android Keystore on Android and in the Keychain in Folio Preview. They are never synced or included in a `.folio` archive. The older desktop app asks for the key each time and does not store it.
-- On the Mac, Folio records the time, provider, model and token counts of each request in a local file so you can see usage. It does not record the content.
+- Each request is listed in **Limits and record** on the device that sent it, on the Mac as on the tablet, without its content. Requests with an unknown price are listed but not counted in the monthly limit.
 
 Setting up a provider is described in [docs/ai-setup.md](docs/ai-setup.md).
 

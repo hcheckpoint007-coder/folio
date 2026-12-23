@@ -50,7 +50,7 @@ object ChatGptPlan {
     }
 
     /** Android has no InputStream.readNBytes before version 13. */
-    private fun atMost(input: java.io.InputStream, limit: Int): String {
+    internal fun atMost(input: java.io.InputStream, limit: Int): String {
         val out = java.io.ByteArrayOutputStream(); val buffer = ByteArray(8192)
         while (out.size() < limit) { val n = input.read(buffer, 0, minOf(buffer.size, limit - out.size())); if (n < 0) break; out.write(buffer, 0, n) }
         return out.toString("UTF-8")

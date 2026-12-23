@@ -16,7 +16,9 @@ data class Remark(val kind: Kind, val text: String) {
 
 object Check {
     private val quoted = Regex("[\"“]([^\"“”]{4,400})[\"”]")
-    private val number = Regex("""(?<![\p{L}\d.,])[-−]?\d+(?:,\d{3})*(?:\.\d+)?(?:\s?%|\s+per\s?cent(?:age points?)?|\s+points?\b)?""", RegexOption.IGNORE_CASE)
+    /** Digits with their thousands, grouped as 1,250,000 or as 12,50,000, and their decimals, also without the zero in front: .05. */
+    private const val GROUPED = """(?:(?:\d{1,2}(?:,\d{2})+,\d{3}(?!\d)|\d+(?:,\d{3})*)(?:\.\d+)?|\.\d+)"""
+    private val number = Regex("""(?<![\p{L}\d.,])[-−]?$GROUPED(?:\s?%|\s+per\s?cent(?:age points?)?|\s+points?\b)?""", RegexOption.IGNORE_CASE)
     private fun flat(t: String) = t.replace(Regex("[\\s\\u00a0]+"), " ").replace('’', '\'').replace('‘', '\'').replace('−', '-').trim().trim('.', ',', ';').lowercase()
     /** Whole words and whole numbers only: “significant” does not stand in “insignificant”, nor 5% in 35%. */
     private fun stands(words: String, inside: String): Boolean { var at = inside.indexOf(words); while (at >= 0) { val a = inside.getOrNull(at - 1); val z = inside.getOrNull(at + words.length); val first = words.first(); val last = words.last()
@@ -25,7 +27,7 @@ object Check {
         val cut = first.isDigit() && a != null && a in ".,-" && inside.getOrNull(at - 2)?.isDigit() == true || last.isDigit() && z != null && z in ".," && inside.getOrNull(at + words.length + 1)?.isDigit() == true
         if (!joined(a, first) && !joined(z, last) && !cut) return true; at = inside.indexOf(words, at + 1) }
         return false }
-    private val digits = Regex("""[-−]?\d+(?:,\d{3})*(?:\.\d+)?""")
+    private val digits = Regex("""[-−]?$GROUPED"""); private val token = Regex(Figures.TOKEN)
     private fun written(t: String): BigDecimal = digits.find(t)!!.value.replace(",", "").replace('−', '-').toBigDecimal()
     private fun value(t: String) = written(t).stripTrailingZeros()
     private fun show(v: BigDecimal) = v.stripTrailingZeros().toPlainString().replace('-', '−')
@@ -76,6 +78,9 @@ object Check {
         val text = s.now.blocks.filter { it.part != Part.CALCULATION && it.part != Part.EQUATION && it.part != Part.LIVE }.joinToString("\n") { b -> if (b.part == Part.CHART) b.rows.drop(1).joinToString("\n") { it.drop(1).joinToString(" ") } else b.words }.replace(Answer.CITE, " ")
         val here = number.findAll(text).take(400).toList(); val mine = here.map { value(it.value) }.toSet(); val out = ArrayList<Remark>(); val missing = ArrayList<String>()
         for (m in here.take(80)) {
+            // “€12,50” and “€1.200” each read two ways: unless the source writes the same, Folio says so and does not call it right or wrong.
+            val whole = token.find(text, m.range.first)!!.value
+            if (Figures.twoWays(whole, price = text.getOrNull(m.range.first - 1).let { it != null && it in "₹€£$" })) { if (texts.none { stands(whole, it.flat) }) out += Remark(Remark.Kind.OPEN, "$whole can be read two ways, so Folio did not check it"); continue }
             val v = value(m.value); if (texts.any { v in it.all || v.negate() in it.all }) continue
             // A short count in running text ("two studies", "3 steps") is not a claim about the data.
             if (m.value.trim().all { it.isDigit() } && v < BigDecimal.TEN) continue
@@ -100,16 +105,19 @@ object Check {
         val text = Reader.bare(line).replace(Answer.CITE, "").trim().trimEnd('.'); val sides = text.split('=', '≈').map { it.trim() }.toMutableList(); sides[0] = sides[0].substringAfterLast(':').trim(); val open = Remark(Remark.Kind.OPEN, "Folio cannot work this sum out")
         var last: Amount? = null
         for (i in 0 until sides.size - 1) {
-            val left = worth(sides[i]) ?: return@map open; val right = sides[i + 1]; val pointed = Regex("""^([-−]?[\d.,]+)\s*(?:percentage\s+points?|points?|pp)$""", RegexOption.IGNORE_CASE).find(right)
+            val left = worth(sides[i]) ?: return@map open; val right = sides[i + 1]; val pointed = Regex("""^([-−]?[.,]?\d[\d.,]*)\s*(?:percentage\s+points?|points?|pp)$""", RegexOption.IGNORE_CASE).find(right)
             // What is left of a whole is a share again: 100% − 28% is 72%, and not 72 points.
             val rest = Regex("""^100(?:\.0+)?\s?%\s*[-−]""").containsMatchIn(sides[i]); val apart = !rest && left.percent && Regex("""[-−]""").containsMatchIn(sides[i].trimStart('-', '−'))
             if (pointed != null) { if (!left.percent) return@map open; val said = written(pointed.value); if (!near(left.number, said)) return@map Remark(Remark.Kind.TROUBLE, "Folio gets ${left.write().removeSuffix("%").trim()} percentage points, not ${pointed.groupValues[1]}"); last = left; continue }
             val got = worth(right) ?: return@map open
             if (left.dims != got.dims) return@map Remark(Remark.Kind.TROUBLE, "Folio gets ${left.write()}, not $right")
-            val alone = Regex("""^[-−]?[\d.,]+\s*\D{0,24}$""").matches(right)
+            // A number and at most its unit. A raised sign right behind the number is part of the sum: 5² is not 5.
+            val alone = Regex("""^[-−]?[\d.,]+(?![\d.,⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺])\s*\D{0,24}$""").matches(right)
+            // 1.2 × 10³ is written to one decimal of its first number, and may be rounded as far.
+            val powered = Regex("""^[-−]?[\d.,]+\s*[×*·]\s*10[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?!\d)\D{0,24}$""").matches(right)
             // Both in the unit of the right side, so that 3.2 km is not 3.2 m, and 18 / 72 is 25%.
             val unit = if (got.number.sign != 0) got.value / got.number else null; val mine = if (unit != null) left.value / unit else left.value
-            val same = if (alone && digits.containsMatchIn(right)) near(mine, written(right)) else left.value == got.value
+            val same = if (alone && digits.containsMatchIn(right)) near(mine, written(right)) else if (powered && got.value.sign != 0 && digits.containsMatchIn(right)) { val said = written(right); near(left.value / (got.value / Exact.of(said)), said) } else left.value == got.value
             if (!same) return@map Remark(Remark.Kind.TROUBLE, "Folio gets ${left.write()}, not ${if (alone) right else right.ifBlank { "this" }}")
             if (apart && got.percent && alone) return@map Remark(Remark.Kind.TROUBLE, "A difference of two percentages is ${show(written(right))} percentage points")
             last = left

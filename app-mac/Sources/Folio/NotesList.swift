@@ -105,6 +105,8 @@ enum Recency {
         } else { table.reloadData() }
         select(keep)
         updateEmpty(); gallery.reload(notes)
+        // Commands act on the selection, so of several notes only those a search still shows stay in it.
+        if keep.count > 1 { let seen = Set(next.compactMap(\.id)), left = keep.filter(seen.contains); if left.count < keep.count { workspace.select(left, at: nil) } }
     }
     func select(_ ids: [String], scroll: Bool = false) {
         let set = Set(ids), indexes = IndexSet(rows.indices.filter { rows[$0].id.map(set.contains) ?? false })

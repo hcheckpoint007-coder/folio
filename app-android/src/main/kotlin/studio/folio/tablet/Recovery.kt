@@ -110,7 +110,8 @@ private fun MainActivity.compare(title: String, comparison: Comparison, recovery
     val actions = column()
     box.mount(actions, FILL)
     val width = (resources.displayMetrics.widthPixels.coerceAtMost(dp(496)) - dp(64)) / 2
-    val rendered = LruCache<String, Pair<Bitmap, Bitmap>>(4)
+    val rendered = PairPictures()
+    val release = { rendered.evictAll() }
     var shown: PagePair? = null
     var serial = 0
     lateinit var dialog: AlertDialog
@@ -235,6 +236,8 @@ private fun MainActivity.compare(title: String, comparison: Comparison, recovery
         shown?.let(show)
     }
     dialog = dialog(title, ScrollView(this).apply { addView(box) })
+    spare += release
+    dialog.setOnDismissListener { spare -= release; rendered.evictAll() }
     val start = pairs.firstOrNull { it.after == page && !diff(it).same } ?: changedPages.firstOrNull()
         ?: pairs.firstOrNull { it.after == page } ?: pairs.first()
     show(start)
@@ -296,6 +299,11 @@ private fun MainActivity.frame(a: Doc, pa: Int?, b: Doc, pb: Int?): RectF {
 private fun MainActivity.pdfHeight(item: Doc, number: Int): Float = runCatching {
     store.blob(requireNotNull(item.pdfHash)).openPaper().use { pdf -> pdf.openPage(number).use { it.heightWorld() } }
 }.getOrDefault(PAGE_HEIGHT)
+
+/** Pages compared before, to go back to. Very long pages make large pictures, so they are counted by size. */
+internal class PairPictures(bytes: Int = 24 * 1024 * 1024) : LruCache<String, Pair<Bitmap, Bitmap>>(bytes) {
+    override fun sizeOf(key: String, value: Pair<Bitmap, Bitmap>) = value.first.allocationByteCount + value.second.allocationByteCount
+}
 
 /** A page drawn from its strokes, on demand, with optional tinted boxes behind marked strokes. */
 internal fun MainActivity.pageImage(item: Doc, number: Int?, marks: Map<String, Int>, box: RectF, width: Int): Bitmap {

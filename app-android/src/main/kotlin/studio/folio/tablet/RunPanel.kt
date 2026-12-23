@@ -15,10 +15,11 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Runs in this process, by id. After the app is killed this is empty and runs come back from their files, paused. */
-private val jobs = HashMap<String, Pair<Job, AtomicBoolean>>()
+private class Held(val job: Job, val alive: AtomicBoolean, val by: MainActivity)
+private val jobs = HashMap<String, Held>()
 /** For tests only: called on the worker before each part, so a test can hold a page in flight. */
 /** The sheet showing each run, if any: redrawn on every change of the run. */
-private val shown = HashMap<String, () -> Unit>()
+private val shown = HashMap<String, Pair<MainActivity, () -> Unit>>()
 @Volatile internal var runGate: ((String) -> Unit)? = null
 
 private fun MainActivity.runDir() = File(store.root, "runs")
@@ -30,16 +31,21 @@ private fun Doc.chapters(): Map<Int, List<String>> { val out = LinkedHashMap<Int
     pageWords().forEachIndexed { i, t -> if (t.lines().any { it.trim().startsWith("# ") }) n++; if (n > 0) out.getOrPut(n) { ArrayList() } += pageIds.getOrNull(i) ?: "p$i" }; return out }
 private fun MainActivity.sourcesNow(s: Snapshot) = store.get(s.doc)?.parts()?.associate { it.id to it.source }.orEmpty()
 
-/** Simulated process death for tests: every run in memory is cut off from its file and forgotten. */
-internal fun MainActivity.forgetRuns() { synchronized(jobs) { jobs.values.forEach { it.second.set(false) }; jobs.clear() } }
+/** This screen is going: its runs hold its library. Each is on its file, and comes back from there paused. Those of another screen, such as the library behind Learn Folio, go on. */
+internal fun MainActivity.closeRuns() { forgetRuns(); shown.values.removeAll { it.first === this } }
+/** Every run of this screen is cut off from its file and forgotten, as when the app is ended. */
+internal fun MainActivity.forgetRuns() { synchronized(jobs) { jobs.values.filter { it.by === this }.forEach { it.alive.set(false) }; jobs.values.removeAll { it.by === this } } }
 
 private fun MainActivity.job(s: Snapshot): Job = synchronized(jobs) {
-    jobs[s.id]?.first ?: run {
-        val alive = AtomicBoolean(true); val file = File(runDir(), "${s.id}.json"); val pool = Executors.newSingleThreadExecutor()
-        Job(s, { if (alive.get()) Job.write(file, it) }, { part, _ -> runGate?.invoke(part.id)
+    jobs[s.id]?.takeIf { it.by === this }?.job ?: run {
+        jobs[s.id]?.alive?.set(false)
+        val alive = AtomicBoolean(true); val file = File(runDir(), "${s.id}.json"); val pool = java.util.concurrent.ThreadPoolExecutor(1, 1, 10, java.util.concurrent.TimeUnit.SECONDS, java.util.concurrent.LinkedBlockingQueue()).apply { allowCoreThreadTimeOut(true) }
+        // A finished or stopped run needs no file: it holds words of the note, so none is left behind.
+        // One that was cut off saves nothing more and says so: what cannot write its receipt must not be kept.
+        Job(s, { check(alive.get()) { "its screen was closed" }; run { if (it.state == State.KEPT || it.state == State.STOPPED) { file.delete(); pool.shutdown() } else Job.write(file, it) } }, { part, _ -> runGate?.invoke(part.id)
             val d = store.get(s.doc) ?: error("the note is gone"); val text = d.parts().map { it.id }.zip(d.pageWords()).toMap()[part.id] ?: error("that page is gone")
-            folio.work.Shapes.writeDeck(folio.work.Shapes.deck(text)).trim().ifBlank { "(nothing on this page to show)" } }, pool,
-            { if (alive.get()) runOnUiThread { shown[s.id]?.invoke() } }).also { jobs[s.id] = it to alive }
+            folio.work.Shapes.writeDeck(folio.work.Shapes.deck(text)).trim().ifBlank { "# ${folio.work.Shapes.EMPTY}" } }, pool,
+            { if (alive.get()) runOnUiThread { shown[s.id]?.second?.invoke() } }).also { jobs[s.id] = Held(it, alive, this) }
     }
 }
 
@@ -50,8 +56,10 @@ internal fun MainActivity.presentationRun(source: Doc = doc) {
 }
 
 /** Unfinished runs of this library, from their files: each comes back paused and waits for the person. */
-internal fun MainActivity.openRuns() = (runDir().listFiles { f -> f.name.endsWith(".json") } ?: emptyArray()).mapNotNull { Job.read(it) }
-    .filter { it.state !in setOf(State.KEPT, State.STOPPED) && store.get(it.doc)?.deleted == false }
+internal fun MainActivity.openRuns() = (runDir().listFiles { f -> f.name.endsWith(".json") } ?: emptyArray()).mapNotNull { f -> val s = Job.read(f) ?: return@mapNotNull null
+    // Kept just before the app was killed, or its note is gone for good: nothing is left to do, so its file goes.
+    if (store.get(s.doc) == null || Job.recover(s) { r -> store.get(r) != null }.state in setOf(State.KEPT, State.STOPPED)) { f.delete(); null } else s }
+    .filter { store.get(it.doc)?.deleted == false }
 internal fun MainActivity.unfinishedWork() {
     val open = openRuns()
     if (open.isEmpty()) return notice("No unfinished work.")
@@ -62,9 +70,9 @@ internal fun MainActivity.unfinishedWork() {
 private fun MainActivity.showRun(saved: Snapshot, start: Boolean = false) {
     val box = column(); val status = label("", Scale.TITLE).apply { ViewCompat.setAccessibilityLiveRegion(this, ViewCompat.ACCESSIBILITY_LIVE_REGION_POLITE) }
     val controls = row(); val list = column(); var draw: () -> Unit = {}
-    val fromFile = !start && synchronized(jobs) { jobs[saved.id] == null }
+    val fromFile = !start && synchronized(jobs) { jobs[saved.id]?.by !== this }
     val snap = if (fromFile) Job.recover(saved) { r -> store.get(r) != null } else saved
-    val job = job(snap); shown[snap.id] = { draw() }
+    val job = job(snap); shown[snap.id] = this to { draw() }
     val title = store.get(snap.doc)?.title ?: "this note"
     draw = draw@{
         val s = job.now; val n = s.todo.size; controls.removeAllViews(); list.removeAllViews()
@@ -74,7 +82,7 @@ private fun MainActivity.showRun(saved: Snapshot, start: Boolean = false) {
             State.PAUSING -> "Pausing after page ${s.done + 1}…"
             State.PAUSED -> s.note.ifBlank { "Paused after ${s.done} of $n pages" }
             State.STOPPED -> "Stopped. Nothing more will be added."
-            State.REVIEW -> if (stale.isEmpty()) "Ready to review: ${s.outputs.size} pages made" else "${stale.joinToString { it.label }} changed since ${if (stale.size == 1) "it was" else "they were"} read."
+            State.REVIEW -> if (s.note.isNotBlank()) s.note else if (stale.isEmpty()) "Ready to review: ${s.outputs.size} pages made" else "${stale.joinToString { it.label }} changed since ${if (stale.size == 1) "it was" else "they were"} read."
             State.KEEPING -> "Keeping…"; State.KEPT -> "Kept as a new note."
         }
         when (s.state) {
@@ -132,9 +140,9 @@ private fun MainActivity.keepRun(job: Job, title: String) {
     val s = job.now; val d = store.get(s.doc) ?: return notice("This note is no longer here.")
     work({ job.keep(sourcesNow(s), { uid() }) { receipt, now ->
         if (store.get(receipt) == null) store.save(Doc(id = receipt, title = "Slides · $title".take(120), kind = Kind.DRAFT, project = d.project, localOnly = d.localOnly,
-            text = now.todo.mapNotNull { p -> now.output(p.id)?.text }.joinToString("\n\n---\n\n") + "\n")) } }) { ok ->
-        if (!ok) { notice("Some pages changed since they were read. Read them again before keeping."); shown[s.id]?.invoke() }
-        else job.now.receipt?.let(store::get)?.let { linkMade(d, it.id, it.text, folio.correct.How.REVIEW, "Slide") } }
+            text = now.todo.mapNotNull { p -> now.output(p.id)?.text }.joinToString("\n\n---\n\n") + "\n").let { folio.correct.Links.made(d, it, it.text, folio.correct.How.REVIEW, "Slide") }) } }) { ok ->
+        if (!ok) { notice(job.now.note.ifBlank { "Some pages changed since they were read. Read them again before keeping." }); shown[s.id]?.second?.invoke() }
+    }
 }
 
 /** Keyboard control of a run; true when the key was used. */

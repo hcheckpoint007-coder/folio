@@ -12,6 +12,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.system.OsConstants
 import android.util.LruCache
 import folio.*
 import java.io.File
@@ -113,6 +115,7 @@ internal class PdfTiles(
 
     fun draw(c: Canvas, viewport: RectF, zoom: Float) {
         if (closed || height == 0f || !viewport.intersect(0f, 0f, PAGE_WIDTH, height)) return
+        resting = false
         var level = ceil(log2(zoom)).toInt().coerceIn(-2, 5)
         while (level > -2) {
             val tileWidth = 512f / 2f.pow(level)
@@ -158,7 +161,7 @@ internal class PdfTiles(
         if (!waiting && needed != null) request(needed, ratio)
     }
 
-    private fun request(tile: Tile, ratio: Float) = render(512, 512, ratio, tile.x * 512f, tile.y * 512f) { cache.put(tile, it) }
+    private fun request(tile: Tile, ratio: Float) = render(512, 512, ratio, tile.x * 512f, tile.y * 512f) { if (!resting) cache.put(tile, it) }
 
     // One small copy of the whole page, at most about 3 MB, rendered after the visible tiles.
     private fun requestOverview() {
@@ -187,8 +190,22 @@ internal class PdfTiles(
                     }
                 }
             } catch (_: Exception) { main.post { if (!closed) failed() } }
+            catch (_: OutOfMemoryError) { main.post { if (!closed) failed() } }
         }
     }
+
+    val heldBytes get() = cache.size()
+    val hasOverview get() = overview != null
+
+    /** Nobody looks: only the small copy of the page stays. Drawing asks for the tiles again and shows that copy until they come. */
+    fun release() {
+        if (overview == null) return
+        resting = true
+        cache.evictAll()
+        // The last drawing still holds the tiles. This one replaces it when the page is seen again.
+        surface.redraw()
+    }
+    private var resting = false
 
     fun close() {
         if (closed) return
@@ -245,15 +262,40 @@ internal fun pagePreview(
     return bitmap
 }
 
-/** Flatten only the selected source pages. Rasterize PDF backgrounds, retain vector ink. */
+/** The pages from [first] on do not fit in memory together. The first [fits] of them do. */
+internal class CopyTooLong(val first: Int, val fits: Int) : Exception()
+
+/** An eighth of this device's memory, within limits: what the page pictures of one PDF copy may take together. */
+internal fun copyRoom(): Long {
+    val memory = Os.sysconf(OsConstants._SC_PHYS_PAGES) * Os.sysconf(OsConstants._SC_PAGESIZE)
+    return (memory / 8).coerceIn(256L * 1024 * 1024, 768L * 1024 * 1024)
+}
+
+private fun copyRatio(w: Int, h: Int) = min(2f, 2400f / max(w, h))
+
+/**
+ * Flatten only the selected source pages. Rasterize PDF backgrounds, retain vector ink.
+ * Android holds the picture of every page until the whole copy is written. When they would take more than [room]
+ * nothing is drawn or written, and [CopyTooLong] says how many pages fit. Pages are never made less sharp for it.
+ */
 internal fun flatten(
     file: File?, value: Doc, output: OutputStream,
-    range: IntRange = 0 until value.pages, paper: PenSettings? = null
+    range: IntRange = 0 until value.pages, paper: PenSettings? = null, room: Long = copyRoom()
 ) {
     require(!range.isEmpty() && range.first >= 0 && range.last < value.pages)
     require(value.kind != Kind.PDF || file != null)
     val byPage = value.strokes.groupBy(Stroke::page)
     file?.openPaper().use { pdf ->
+        if (pdf != null) {
+            var needed = 0L
+            for (index in range) {
+                needed += pdf.openPage(index).use { p ->
+                    val ratio = copyRatio(p.width, p.height)
+                    4L * max(1, (p.width * ratio).toInt()) * max(1, (p.height * ratio).toInt())
+                }
+                if (needed > room) throw CopyTooLong(range.first, index - range.first)
+            }
+        }
         val out = android.graphics.pdf.PdfDocument()
         try {
             var count = 0
@@ -276,7 +318,7 @@ internal fun flatten(
                     try {
                         val canvas = page.canvas
                         if (p != null) {
-                            val ratio = min(2f, 2400f / max(w, h))
+                            val ratio = copyRatio(w, h)
                             val image = createBitmap(max(1, (w * ratio).toInt()), max(1, (h * ratio).toInt()))
                             image.eraseColor(android.graphics.Color.WHITE)
                             p.render(image, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)

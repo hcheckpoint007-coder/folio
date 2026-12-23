@@ -28,4 +28,11 @@ class BeforeTest {
         val b = a.column("s1", "payment of students", listOf(one, two), 2); val r = b["s1"]!!.now.blocks[0].rows; assertEquals(listOf("Passage", "Reported", "payment of students"), r[0]); assertEquals("Not stated", r[1][2]); val c = a.column("s1", "students paid", listOf(one, two), 2); val q = c["s1"]!!.now.blocks[0].rows; assertEquals("The students were paid ten euros each for taking part. [E3]", q[1][2]); assertEquals("Not stated", q[2][2]); assertEquals("Not stated", q[3][2]); assertEquals(Source("E3", "The students were paid ten euros each for taking part.", "Sleep, p. 2", "a", "ha", page = 1), c.sources[2].copy(place = "Sleep, p. 2")); assertEquals(2, c["s1"]!!.versions.size); assertEquals(table, c.choose("s1", 0)["s1"]!!.now.blocks[0])
         assertEquals("After a day recall was 72%. [E1]", a.column("s1", "recall", listOf(one, two), 2)["s1"]!!.now.blocks[0].rows[1][2]); assertEquals(a, a.column("s1", "  ", listOf(one), 2)); assertEquals(a, a.column("s9", "x", listOf(one), 2)); assertTrue(Check.of(c, c["s1"]!!).none { it.kind == Remark.Kind.TROUBLE }, Check.of(c, c["s1"]!!).toString())
     }
+    /** A column of Folio's own beside what AI wrote does not make the rest of the table Folio's. */
+    @Test fun aTableAIWroteKeepsItsMarkWithAColumnMore() {
+        val one = Doc("a", "Sleep", Kind.PDF, pageText = listOf("After a day recall was 72%.")); val table = Block(Part.TABLE, rows = listOf(listOf("Passage", "Reported"), listOf("Sleep [E1]", "72%")))
+        fun made(by: By, route: String) = Answer("answer-0002", "Q", doc = "n", sources = listOf(Source("E1", "After a day recall was 72%.", "Sleep, p. 1", "a", "ha")), sections = listOf(Section("s1", listOf(Version(listOf(table), by, at = 1, route = route)))), route = route).column("s1", "recall", listOf(one), 2)
+        val ai = made(By.MODEL, "Claude · some-model"); assertEquals(By.MODEL, ai["s1"]!!.now.by); assertEquals("Claude · some-model", ai["s1"]!!.now.route); assertEquals(3, ai["s1"]!!.now.blocks[0].rows[0].size); assertTrue("*AI · " in ai.markdown(listOf("s1")), ai.markdown(listOf("s1")))
+        val own = made(By.FOLIO, "On this device"); assertEquals(By.FOLIO, own["s1"]!!.now.by); assertTrue("*AI" !in own.markdown(listOf("s1")))
+    }
 }

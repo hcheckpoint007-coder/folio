@@ -176,6 +176,17 @@ internal class InkPage @JvmOverloads constructor(context: Context, val settings:
         action()
     }
     private val cache = DryCache()
+    /** Blocks of finished ink kept ready to draw. */
+    internal val inkBlocks get() = cache.held
+    /**
+     * Nobody looks: the recordings of finished ink go, and the next drawing makes them again from the strokes. Strokes, those still on
+     * their way to the page and the selection are not touched, and during a gesture nothing is.
+     */
+    internal fun release() {
+        if (inputActive || live != null) return
+        cache.clear()
+        look()
+    }
     private val fresh = FreshInk()
     private val pageBrush = PageBrush()
     private val links = linkedMapOf<String, Stroke>()

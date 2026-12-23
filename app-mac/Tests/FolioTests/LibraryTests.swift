@@ -30,6 +30,18 @@ import XCTest
             let ok = await saving.value; XCTAssertTrue(ok); XCTAssertEqual(s.document.text, "kept to the end"); _ = gone
         }
     }
+    /// The last letters of a title, typed while the save of the first ones is on its way.
+    func testATitleTypedDuringASaveIsSavedToTheEnd() async throws {
+        let l = try await opened(); let d = try await l.create(title: "Untitled", in: .all); let s = try await l.session(d.id); let e = Editor(""); s.attach(e)
+        for n in 1...20 {
+            s.retitle("Meeting \(n)"); let saving = Task { await s.flush() }; while s.save != .saving { await Task.yield() }
+            s.retitle("Meeting \(n) notes"); _ = await saving.value; let ok = await s.flush(); XCTAssertTrue(ok)
+            let stored: NoteDocument = try await l.call("open", ["id": .string(d.id)]); XCTAssertEqual(stored.title, "Meeting \(n) notes"); XCTAssertEqual(s.title, "Meeting \(n) notes"); XCTAssertEqual(s.save, .saved)
+        }
+        // A title set by a command, and one typed right after it.
+        let given = Task { await s.patch(["title": "From a citation"]) }; while s.save != .saving { await Task.yield() }; s.retitle("My own words"); _ = await given.value; _ = await s.flush()
+        let stored: NoteDocument = try await l.call("open", ["id": .string(d.id)]); XCTAssertEqual(stored.title, "My own words"); _ = await l.close()
+    }
     func testTypingDuringSavesNeverLosesOrDuplicates() async throws {
         let l = try await opened(); let d = try await l.create(title: "Fast", in: .all); let s = try await l.session(d.id); let e = Editor(""); s.attach(e)
         for i in 1...60 { e.liveText += "\(i),"; s.typed(in: e); if i % 7 == 0 { Task { await s.flush() } }; if i == 30 { try await l.change([d.id], ["pinned": true], add: ["reading-queue"]) }; try await Task.sleep(for: .milliseconds(4)) }
@@ -94,6 +106,24 @@ import XCTest
         let recovered = l.items.first { $0.title.hasPrefix("Recovered") }; XCTAssertNotNil(recovered)
         if let recovered { let r: NoteDocument = try await l.call("open", ["id": .string(recovered.id)]); XCTAssertEqual(r.text, "base typed here") }
         _ = await l.close()
+    }
+    /// The library changed the note while no editor was open: the next editor shows the newest text, not what the last one held.
+    func testAnEditorOpenedAfterARefreshShowsTheNewestText() async throws {
+        let l = try await opened(); let w = WorkspaceController(library: l); let d = try await l.create(title: "Fresh", text: "base", in: .all); let s = try await l.session(d.id); s.users += 1
+        let first = EditorController(s, workspace: w); _ = first.view; first.close()
+        let _: NoteDocument = try await l.call("edit", ["id": .string(d.id), "token": .string(d.token), "patch": ["text": "base from the tablet"]])
+        await s.refresh(); let again = EditorController(s, workspace: w); _ = again.view; XCTAssertEqual(again.liveText, "base from the tablet")
+        again.close(); s.users -= 1; _ = await l.close()
+    }
+    /// "Later" is an answer about the recovered text, not a yes to deleting it: writing, saving and quitting leave it alone.
+    func testRecoveredTextOutlivesSavingTheNoteAndQuitting() async throws {
+        let l = try await opened(); let d = try await l.create(title: "Later", text: "base", in: .all); let folder = l.profile.appending(path: "Unsaved"), file = folder.appending(path: d.id + ".json")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try JSONEncoder().encode(UnsavedDraft(id: d.id, title: "Later", text: "from the last run", project: "Inbox", localOnly: false, date: Date())).write(to: file)
+        let s = try await l.session(d.id); let e = Editor("base"); s.attach(e); e.liveText = "base and more"; s.typed(in: e)
+        let ok = await s.flush(); XCTAssertTrue(ok); XCTAssertEqual(UnsavedDraft.all(in: l.profile).map(\.text), ["from the last run"])
+        let closed = await l.close(); XCTAssertTrue(closed); XCTAssertEqual(UnsavedDraft.all(in: l.profile).map(\.text), ["from the last run"])
+        let again = try await opened(); XCTAssertEqual(UnsavedDraft.all(in: again.profile).map(\.text), ["from the last run"], "offered again the next time"); _ = await again.close()
     }
     func testASecondOwnerIsRefusedAndTheFirstKeepsWorking() async throws {
         let l = try await opened(); let other = Library(profile: l.profile); await other.open()

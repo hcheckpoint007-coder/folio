@@ -40,6 +40,9 @@ internal class SelectedActionsTest : WindowWalk() {
         // Corrected by hand beside the ink, it follows.
         on { views().filterIsInstance<EditText>().last().setText("2(x + 3) = 10\n2x + 6 = 10") }
         sees("Each line follows from the one before.")
+        // A step with no exact check is neither right nor wrong.
+        on { views().filterIsInstance<EditText>().last().setText("x^3 = 8\nx = 2") }
+        sees("Folio cannot tell whether line 2 follows from line 1.")
     }
 
     @Test fun whatFolioCannotTellThePersonCanSay() = walk {

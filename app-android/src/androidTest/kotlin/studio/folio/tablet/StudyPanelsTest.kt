@@ -45,4 +45,14 @@ internal class StudyPanelsTest : WindowWalk() {
         tap("See how it went"); sees("right"); sees("Marked on this tablet by rules, not by an AI."); sees("To look at again")
         tap("Start again"); sees("Last time:")
     }
+
+    @Test fun aStepFolioCannotCheckIsNoTryAndNoMistake() = walk {
+        on { create(Doc(title = "One equation", kind = Kind.DRAFT, text = "x + 1 = 3")) }; until("the note") { doc.title == "One equation" }
+        on { testMe(doc.studyText(), doc) }; tap("Hard · write the answer"); sees("Solve x + 1 = 3")
+        on { views().filterIsInstance<EditText>().last().setText("x^3 = 8\nx = 2") }; tap("Check")
+        sees("Folio cannot tell whether line 1 follows"); assertFalse("It is not called wrong", on { texts().any { "Not yet" in it } })
+        on { views().filterIsInstance<EditText>().last().setText("x = 2") }; tap("Check"); sees("Right. Worked on this tablet")
+        // Right at the first try that counted, so nothing is left to look at again.
+        tap("See how it went"); sees("1 of 1 right"); assertFalse(on { texts().any { it == "To look at again" } })
+    }
 }

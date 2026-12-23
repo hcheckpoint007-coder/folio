@@ -140,6 +140,8 @@ class AskPanelTest {
                 act { connect(desk); askSelection(listOf(chosen)) }
                 // A saved key still needs an explicit check, which sends no note content.
                 // All five depths are to be seen at once, none cut off at the edge.
+                // The note is written first, and the panel opens when that is done.
+                waitFor("the panel") { views().any { it.tag?.toString()?.startsWith("way.") == true && it.parent != header?.ways } }
                 act { val w = views().filter { it.tag?.toString()?.startsWith("way.") == true && it.parent != header?.ways }; val box = leaf; val p = IntArray(2); box.getLocationOnScreen(p); assertTrue("The choices: ${w.map { it.contentDescription }}", w.isNotEmpty() && w.none { it.contentDescription == "Research" || it.contentDescription == "Glance" }); for (v in w) { val q = IntArray(2); v.getLocationOnScreen(q); assertTrue("${v.contentDescription} ends at ${q[0] + v.width}, the panel at ${p[0] + box.width}", q[0] >= p[0] && q[0] + v.width <= p[0] + box.width) } }
                 waitFor("check access") { shows("Check access") }
                 act { assertFalse(shows("Ask · ")); assertTrue(desk.sent.isEmpty()) }
@@ -178,6 +180,38 @@ class AskPanelTest {
                 waitFor("saved") { store.get(doc.id)?.strokes?.size == doc.strokes.size }
             }
         } finally { vault.remove("CLAUDE") }
+    }
+
+    /** Test can cost like a question, so it is held to the same limits and stands in the same record. */
+    @Test fun aConnectionTestIsSetAsideAndWrittenDownLikeAnyRequest() {
+        val vault = AiVault(ins.targetContext)
+        assumeTrue(vault.read("CLAUDE") == null)
+        val desk = Desk().apply { gate = CountDownLatch(0) }
+        vault.write("CLAUDE", "sk-ant-" + "fixture-" + uid())
+        try {
+            launch {
+                act { connect(desk); directAI.prepare { directAI.check(AiProvider.CLAUDE) { } } }
+                waitFor("the models") { directAI.choices().isNotEmpty() }
+                var said: String? = null; var ended = false
+                fun test() { act { ended = false; directAI.test(directAI.choices().first()) { said = it; ended = true } }; waitFor("the end of the test") { ended } }
+                test()
+                assertTrue("$said", said.orEmpty().contains("cannot say beforehand"))
+                assertTrue(synchronized(desk.sent) { desk.sent.isEmpty() })
+                act { assertTrue(purse.entries().isEmpty()); purse.allow("Claude", true) }
+                test()
+                assertNull(said)
+                assertEquals(listOf("Reply with OK" to null), synchronized(desk.sent) { desk.sent.map { it.question to it.text } })
+                act { val e = purse.entries().single(); assertEquals("Claude", e.route); assertEquals("fixture-vision", e.model); assertEquals(folio.answer.Spent.State.DONE, e.state) }
+            }
+        } finally { vault.remove("CLAUDE") }
+    }
+
+    @Test fun theLimitsSayThatAnUnknownPriceIsNotCounted() {
+        launch {
+            fun words(v: View): List<String> = listOfNotNull((v as? TextView)?.text?.toString()) + ((v as? ViewGroup)?.let { g -> (0 until g.childCount).flatMap { words(g.getChildAt(it)) } } ?: emptyList())
+            act { aiLimits() }
+            waitFor("the limits") { android.view.inspector.WindowInspector.getGlobalWindowViews().flatMap { words(it) }.any { it.startsWith("Requests with an unknown price are not counted") } }
+        }
     }
 
     /** The browser is stood in for by a thread that follows the same address. No key is shown or typed, and nothing leaves the tablet. */
@@ -326,8 +360,8 @@ class AskPanelTest {
     @Test fun theLastCheckRefusesAChangedPermission() = lastMoment {
         lateinit var before: Doc
         act { before = doc; folio.policy.Generations.authorizationChanged() }
-        tap("Add"); SystemClock.sleep(1500)
-        act { assertEquals("nothing written", before.strokes, doc.strokes) }
+        tap("Add"); waitFor("refused, with its reason") { dialogWords().any { it == "Nothing was added" } }
+        act { assertEquals("nothing written", before.strokes, doc.strokes); assertTrue("the answer stays", shows("Two lines.")) }
     }
 
     /** Nothing changes: a double tap on Add writes once, and one Undo takes it back. */

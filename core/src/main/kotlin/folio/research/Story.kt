@@ -45,7 +45,7 @@ private class PastWords(val start: Int, val raw: String) {
     val words = unlinked(raw); val key = plainer(words); val set = key.split(Regex("[^\\p{L}\\p{N}%.]+")).map { it.trim('.') }.filter { it.isNotEmpty() }.toSet()
     val cites = folioLinks(raw).filter { it.kind == LinkKind.EXCERPT }.map { it.id }.distinct()
 }
-private val linkText = Regex("""\s?\[([^\]]*)]\(folio://[^)\s]*\)""")
+private val linkText = Regex("""\s?\[([^\[\]]*)]\(folio://[^)\s]*\)""")
 /** The sentence without its links, as it is read. */
 private fun unlinked(raw: String) = raw.replace(linkText, "").replace(Regex("""^\s*(?:[-*+]|\d+[.)]|#{1,6}|>)\s+"""), "").replace(Regex("\\s+"), " ").trim()
 
@@ -107,7 +107,7 @@ fun story(history: List<Revision>, head: String?, start: Int, docs: List<Doc>, e
         out += Moment(Turn.KEPT, runCatching { java.time.LocalDate.parse(day).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli() }.getOrDefault(0), "", what.second)
     val statement = evidence.statements.firstOrNull { it.doc.id == now.doc.id && it.start <= today.start + today.raw.length && it.end > today.start }
     val doubts = statement?.open.orEmpty().map { "${it.check.title}: ${it.why}" } + today.cites.filter { id -> docs.none { d -> !d.deleted && d.excerpts.any { it.id == id } } }.map { "A passage this rests on is no longer here." }
-    return Story(today.words, (out + editions(cited, evidence, papers)).sortedBy { it.at }, doubts.distinct(), line.cut, line.count, now.id)
+    return Story(today.words, (out + editions(cited, evidence, papers)).sortedBy { if (it.turn == Turn.KEPT) it.at + 86_399_999 else it.at }, doubts.distinct(), line.cut, line.count, now.id)
 }
 
 /** The story of a calculated line: when it was confirmed, what it rested on and what it came to, each time that changed. */
@@ -135,5 +135,5 @@ fun story(history: List<Revision>, head: String?, line: String, docs: List<Doc>,
     if (!ended && !lineage.cut) begin()
     val w = Working(now); val k = w.work().getValue(line); val on = ((k as? Worked.Known)?.rests.orEmpty() + line).mapNotNull(w::get)
     val doubts = (if (k is Worked.Open) listOf(k.why) else emptyList()) + on.mapNotNull { l -> (if (lost(l, docs, now.localOnly)) "The passage it was taken from is no longer here." else origin(l, docs, evidence, now.localOnly)?.doubt)?.let { "${l.title}: $it" } }
-    return Story(says(first), (out + editions(cited, evidence, papers)).sortedBy { it.at }, doubts, lineage.cut, lineage.count, newest.first.id)
+    return Story(says(first), (out + editions(cited, evidence, papers)).sortedBy { if (it.turn == Turn.KEPT) it.at + 86_399_999 else it.at }, doubts, lineage.cut, lineage.count, newest.first.id)
 }

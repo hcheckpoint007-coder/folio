@@ -1,5 +1,93 @@
 # Changes
 
+## 3.6.0
+
+**The workflows are on the Mac.** A Workflows menu has Correct a Number, Make Checklist, Find in My Notes, Catch Me Up and the ten offline workflows, on the same shared code as the tablet. ⌘Z takes a whole correction back.
+
+**Numbers on iPhone and iPad.** Correct a number, Work out the total, Make checklist and a first Catch me up.
+
+**What was made from a number stays linked everywhere.** The links are now part of the note, so they sync, are archived and are restored with it. Links from earlier versions are moved over the first time.
+
+**Hand a note to an iPad and back.** Export one note for iPad, change it there, and import it again: changes on both sides are merged, and where the same line changed twice both versions are kept. An older file never takes a note back, and a note you made private stays private. iPad and iPhone do not sync by themselves yet.
+
+**Nothing written on iPad is dropped.** If the device cannot save, the note says so, stays open to read and edit, and Folio keeps trying while it is open. Erased ink stays erased, a moved stroke keeps its reading and its link, and a long notebook draws only the pages near the screen.
+
+**Security.** A note file is checked before it is used: a damaged or hostile one is refused and cannot stop the iPad app from opening. A file can never make a private note shareable, move it out of its project or put it in Trash. Exporting a private note warns first. Notes on iPhone and iPad are encrypted while the device is locked. On Android 10 to 12, an error from ChatGPT shows its message instead of closing the app.
+
+**What is private stays private.** Linking two notes, or remembering words in a project, no longer writes the title or words of a private note into one that syncs. On the Mac, an AI key that was already saved is no longer taken as permission: Folio asks in words before it contacts any AI service, for its list of models too.
+
+**Nothing you wrote is lost on the way.** Saving slides keeps the ordinary text around them and never writes over a change that came from another device. ⌘Z on the Mac takes back what was done last, typing or not, and a highlight taken away comes back with its citations. Several steps back run in order, also after their window was closed, and ⌘Z in the search field changes only what you typed there. A note that is open shows a newer copy as soon as it is imported. On the tablet, a share reaches the Folio that is already open, a job goes on after the screen turns or Learn Folio is closed, and the details of a paper are kept when a sync arrives meanwhile.
+
+**Backups.** A backup with one damaged file gives back everything else and names what it could not. Papers in Trash are no longer reported as lost, a paper without its PDF holds back only itself, and making or checking a backup no longer makes saving wait.
+
+**Bring a backup back on the tablet.** The tablet made a copy every day and had no way to bring one back. **Library tools → Bring back a backup** lists its own copies by date, and can look in a folder, such as one another tablet copied to. It adds what is missing, PDFs included, mends what is damaged, replaces nothing newer, and names what the copy did not have. Importing a backup on the Mac brings its PDFs too.
+
+**What stays private is said.** A note that was once kept on one device never syncs again, also after that is switched off, because its history holds what was private. Both apps now say so, and how to make a copy that does sync.
+
+**A damaged note no longer stops every backup.** One unreadable change in the library made all backups, exports and syncs fail, and the daily one failed without a word. Now everything else is copied and synced, the note goes along as it stands, it is named, and the last backup made before the damage is kept. A daily backup that cannot be made is said on both devices.
+
+**Numbers with one reading only.** “12,50” and a price like “€1.200” can be read two ways, so Folio asks for another way of writing it and never guesses. Lakh, crore, million and full dates are read. *Catch me up* multiplies only an amount per night, day or person by its own count, and sees one mark or line put in the place of another. An owner in a checklist is only a person who “will” or “must”.
+
+**Sharing into Folio while it is open.** Text, links, pictures and PDFs shared from another Android app now appear in the Folio you have open. Before, a second window could open, say the library was unavailable, and lose what was shared.
+
+**Fewer false alarms.** Headings and worked-out sums are no longer offered as tasks, and two equal amounts are no longer called different.
+
+**The Mac window acts on what you see.** The last letters of a title typed during a save are saved. With several notes selected, a search takes the hidden ones out of the selection, so Move to Trash and Move to Project touch only what is in the list. ⌘⌫ while writing deletes words and never the note. Finding a word in a paper with the highlighter on no longer marks it. A quotation or a drawing goes into the draft you chose also when it opens beside the paper, and a board beside another note shows its cards. Info keeps what you are typing in one field when another one changes.
+
+**Private notes are asked about first.** On the tablet, Share and every export of a private note, also of selected ink and frames, first say that it is private and wait for you. On the Mac every export of a private note, also of selected ink or an area, printing it, the whole library, and a draft that cites private notes say what would leave before a place is chosen. The Share button hands over nothing from a private note. Going back to an earlier version never makes a private note sync again.
+
+**Questions to AI end when you leave them.** Beginning something else, or cancelling “Say It More Exactly”, stops the request on its way. A service or model changed in Settings reaches open panels, and nothing is sent under a cost shown for another one. A request whose price nobody knew is no longer called “Free” in the record. A table that AI wrote keeps its mark when you add a column. The “Longest answer” setting is gone: it did nothing.
+
+**Evidence is read more carefully.** Accepting a corrected edition no longer deletes your words behind an open bracket, and no longer stops at “vs.” or “et al.” with half a sentence corrected. The 95% of a confidence interval, a 7-point scale and a number that another cited source reports are not called wrong. Keep as Written works where a source is gone, a source in the Trash is said to be there, and a month counts as longer than two weeks.
+
+**Sums and formulas are read as they are written.** “10 / 2 = .5” is no longer called right, a fraction divided by a fraction no longer called wrong, and ½x stays ½x. A found web page with brackets in its address keeps its place as a source.
+
+**A damaged note no longer closes the library.** With one unreadable note, the list, the search, saving other notes and opening the Mac library could all fail. Now everything else works, the note is named, and importing a backup made before the damage puts it right. A damaged PDF holds back only its own paper, and is brought back whole at the next exchange with a device that has it. A backup that lacks something says so when it is checked or restored, and the last whole one is kept.
+
+**Search opens the right place.** It opens where the word really begins, and where all your words stand together, and no longer in the middle of another word. Words inside Chinese, Japanese and Thai sentences are found.
+
+**Numbers, exactly.** x = 1/3 is shown as 1/3 and no longer as 0.333333. “2.4/2 kg” is no longer offered as 2.2 kg, (−2)² keeps its brackets, and “1/2%” is asked about. *Work out the total* links to the numbers of its own line, also when the same number stands there twice. “x = 2 or 3” counts as both solutions, and 1250 as 1,250.
+
+**Answers keep every word.** Words after a formula, code on one line, extra table cells, arrows inside a box of a diagram, C# in a heading and chains of arrows are shown. A tip is no longer called “Not settled”, and what you wrote yourself keeps its spaces. A follow-up no longer sends the names of its sources along.
+
+**Sources.** “Effective” is no longer found in “ineffective” when a quotation is checked. A comparison lists passages that only raise a question on their own. The review of a private paper starts private on the Mac too. More than 26 papers of one author and year export to BibTeX with proper keys, and open code no longer swallows the references.
+
+**Files opened from the Finder** while the Mac library was still opening or opening again are imported when it is ready. Before, they could be forgotten.
+
+**Boards keep lines written by hand.** A copied card line, a second reason for a connection and a connection to a card that is gone all stay when a card is moved.
+
+**Known limit.** A tablet can be set to answer from “My Mac”, but Folio on the Mac does not answer questions from a tablet yet. The tablet says so when you try.
+
+## 3.5.1
+
+**Corrections hold up the second time.** Correcting a price now recalculates its total, as correcting the quantity did. A card you left for review is still offered after another correction. Links follow a line that moved, the ordinary Undo, and a number you changed by hand. *Take back the last correction* also works after a restart.
+
+**Long jobs.** Slides you edited can be kept when their page changed since. A job that could not be saved returns to review instead of getting stuck, and a finished one leaves no copy of your words behind.
+
+**Catch me up** no longer names a solution your proof lost, and no longer reads two separate problems as one proof.
+
+**iPhone and iPad.** A note deleted while it is open stays deleted. Leaving the app saves at once. Wide-gamut ink colours can no longer crash it, and the page stays white in dark mode.
+
+## 3.5.0
+
+**Folio for iPhone and iPad, early.** Notes with Apple Pencil or a finger, typed drafts, search and Recently Deleted, in the same note format. No sync, papers or workflows there yet.
+
+**Catch me up** resumes a proof, a reordered paper, meeting notes, a draft whose source changed, or a sketch. **Change these cards** shortens or changes saved cards by asking once. Quotes are compared only when they are for the same place, currency and basis.
+
+**Asked again after an update.** On the tablet, Folio contacts an AI provider only after you allow it in words; earlier use is no longer taken as permission. (Corrected in 3.6.0: this note first said so of the Mac too, where it is true only from 3.6.0.)
+
+## 3.4.0
+
+**Pause, stop, redirect, resume.** Turning a long note into a presentation works page by page and survives the app being closed.
+
+## 3.3.0
+
+**Correct a number once.** Folio lists what it made from that number and lets you choose what to update. **Ten workflows without a model**, Make checklist, Find in my notes, Catch me up and a mind map.
+
+## 3.2.0
+
+**Learn Folio**, eight lessons in a practice notebook of their own. Flashcards, Test me, and algebra worked and checked on the tablet. *Never spend additional money* is on from the start.
+
 ## 3.1.0
 
 **A shelf you can take hold of.** Fine pen, marker, pencil and eraser stand upright in it, white ceramic with their points in your ink, larger than before and the same by day and by night. The one in use stands higher; the others rise as the lens comes near. At a side they turn their points to the paper. On a narrow window the shelf gets shorter and keeps all four.
@@ -207,7 +295,7 @@ Android version code 15; Folio Preview 0.9.3 (12).
 
 **Going back.** Export an archive before updating. A tablet library opened by 0.9 does not open in 0.8.2 or earlier. A Mac that goes back to 0.8.3 needs to be paired again.
 
-## Known limitations
+## Known limitations of 0.9.3
 
 - **Not verified on physical devices.** Automated and manual checks ran on an Android emulator (API 36) and on one Apple silicon Mac. No physical tablet or stylus result is claimed.
 - **No binary downloads.** There is no release-signed Android package and no notarized Mac app. Build from source; see [docs/build.md](docs/build.md).

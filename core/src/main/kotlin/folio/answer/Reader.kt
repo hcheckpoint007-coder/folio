@@ -11,8 +11,13 @@ object Reader {
     const val MOST_SERIES = 6; const val MOST_POINTS = 60; const val MOST_NODES = 24; const val MOST_ARROWS = 40
     class Reading(val blocks: List<Block>, /** More was written than is shown. */ val full: Boolean)
 
-    private val head = Regex("""^(#{1,6})\s+(.+?)\s*#*$""")
-    private val fence = Regex("""^\s*(```+|~~~+)\s*([A-Za-z]*).*$""")
+    private val head = Regex("""^(#{1,6})\s+(.+?)(?:\s+#+)?\s*$""")
+    private val fence = Regex("""^\s*(```+(?=[^`]*$)|~~~+)\s*([A-Za-z]*).*$""")
+    /** The code of a fence that opens and closes on one line, or null. */
+    private fun oneLine(t: String): String? {
+        val mark = t.takeWhile { it == '`' }; if (mark.length < 3 || t.length <= 2 * mark.length || !t.endsWith(mark)) return null
+        return t.substring(mark.length, t.length - mark.length).takeIf { mark !in it && !it.endsWith('`') }?.trim()?.ifEmpty { null }
+    }
     private val bullet = Regex("""^(\s*)([-*•+]|\d{1,3}[.)])\s+(.+)$""")
     private val ruler = Regex("""^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$""")
     private val named = Regex("""^\**(Caution|Uncertain|Not settled|Limitation|Limits|Example|Worked example|Question|Check yourself|Calc|Calculation|Detail|More detail)\**\s*[:：]\**\s*(.*)$""", RegexOption.IGNORE_CASE)
@@ -27,8 +32,15 @@ object Reader {
         val text = (if (own) source else source.take(MOST_TEXT)).replace("\r\n", "\n").replace('\u0000', ' ')
         val blocks = Lines(own).blocks(text.lines()); if (own) return Reading(blocks, false); return Reading(blocks.take(MOST_BLOCKS), source.length > MOST_TEXT || blocks.size > MOST_BLOCKS)
     }
+    /** Tags that end a line where they are shown. The words on their two sides stay two words. */
+    private val apart = Regex("""</?(?:br|p|div|li|ul|ol|tr|td|th|h[1-6]|hr|dt|dd|section|blockquote)\b[^>]*>""", RegexOption.IGNORE_CASE)
+    private const val APART = "\u0002"
+    private val between = Regex("(?<![ \\t\\n])[ \\t\\n]*\u0002[ \\t\\n\u0002]*")
     /** Words only: tags and pictures go, and a link keeps its words and loses its address. */
-    fun clean(t: String): String = unwanted.replace(t) { m -> if (m.value[0] == '`' || m.value[0] == '$' || m.value.startsWith("\\(")) m.value else if (m.groupValues[2].isNotEmpty() || m.value[0] == '!') m.groupValues[2] else m.groupValues[3] }.trim()
+    fun clean(t: String): String = unwanted.replace(t) { m -> if (apart.matches(m.value)) APART else if (m.value[0] == '`' || m.value[0] == '$' || m.value.startsWith("\\(")) m.value else if (m.groupValues[2].isNotEmpty() || m.value[0] == '!') m.groupValues[2] else m.groupValues[3] }.let { w ->
+        if (APART !in w) w else between.replace(w) { m -> val next = w.getOrNull(m.range.last + 1); val ends = next != null && next in ".,;:!?)" && w.getOrNull(m.range.last + 2)?.isDigit() != true
+            if ('\n' in m.value) "\n" else if (ends) "" else " " }
+    }.trim()
 
     private class Lines(private val own: Boolean) {
     private fun clean(t: String) = if (own) t.trim() else Reader.clean(t)
@@ -42,16 +54,20 @@ object Reader {
                 t.isEmpty() -> { close(); i++ }
                 f != null -> { close(); val end = (i + 1 until lines.size).firstOrNull { lines[it].trim().startsWith(f.groupValues[1]) } ?: lines.size
                     out += fenced(f.groupValues[2].lowercase(), lines.subList(i + 1, end)); i = end + 1 }
+                oneLine(t) != null -> { close(); out += Block(Part.CODE, oneLine(t)!!); i++ }
                 t.startsWith("$$") || t.startsWith("\\[") -> { close(); val shut = if (t[0] == '$') "$$" else "\\]"; val one = t.drop(2)
                     if (shut in one) { out += Block(Part.EQUATION, one.substringBefore(shut).trim()); one.substringAfter(shut).trim().trimStart('.', ',').takeIf { it.isNotEmpty() }?.let { para += it }; i++ }
                     else { val end = (i + 1 until lines.size).firstOrNull { shut in lines[it] } ?: lines.size
-                        out += Block(Part.EQUATION, (listOf(one) + lines.subList(i + 1, end) + listOfNotNull(lines.getOrNull(end)?.substringBefore(shut))).joinToString(" ") { it.trim() }.trim()); i = end + 1 } }
+                        out += Block(Part.EQUATION, (listOf(one) + lines.subList(i + 1, end) + listOfNotNull(lines.getOrNull(end)?.substringBefore(shut))).joinToString(" ") { it.trim() }.trim()); i = end + 1
+                        lines.getOrNull(end)?.substringAfter(shut)?.trim()?.trimStart('.', ',')?.trim()?.takeIf { it.isNotEmpty() }?.let { para += it } } }
                 head.matches(t) -> { close(); val m = head.find(t)!!; val w = clean(m.groupValues[2]).trim('*', ' '); if (w.isNotEmpty()) out += Block(Part.HEADING, w, minOf(3, m.groupValues[1].length)); i++ }
                 Regex("""^([-*_])(?:\s*\1){2,}$""").matches(t) -> { close(); i++ }
                 t.startsWith(">") -> { close(); val from = i; while (i < lines.size && lines[i].trim().startsWith(">")) i++
                     val q = lines.subList(from, i).map { it.trim().removePrefix(">").trim() }; val mark = Regex("""^\[!(\w+)]\s*""").find(q[0])
                     val w = clean((if (mark == null) q else listOf(q[0].removeRange(mark.range)) + q.drop(1)).joinToString("\n").trim())
-                    if (w.isNotEmpty()) out += Block(if (mark == null) Part.QUOTE else Part.CAUTION, w) }
+                    val kind = mark?.groupValues?.get(1)?.lowercase()
+                    // A tip or a note is neither somebody's words nor a doubt.
+                    if (w.isNotEmpty()) out += when (kind) { null -> Block(Part.QUOTE, w); "caution" -> Block(Part.CAUTION, w); "warning", "danger", "error", "failure", "bug", "important", "attention" -> Block(Part.CAUTION, w, items = listOf(Item(kind.replaceFirstChar { it.uppercase() }))); else -> Block(Part.TEXT, "**${kind.replaceFirstChar { it.uppercase() }}.** $w") } }
                 '|' in t && i + 1 < lines.size && '|' in lines[i + 1] && ruler.matches(lines[i + 1]) -> { close(); val from = i; i += 2; while (i < lines.size && '|' in lines[i] && lines[i].isNotBlank()) i++
                     out += table(listOf(lines[from]) + lines.subList(from + 2, i)) }
                 bullet.matches(l) -> { close(); val from = i; i++
@@ -64,6 +80,7 @@ object Reader {
                         word.startsWith("calc") -> Block(Part.CALCULATION, body.trim('*', '`', ' '))
                         word == "question" || word == "check yourself" -> Block(Part.QUESTION, body)
                         "example" in word -> Block(Part.EXAMPLE, body); "detail" in word -> Block(Part.DETAIL, body)
+                        word.startsWith("limit") -> Block(Part.CAUTION, body, items = listOf(Item("Limits")))
                         else -> Block(Part.CAUTION, body)
                     }
                     i = end }
@@ -92,7 +109,9 @@ object Reader {
         out += clean(b.toString()); return out
     }
     private fun table(lines: List<String>): Block {
-        val rows = lines.take(if (own) lines.size else MOST_ROWS + 1).map(::cells); val more = lines.size - rows.size; val wide = rows[0].size
+        val rows = lines.take(if (own) lines.size else MOST_ROWS + 1).map(::cells); val more = lines.size - rows.size
+        // A row can have more cells than there are heads. They are kept under an empty one.
+        val wide = maxOf(rows[0].size, rows.maxOf { r -> r.indexOfLast { it.isNotEmpty() } + 1 })
         // A table wider than a page can show is read as lines, each with its heads, and nothing is dropped.
         if (wide > MOST_COLUMNS) return Block(Part.LIST, items = rows.drop(1).map { r -> Item(r.mapIndexed { k, v -> rows[0].getOrElse(k) { "" }.let { h -> if (h.isEmpty()) v else "$h: $v" } }.joinToString("; ")) }, more = more)
         return Block(Part.TABLE, rows = rows.map { r -> List(wide) { r.getOrElse(it) { "" } } }, more = more)
@@ -102,7 +121,7 @@ object Reader {
         "math", "latex", "tex" -> Block(Part.EQUATION, lines.joinToString(" ") { it.trim() }.trim().removeSurrounding("$$"))
         "chart" -> chart(lines) ?: Block(Part.CODE, lines.joinToString("\n"))
         "diagram", "mermaid" -> diagram(lines) ?: Block(Part.CODE, lines.joinToString("\n"))
-        in Live.KINDS -> try { Live.read(kind, lines).block() } catch (e: Refused) { Block(Part.CODE, lines.joinToString("\n").trimEnd(), items = listOf(Item(kind))) }
+        in Live.KINDS -> runCatching { Live.read(kind, lines).block() }.getOrElse { Block(Part.CODE, lines.joinToString("\n").trimEnd(), items = listOf(Item(kind))) }
         else -> Block(Part.CODE, lines.joinToString("\n").trimEnd(), items = if (kind.isEmpty()) emptyList() else listOf(Item(kind)))
     }
 
@@ -126,16 +145,33 @@ object Reader {
         return Block(Part.CHART, title, kind, listOf(Item(x), Item(y)), listOf(listOf("") + apart(along.ifEmpty { List(n) { (it + 1).toString() } })) + series.mapIndexed { i, s -> listOf(heads[i]) + s.drop(1) })
     }
     private val arrow = Regex("""^\s*(.+?)\s*(?:-->|->|→|=>)\s*(?:\|([^|]*)\|\s*)?(.+?)\s*;?\s*$"""); private val node = Regex("""^([\w]+)\s*[\[({]+"?(.+?)"?[])}]+$""")
+    /** The first arrow outside a box and outside quotation marks: from, its label, to. The one in `B[x -> y]` belongs to the name of the box. */
+    private fun arrow(l: String): List<String>? {
+        val c = l.toCharArray(); var i = 0
+        while (i < c.size) {
+            val shut = when (c[i]) { '"' -> '"'; '[' -> ']'; '(' -> ')'; '{' -> '}'; else -> null }; val end = if (shut == null) -1 else l.indexOf(shut, i + 1)
+            if (end < 0) { i++; continue }
+            for (k in i + 1 until end) c[k] = '_'
+            i = end + 1
+        }
+        val m = arrow.find(String(c)) ?: return null
+        return (1..3).map { g -> m.groups[g]?.range?.let { l.substring(it.first, it.last + 1) }.orEmpty() }
+    }
     /** Arrows, one on a line: "A -> B: words". A simple Mermaid flow chart is read too; anything else is shown as it was written. */
     private fun diagram(lines: List<String>): Block? {
         val names = LinkedHashMap<String, String>(); val arrows = ArrayList<List<String>>()
         fun name(t: String): String { val m = node.find(t.trim()); return if (m != null) { val w = clean(m.groupValues[2]); if (m.groupValues[1] !in names || names[m.groupValues[1]] == m.groupValues[1]) names[m.groupValues[1]] = if (names.any { it.key != m.groupValues[1] && it.value == w }) "$w (${m.groupValues[1]})" else w; m.groupValues[1] } else clean(t).also { names.putIfAbsent(it, it) } }
         for (l in lines) {
             if (l.isBlank() || Regex("""^\s*(?:graph|flowchart)\b.*|^\s*%%.*""", RegexOption.IGNORE_CASE).matches(l)) continue
-            val m = arrow.find(l)
+            if (l.length > 2_000) return null
+            var m = arrow(l)
             if (m == null) { if (node.find(l.trim()) != null) { name(l); continue }; return null }
-            var to = m.groupValues[3]; var says = m.groupValues[2]; if (says.isEmpty() && node.find(to.trim()) == null && ':' in to) { says = to.substringAfter(':'); to = to.substringBefore(':') }
-            arrows += listOf(name(m.groupValues[1]), name(to), clean(says)); if (names.size > MOST_NODES || arrows.size > MOST_ARROWS) return null
+            // A --> B --> C is two arrows.
+            while (m != null) {
+            var to = m[2]; val on = arrow(to)?.takeIf { next -> next[0].let { ':' !in it || node.find(it.trim()) != null } }; val from = m[0]; if (on != null) to = on[0]; var says = m[1]; if (says.isEmpty() && node.find(to.trim()) == null && ':' in to) { says = to.substringAfter(':'); to = to.substringBefore(':') }
+            arrows += listOf(name(from), name(to), clean(says)); if (names.size > MOST_NODES || arrows.size > MOST_ARROWS) return null
+            m = on
+            }
         }
         if (arrows.isEmpty()) return null
         return Block(Part.DIAGRAM, items = names.values.map { Item(it) }, rows = arrows.map { (a, b, w) -> listOf(names.getValue(a), names.getValue(b), w) })
@@ -168,6 +204,8 @@ object Reader {
 
 /** Blocks back into words: Markdown for a draft, plain lines for a page of ink. */
 object Writer {
+    /** What stands over a caution: a limit of what was said is not a thing left open. */
+    fun doubt(b: Block) = b.items.firstOrNull()?.text?.ifBlank { null } ?: "Not settled"
     /** The way the reader reads it, so that editing starts from text that gives the very same section back. */
     fun source(b: Block): String = when (b.part) {
         Part.HEADING -> "#".repeat(b.level.coerceIn(1, 3)) + " " + b.text
@@ -175,7 +213,7 @@ object Writer {
         Part.CHART -> listOfNotNull("```chart", "type: " + if (b.level == 1) "line" else "bar", b.text.takeIf { it.isNotBlank() }?.let { "title: $it" }, b.items.getOrNull(0)?.text?.takeIf { it.isNotBlank() }?.let { "x: $it" }, b.items.getOrNull(1)?.text?.takeIf { it.isNotBlank() }?.let { "y: $it" }, "labels: " + b.rows[0].drop(1).joinToString(", ")).joinToString("\n") + b.rows.drop(1).joinToString("") { "\n${it[0]}: " + it.drop(1).joinToString("; ") } + "\n```"
         Part.LIVE -> "```${b.items.firstOrNull()?.text.orEmpty()}\n${b.text}\n```"
         Part.DIAGRAM -> "```diagram\n" + b.rows.joinToString("\n") { (a, c, w) -> "$a -> $c" + if (w.isBlank()) "" else ": $w" } + "\n```"
-        Part.EXAMPLE -> "Example: " + b.text; Part.DETAIL -> "Detail: " + b.text; Part.QUESTION -> "Question: " + b.text; Part.CALCULATION -> "Calc: " + b.text; Part.CAUTION -> "Caution: " + b.text
+        Part.EXAMPLE -> "Example: " + b.text; Part.DETAIL -> "Detail: " + b.text; Part.QUESTION -> "Question: " + b.text; Part.CALCULATION -> "Calc: " + b.text; Part.CAUTION -> doubt(b).let { of -> if (b.items.isEmpty()) "Caution: ${b.text}" else if (of == "Limits") "$of: ${b.text}" else (listOf("[!${of.uppercase()}]") + b.text.lines()).joinToString("\n") { "> $it" } }
         else -> markdown(b)
     }
     fun markdown(b: Block): String = when (b.part) {
@@ -188,9 +226,10 @@ object Writer {
         Part.LIVE -> Live.of(b)?.let { l -> listOfNotNull(l.title.takeIf { it.isNotBlank() }?.let { "**$it**" }, l.given(), markdown(Block(Part.TABLE, rows = l.drawn.table)), (l.drawn.says + l.drawn.warns).joinToString(" ")).joinToString("\n\n") } ?: source(b)
         Part.DIAGRAM -> b.rows.joinToString("\n") { (a, c, w) -> "- $a → $c" + if (w.isBlank()) "" else ": $w" }
         Part.QUOTE -> b.text.lines().joinToString("\n") { "> $it" }
-        Part.CODE -> "```${b.items.firstOrNull()?.text.orEmpty()}\n${b.text}\n```"
+        // The fence is longer than any inside it, or the code would end early.
+        Part.CODE -> "`".repeat(maxOf(3, (Regex("`{3,}").findAll(b.text).maxOfOrNull { it.value.length } ?: 0) + 1)).let { f -> "$f${b.items.firstOrNull()?.text.orEmpty()}\n${b.text}\n$f" }
         Part.EXAMPLE -> "**Example.** ${b.text}"; Part.DETAIL -> b.text; Part.QUESTION -> "**Question.** ${b.text}"
-        Part.CALCULATION -> b.text; Part.CAUTION -> "**Not settled.** ${b.text}"
+        Part.CALCULATION -> b.text; Part.CAUTION -> "**${doubt(b)}.** ${b.text}"
     }
     fun plain(b: Block): String = when (b.part) {
         Part.LIST -> { var n = b.level; b.items.joinToString("\n") { i -> "  ".repeat(i.depth) + (if (b.level > 0 && i.depth == 0) "${n++}. " else "• ") + Reader.bare(i.text) } }
@@ -199,7 +238,7 @@ object Writer {
         Part.CHART -> listOf(b.text, plain(Block(Part.TABLE, rows = b.rows))).filter { it.isNotBlank() }.joinToString("\n")
         Part.LIVE -> Live.of(b)?.let { l -> listOfNotNull(l.title.takeIf { it.isNotBlank() }, l.given(), l.drawn.spoken).joinToString("\n") } ?: b.text
         Part.DIAGRAM -> b.rows.joinToString("\n") { (a, c, w) -> "$a → $c" + if (w.isBlank()) "" else " ($w)" }
-        Part.CODE -> b.text; Part.EXAMPLE -> "Example. " + Reader.bare(b.text); Part.QUESTION -> Reader.bare(b.text); Part.CAUTION -> "Not settled: " + Reader.bare(b.text)
+        Part.CODE -> b.text; Part.EXAMPLE -> "Example. " + Reader.bare(b.text); Part.QUESTION -> Reader.bare(b.text); Part.CAUTION -> "${doubt(b)}: " + Reader.bare(b.text)
         Part.QUOTE -> "“${Reader.bare(b.text).trim('“', '”', '"')}”"
         else -> Reader.bare(b.text)
     }

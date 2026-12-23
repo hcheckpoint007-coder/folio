@@ -121,7 +121,8 @@ object TestMe {
     /** Wrong options for a number when the selection holds too few others: the numbers either side. They are only ever offered as wrong. */
     private fun near(answer: String): List<String> = Words.number(answer)?.let { n -> listOf(n + 1, n - 1, n * 2).filter { it >= 0 && it != n }.map { it.toString() } } ?: emptyList()
 
-    sealed class Mark { object Right : Mark(); data class Wrong(val why: String) : Mark(); data class Step(val line: Int, val why: String) : Mark() }
+    sealed class Mark { object Right : Mark(); data class Wrong(val why: String) : Mark(); data class Step(val line: Int, val why: String) : Mark()
+        /** Folio cannot tell: neither right nor wrong, and no try. */ data class Open(val why: String) : Mark() }
 
     /** Marked by rules on this device: the same words or number, or for working, each line following from the one before and the last giving the answer. */
     fun mark(q: Question, given: String): Mark = when (q.kind) {
@@ -132,18 +133,23 @@ object TestMe {
             // A last line with several roots, such as x = −1 or x = 1, is marked against the set of solutions.
             val last = written.last()
             if (Regex("\\bor\\b").containsMatchIn(last)) {
-                val want = (runCatching { Algebra.read(q.equation!!) }.getOrNull() as? Written.Equation)?.let { w -> (runCatching { Algebra.solve(w.left, w.right) }.getOrNull() as? Algebra.Solution.Values)?.x?.toSet() }
-                val got = last.split(Regex("\\bor\\b")).mapNotNull { part -> (runCatching { Algebra.read(part.trim()) }.getOrNull() as? Written.Equation)?.let { e -> (runCatching { Algebra.solve(e.left, e.right) }.getOrNull() as? Algebra.Solution.Values)?.x?.singleOrNull() } }.toSet()
+                val asked = runCatching { Algebra.read(q.equation!!) }.getOrNull() as? Written.Equation
+                val want = asked?.let { w -> (runCatching { Algebra.solve(w.left, w.right) }.getOrNull() as? Algebra.Solution.Values)?.x?.toSet() }
+                val got = last.split(Regex("\\bor\\b")).mapNotNull { part -> (runCatching { Algebra.read(if ('=' in part) part.trim() else "${asked?.unknown ?: "x"} = ${part.trim()}") }.getOrNull() as? Written.Equation)?.let { e -> (runCatching { Algebra.solve(e.left, e.right) }.getOrNull() as? Algebra.Solution.Values)?.x?.singleOrNull() } }.toSet()
                 val before = written.dropLast(1)
-                val earlier = if (before.isEmpty()) null else mark(q, before.joinToString("\n")).takeIf { it is Mark.Step || it is Mark.Wrong && !it.why.startsWith("Every line follows") }
+                val earlier = if (before.isEmpty()) null else mark(q, before.joinToString("\n")).takeIf { it is Mark.Step || it is Mark.Open || it is Mark.Wrong && !it.why.startsWith("Every line follows") }
                 if (earlier != null) return@run earlier
                 return@run if (want != null && got == want) Mark.Right else Mark.Wrong("Those values are not exactly the solutions. Put each back into ${q.equation} to check.")
             }
             val lines = listOf(q.equation!!) + written
             val read = lines.map { runCatching { Algebra.read(it) }.getOrElse { e -> return Mark.Wrong((e as? Refused)?.why ?: "“$it” could not be read.") } }
-            var bad: Mark? = null
-            for (i in 1 until read.size) runCatching { Algebra.check(read[i - 1], read[i]) }.getOrElse { e -> (e as? Refused)?.why ?: "It could not be checked." }?.let { bad = Mark.Step(i, it); break }
-            bad ?: run {
+            // A step that is wrong is said first; one Folio cannot check is said as that, and is neither wrong nor right.
+            var bad: Mark? = null; var unsure: Mark? = null
+            for (i in 1 until read.size) when (val s = runCatching { Algebra.step(read[i - 1], read[i]) }.getOrElse { e -> Algebra.Step.Unsure((e as? Refused)?.why ?: "It could not be checked.") }) {
+                Algebra.Step.Follows -> {}
+                is Algebra.Step.Wrong -> { bad = Mark.Step(i, s.why); break }
+                is Algebra.Step.Unsure -> if (unsure == null) unsure = Mark.Open("Folio cannot tell whether line $i follows. ${s.why}") }
+            bad ?: unsure ?: run {
                 val last = read.last() as? Written.Equation
                 val ends = last != null && last.left.degree == 1 && last.right.degree <= 0 && last.left[1] == Exact.ONE && last.left[0].isZero
                 if (ends) Mark.Right else Mark.Wrong("Every line follows; finish with ${q.answer.substringBefore(" =")} = … on its own.")

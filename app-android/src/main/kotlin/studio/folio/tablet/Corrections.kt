@@ -3,79 +3,35 @@ package studio.folio.tablet
 import android.widget.CheckBox
 import android.widget.ScrollView
 import folio.Doc
-import folio.Kind
 import folio.correct.Anchor
-import folio.correct.How
+import folio.correct.Correcting
+import folio.correct.Links
 import folio.correct.Quantities
 import folio.correct.Ripple
-import folio.correct.Totals
+import folio.correct.Said
 import folio.correct.Use
 import folio.correct.UseBook
-import folio.uid
 import java.io.File
 
-/** The uses of this library, beside its notes. The practice library has its own, so practice never reaches real notes. */
+/** What is kept beside the notes: only the record that takes the last correction back. The links themselves stand on their notes. */
 internal val MainActivity.useBook get() = UseBook(File(store.root, "links/uses.json"))
+private fun MainActivity.noteNow(id: String): Doc? = if (id == doc.id) doc else store.get(id)
+internal val MainActivity.correcting get() = Correcting(::noteNow, { (store.linked() + doc).distinctBy { it.id } }, useBook)
+internal fun MainActivity.links(): List<Use> { moveOldLinks(); return correcting.links() }
+/** Once: links that 3.3 to 3.5 kept in a file go onto their notes. */
+private fun MainActivity.moveOldLinks() { if (useBook.all().isEmpty()) return
+    for (d in correcting.moveOld()) if (d.id == doc.id) edit(d) else store.save(d); useBook.retire() }
 
-/** The handwriting of a note, one line per stroke group as it was read, in writing order. */
-internal fun Doc.inkLines(): List<Pair<String, String>> = strokes.filter { it.group != null && it.transcript.isNotBlank() }.groupBy { it.group!! }
-    .entries.sortedBy { e -> e.value.minOf { it.order } }.map { e -> e.key to e.value.first().transcript.trim() }
-/** The words whose numbers can be corrected: the handwriting as read, then the typed text. */
-internal fun Doc.numberText(): String = (inkLines().map { it.second } + text).joinToString("\n")
-/** [this] with its number text replaced: handwriting lines go back into their strokes' transcripts, never into the ink itself. */
-internal fun Doc.withNumberText(t: String): Doc {
-    val ink = inkLines(); val lines = t.lines(); if (lines.size < ink.size) return this
-    val read = ink.mapIndexed { i, (g, old) -> g to (old to lines[i]) }.toMap()
-    return copy(strokes = strokes.map { s -> read[s.group]?.let { (old, new) -> if (s.transcript.trim() == old && old != new) s.copy(transcript = new) else s } ?: s },
-        text = lines.drop(ink.size).joinToString("\n"))
-}
-private fun Doc.isInkLine(line: Int) = line < inkLines().size
-
-private fun bare(l: String) = l.trim().removePrefix("- [ ] ").removePrefix("- [x] ").removePrefix("- ").removePrefix("Q: ").removePrefix("A: ").substringBefore(" · ").trim()
-
-/**
- * Records what Folio just made from [source] into [target]: for each line of the target made from a line of the source (it is that line, or part of it),
- * each number of the source line that the made line shows. Cards name their source line in “From:”; a card's lines follow that line only.
- */
-internal fun MainActivity.linkMade(source: Doc, target: String, made: String, how: How, label: String) {
-    val qs = Quantities.of(source.numberText()); if (qs.isEmpty()) return
-    val byLine = qs.groupBy { it.line }; val out = ArrayList<Use>()
-    fun link(l: String, from: List<Quantities.Q>) { for (q in from) if (Quantities.tokens(l).any { Quantities.same(it.value, q.value) })
-        out += Use(uid(), Anchor(source.id, q.key, q.value), target, l, l, how, label) }
-    val blocks = if (made.contains("\nFrom: ")) made.split(Regex("\n\\s*\n")) else listOf(made)
-    for (b in blocks) {
-        val quote = Regex("From: .*“(.*)”").find(b)?.groupValues?.get(1)?.trim()
-        for (l in b.lines()) { if (l.startsWith("From: ") || l.startsWith(">") || Quantities.tokens(l).isEmpty()) continue
-            val core = bare(l).lowercase(); if (quote == null && (core.length < 4 || core.all { it.isDigit() || it in ".," })) continue
-            val lines = byLine.values.map { it to it.first().text.trim().lowercase() }
-            val exact = lines.filter { (_, s) -> s == (quote?.lowercase() ?: core) }
-            val src = exact.ifEmpty { lines.filter { (_, s) -> if (quote != null) quote.lowercase().contains(s) else s.contains(core) || core.contains(s) } }.map { it.first }
-            if (src.size == 1) link(l, src.single()) }   // made from one line only; anything else is not a link
-    }
-    if (out.isNotEmpty()) useBook.add(out)
-}
-
-/** Work out a written plan's total (“15 copies at ₹8 each”) into the note, linked so a corrected quantity recalculates it. */
-internal fun MainActivity.workOutTotal(source: Doc = doc) {
-    val text = source.numberText(); val qs = Quantities.of(text)
-    val found = text.lines().withIndex().mapNotNull { (i, l) -> Totals.find(l)?.let { Triple(i, l, it) } }
-    if (found.isEmpty()) return notice("No line here says how many at what price, like “15 copies at ₹8 each”.")
-    val (i, _, t) = found.first(); val q = qs.firstOrNull { it.line == i && it.value == t.quantity } ?: return
-    if (source.text.lines().any { it == t.line }) return notice("This total is already worked out in the note.")
-    edit(source.copy(text = source.text.trimEnd() + "\n" + t.line + "\n"))
-    useBook.add(listOf(Use(uid(), Anchor(source.id, q.key, q.value), source.id, t.line, t.field, How.PRODUCT, "Total", factor = t.price, currency = t.currency)))
-    notice(t.line)
-}
-
-/** The last kept correction, so it can be taken back as one. Lives as long as the app; after a restart the note history still has it. */
-private var lastKept: Triple<String, Anchor, List<Ripple.Change>>? = null
+/** Work out a written plan's total (“15 copies at ₹8 each”) into the note, linked so a corrected quantity or price recalculates it. */
+internal fun MainActivity.workOutTotal(source: Doc = doc) { val made = try { Links.total(source) } catch (e: Said) { return notice(e.message!!) }
+    if (source.id == doc.id) edit(made) else work({ store.save(made) }) {}; notice(made.text.trimEnd().lines().last()) }
 
 /**
  * Correct a number: choose it, say whether the reading was wrong, the plan changed, or it is only a what-if, then review every linked use before
  * anything changes. Only links Folio recorded are followed; the same number written elsewhere stays as it is.
  */
 internal fun MainActivity.correctNumber(source: Doc = doc) {
-    val text = source.numberText(); val qs = Quantities.of(text); val uses = useBook.all()
+    val text = Links.numbers(source); val qs = Quantities.of(text); val uses = links()
     if (qs.isEmpty()) return notice("There is no number on this page to correct.")
     val box = column()
     box.mount(label("Choose the number to correct. Only what Folio made from it is offered for change.", Scale.SMALL, colors.soft), FILL)
@@ -86,12 +42,16 @@ internal fun MainActivity.correctNumber(source: Doc = doc) {
 }
 
 private fun MainActivity.correctOne(source: Doc, q: Quantities.Q) {
-    val ink = source.isInkLine(q.line); val box = column()
+    val ink = Links.inInk(source, q.line); val box = column()
     box.mount(label("“${q.text.trim()}”" + if (ink) "\nAs read from your handwriting. The ink stays as you wrote it." else "", Scale.TITLE), FILL)
-    val value = field("Correct value", q.value).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL; contentDescription = "Correct value" }
+    val value = field("Correct value", q.value).apply {
+        // A comma is let in, so that it can be asked about. The keyboard's own filter would drop it and make 1250 of “12,50”.
+        keyListener = android.text.method.DigitsKeyListener.getInstance("0123456789.,")
+        setRawInputType(android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL); contentDescription = "Correct value" }
     box.mount(value, FILL)
     fun go(kind: String) { val v = value.text.toString().trim()
         if (Quantities.tokens(v).singleOrNull()?.value != v) return notice("Write one number, like 12.")
+        if (Quantities.twoWays(q, v)) return notice("“$v” can be read two ways. Write it like 12.50.")
         if (Quantities.same(v, q.value)) return notice("That is the number already written.")
         sheets.lastOrNull()?.dismiss(); reviewCorrection(source, Anchor(source.id, q.key, q.value), v, kind) }
     box.mount(row().apply {
@@ -103,17 +63,13 @@ private fun MainActivity.correctOne(source: Doc, q: Quantities.Q) {
 }
 
 internal fun MainActivity.reviewCorrection(source: Doc, anchor: Anchor, value: String, kind: String, only: Set<String>? = null) {
-    val all = useBook.all(); val alive = all.filter { u -> store.get(u.doc)?.let { !it.deleted } == true }
-    val plan = Ripple.plan(anchor, value, alive.filter { only == null || it.id in only || it.from.key.startsWith("use:") })
-    val gone = all.count { it.from.doc == anchor.doc && it.from.key == anchor.key } - alive.count { it.from.doc == anchor.doc && it.from.key == anchor.key }
+    links(); val (plan, gone, others) = correcting.review(source, anchor, value, only)
     val chosen = plan.changes.filter { !it.needsReview }.map { it.use.id }.toMutableSet()
-    val usedLines = plan.changes.filter { it.use.doc == source.id }.map { it.oldLine }.toSet()
-    val others = Quantities.of(source.numberText()).count { Quantities.same(it.value, anchor.value) && it.key != anchor.key && it.text !in usedLines }
     val box = column(); val whatIf = kind == "what-if"
     val head = if (plan.changes.isEmpty()) "Nothing Folio made uses this number." else "${plan.changes.size} linked use${if (plan.changes.size == 1) "" else "s"} · Review changes"
     box.mount(label(if (whatIf) "If it were $value: $head" else head, Scale.TITLE), FILL)
     box.mount(label("${anchor.value} → $value" + (if (others > 0) " · the other ${anchor.value}${if (others > 1) "s" else ""} on this page ${if (others > 1) "are" else "is"} not linked and stay${if (others > 1) "" else "s"} as written" else ""), Scale.SMALL, colors.soft), FILL)
-    if (gone > 0 || plan.unreachable.isNotEmpty()) box.mount(label("${gone + plan.unreachable.size} earlier use${if (gone + plan.unreachable.size == 1) " is" else "s are"} no longer there or no longer match, so not shown.", 12, colors.accent), FILL)
+    if (gone > 0) box.mount(label("$gone earlier use${if (gone == 1) " is" else "s are"} no longer there or no longer match, so not shown.", 12, colors.accent), FILL)
     if (plan.cycle) box.mount(label("Some links lead back to themselves; each use is shown once.", 12, colors.accent), FILL)
     // Worked-out changes first (a recalculated total, a row that copies the number), wording to review after.
     for (c in plan.changes.sortedBy { it.needsReview }) {
@@ -136,47 +92,31 @@ internal fun MainActivity.reviewCorrection(source: Doc, anchor: Anchor, value: S
     dialog("Correct ${anchor.value} to $value", ScrollView(this).apply { addView(box) })
 }
 
+/** Keeps the chosen changes: every note is read again and checked, then all are saved, this one as an edit so the ordinary Undo knows it. */
 private fun MainActivity.keepCorrection(source: Doc, anchor: Anchor, value: String, kind: String, plan: Ripple.Plan, chosen: Set<String>, only: Set<String>?) {
-    val fresh = (store.get(source.id) ?: return).let { if (it.id == doc.id) doc else it }
-    // The number itself, unless it was already corrected and only its uses are being reviewed.
-    val now = Quantities.find(fresh.numberText(), anchor.key)
-    val newSource = when { now == null -> return notice("That number is no longer on the page. Nothing was changed.")
-        Quantities.same(now.value, anchor.value) -> fresh.withNumberText(Quantities.retext(fresh.numberText(), anchor.key, value)!!)
-        Quantities.same(now.value, value) -> fresh
-        else -> return notice("That number now reads ${now.value}. Nothing was changed; correct it again.") }
-    val ids = plan.changes.map { it.use.doc }.toSet() - source.id
-    val docs = (ids.mapNotNull { store.get(it) } + newSource).associateBy { it.id }
-    val texts = docs.mapValues { (_, d) -> d.text }
-    when (val r = Ripple.apply(texts, plan, chosen, useBook.all())) {
-        is Ripple.Conflict -> { sheets.lastOrNull()?.dismiss()
-            notice("${r.stale.joinToString { it.use.label }} changed since you looked. Nothing was applied; review again.")
-            reviewCorrection(newSource.takeIf { it === fresh } ?: fresh, anchor, value, kind, only) }
-        is Ripple.Applied -> {
-            val kept = plan.changes.filter { it.use.id in chosen }
-            for ((id, t) in r.texts) { val d = docs.getValue(id).copy(text = t); if (id == doc.id) edit(d) else work({ store.save(d) }) {} }
-            useBook.put(r.uses); lastKept = Triple(source.id, anchor, kept)
-            sheets.lastOrNull()?.dismiss()
-            val left = plan.changes.size - kept.size
-            val box = column()
-            box.mount(label("${anchor.value} is now $value. Kept ${kept.size} change${if (kept.size == 1) "" else "s"}" + if (left > 0) "; $left left flagged for review. Catch me up brings them back." else ".", Scale.TITLE), FILL)
-            box.mount(primary("Undo") { undoCorrection() }, FILL)
-            dialog("Corrected", box)
-        }
+    val done = try { correcting.keep(plan, chosen) } catch (e: Correcting.Stale) { sheets.lastOrNull()?.dismiss(); notice(e.message!!); return noteNow(source.id)?.let { reviewCorrection(it, anchor, value, kind, only) } ?: Unit }
+        catch (e: Said) { sheets.lastOrNull()?.dismiss(); return notice(e.message!!) }
+    val here = doc.id; val others = done.notes.filter { it.id != here }
+    // The other notes go in one step of the library, each on the revision just checked, so either all are written or none.
+    work({ if (others.isNotEmpty()) store.save(others.map { it to (store.get(it.id) ?: error("gone")) }) }, { sheets.lastOrNull()?.dismiss(); notice("Could not save the linked notes. Nothing was changed.") }) {
+        done.notes.firstOrNull { it.id == here }?.let { if (doc.id == here) edit(it) }
+        useBook.keep(done.kept); sheets.lastOrNull()?.dismiss()
+        val kept = done.kept.changes.size; val left = plan.changes.size - kept; val box = column()
+        box.mount(label("${anchor.value} is now $value. Kept $kept change${if (kept == 1) "" else "s"}" + if (left > 0) "; $left left flagged for review. Catch me up brings them back." else ".", Scale.TITLE), FILL)
+        box.mount(primary("Undo") { undoCorrection() }, FILL)
+        dialog("Corrected", box)
     }
 }
 
-/** Takes back the last kept correction: the number and the kept changes, leaving any writing made since. */
+/** Takes back the last kept correction, also after a restart: the number, the kept changes and their links, leaving any writing made since. */
 internal fun MainActivity.undoCorrection() {
-    val (src, anchor, kept) = lastKept ?: return notice("There is no correction to take back.")
-    val ids = kept.map { it.use.doc }.toSet() + src; val docs = ids.mapNotNull { id -> if (id == doc.id) doc else store.get(id) }.associateBy { it.id }
-    val (back, missed) = Ripple.undo(docs.mapValues { it.value.text }, kept)
-    for ((id, t) in back) { val d = docs.getValue(id); if (d.text == t && id != src) continue
-        val restored = if (id == src) d.copy(text = t).let { s -> Quantities.retext(s.numberText(), anchor.key, anchor.value)?.let(s::withNumberText) ?: s } else d.copy(text = t)
-        if (id == doc.id) edit(restored) else work({ store.save(restored) }) {} }
-    useBook.put(useBook.all().map { u -> kept.firstOrNull { it.use.id == u.id }?.use ?: u })
-    lastKept = null; sheets.lastOrNull()?.dismiss()
-    notice(if (missed.isEmpty()) "Taken back." else "Taken back, except ${missed.size} line${if (missed.size == 1) "" else "s"} written over since.")
+    val (notes, missed) = try { correcting.undo() } catch (e: Said) { return notice(e.message!!) }
+    val others = notes.filter { it.id != doc.id }
+    work({ if (others.isNotEmpty()) store.save(others.map { it to (store.get(it.id) ?: error("gone")) }) }, { notice("Could not save the linked notes. Nothing was taken back.") }) {
+        notes.firstOrNull { it.id == doc.id }?.let(::edit); useBook.keep(null); sheets.lastOrNull()?.dismiss()
+        notice(if (missed.isEmpty()) "Taken back." else "Taken back, except ${missed.size} line${if (missed.size == 1) "" else "s"} written over since.")
+    }
 }
 
 /** Uses left for review after a correction of [d]'s numbers, for Catch me up. */
-internal fun MainActivity.flaggedFor(d: Doc) = useBook.all().filter { it.review && (it.from.doc == d.id || it.doc == d.id) }
+internal fun MainActivity.flaggedFor(d: Doc) = links().let { correcting.flagged(d) }

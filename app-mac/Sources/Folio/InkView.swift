@@ -200,7 +200,7 @@ final class ZoomScrollView: NSScrollView {
             if let page: InkPage = try? await session.library.call("ink", .object(p)) { pages.append((i, page)) }
         }
         canvas.show(pages)
-        if let target { canvas.accent = Set(group).union([target]); DispatchQueue.main.async { self.reveal(target) } }
+        if let target { canvas.accent = Set(group).union([target]); if revealed != target { revealed = target; DispatchQueue.main.async { self.reveal(target) } } }
         if !sized { sized = true; DispatchQueue.main.async { self.fit(); self.settle() } }
         pageChanged?()
     }
@@ -223,7 +223,9 @@ final class ZoomScrollView: NSScrollView {
     }
     func go(to page: Int) { guard canvas.sheets.indices.contains(page) else { return }; canvas.scroll(CGPoint(x: 0, y: canvas.sheets[page].frame.minY - 24)) }
     /// Goes to ink found while this note is already open.
-    func find(_ stroke: String, _ others: [String]) { target = stroke; group = others; reveal(stroke) }
+    func find(_ stroke: String, _ others: [String]) { target = stroke; group = others; revealed = stroke; reveal(stroke) }
+    /// Ink that was found is gone to once. Every save reads the ink again, and must not take the reader back there.
+    private var revealed: String?
     /// The rest of the ink a search found with the target, marked with it.
     var group: [String] = [] { didSet { if let target, !canvas.sheets.isEmpty { canvas.accent = Set(group).union([target]); canvas.needsDisplay = true } } }
     func reveal(_ stroke: String) {

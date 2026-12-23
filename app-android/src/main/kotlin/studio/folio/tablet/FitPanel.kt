@@ -322,7 +322,7 @@ internal class FitPanel(private val p: EvidencePanel, private val app: MainActiv
         p.text(Reread.CAUTION, 13, colors.soft, top = 12)
         p.section("What wording survives?")
         val fixes = read.fixes; if (fixes.isEmpty()) p.text(read.none, 15, colors.ink)
-        for ((s, f, to) in fixes) { p.text(s.text.replaceRange(f.start - s.start, f.end - s.start, to).replace(Regex("""\s*\[[^\]\n]*]\(folio://[^)\s]+\)"""), ""), 16, colors.ink, true); p.content.mount(left(app.button("Use it in “${s.doc.title}”") { p.change(s, f, to) }), FILL) }
+        for ((s, f, to) in fixes) { p.text(s.text.replaceRange(f.start - s.start, f.end - s.start, to).replace(Regex("""\s*\[[^\[\]\n]*]\(folio://[^)\s]+\)"""), ""), 16, colors.ink, true); p.content.mount(left(app.button("Use it in “${s.doc.title}”") { p.change(s, f, to) }), FILL) }
         p.gap(14); p.content.mount(app.primary("Done") { skipped.clear(); p.go(Step.Review) }, FILL)
     }
 
@@ -408,7 +408,7 @@ app.work({ app.store.save(openQuestion(about, app.doc.project, app.doc.localOnly
         val say = field("What it should tell you", r.say, true); val instead = if (r.op == Op.WORDS) field("Suggest instead", r.instead) else null; val except = field("Not when the words around say", r.except)
         fun read() = r.copy(look = look?.text?.split('|')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: r.look, say = say.text.toString().trim().replace('\n', ' '), instead = instead?.text?.toString()?.trim().orEmpty(), except = except.text.toString().trim(), on = true)
         if (r.op == Op.PERCENT) p.text("It stays quiet where the sentence says the change is relative.", 13, colors.soft, top = 6)
-        if (r.example.isNotBlank()) { p.section("Learned from"); p.text("“${r.example.replace(Regex("""\s*\[[^\]\n]*]\(folio://[^)\s]+\)"""), "")}”", 15, colors.ink, true); p.text("Kept only in this check’s note.", 13, colors.soft) }
+        if (r.example.isNotBlank()) { p.section("Learned from"); p.text("“${r.example.replace(Regex("""\s*\[[^\[\]\n]*]\(folio://[^)\s]+\)"""), "")}”", 15, colors.ink, true); p.text("Kept only in this check’s note.", 13, colors.soft) }
         p.section("What it would flag now"); val preview = app.column(); p.content.mount(preview, FILL)
         fun update() {
             preview.removeAllViews(); fun line(t: String, shade: Int = colors.ink) = preview.mount(app.label(t, 14, shade).apply { setPadding(0, dp(3), 0, dp(3)) }, FILL)

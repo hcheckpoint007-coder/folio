@@ -44,18 +44,23 @@ private val copyName = Regex("""folio-\d{8}-\d{6}(-\d+)?\.folio""")
 /** The PDFs and the newest copy that `place` does not hold at their full size yet. PDFs come first: a copy is only useful with them. */
 private fun missing(local: File, place: BackupPlace, newest: File): List<Pair<String, File>> {
     val there = place.list("blobs"); val copies = place.list("")
-    val pdfs = File(local, "blobs").listFiles().orEmpty().filter { it.isFile && digestPattern.matches(it.name) && there[it.name] != it.length() }.sortedBy { it.name }
-    return pdfs.map { "blobs" to it } + listOf(newest).filter { copies[it.name] != it.length() }.map { "" to it }
+    val pdfs = File(local, "blobs").listFiles().orEmpty().filter { it.isFile && digestPattern.matches(it.name) && there[it.name] != it.length() }
+        // One that was cut short here must not take the place of a whole one there.
+        .filter { f -> f.contentsHash() == f.name }.sortedBy { it.name }
+    // What a copy does not hold is written beside it. A place that gets such a copy also gets the last one that holds everything.
+    fun with(copy: File) = listOf(File(local, copy.name + Backups.LEFT), copy).filter { it.isFile }
+    val whole = if (File(local, newest.name + Backups.LEFT).isFile) Backups.whole(local)?.let { File(local, it) }?.takeIf { it.isFile && it != newest } else null
+    return pdfs.map { "blobs" to it } + (listOfNotNull(whole).flatMap(::with) + with(newest)).filter { copies[it.name] != it.length() }.map { "" to it }
 }
 
-private fun rotation(place: BackupPlace, newest: String, keep: Int, verified: String?): List<String> =
-    (place.list("").keys.filter(copyName::matches) + newest).distinct().sortedWith(Backups.byAge.reversed()).drop(keep).filter { it != newest && it != verified }
+private fun rotation(place: BackupPlace, newest: String, keep: Int, stays: Set<String?>): List<String> =
+    (place.list("").keys.filter(copyName::matches) + newest).distinct().sortedWith(Backups.byAge.reversed()).drop(keep).filter { it != newest && it !in stays }
 
 /** What [Backups.mirror] would do now, or null when there is no copy to send yet. Nothing is written. */
 fun Backups.plan(local: File, place: BackupPlace, keep: Int = 7): MirrorPlan? {
     val newest = list(local).firstOrNull() ?: return null
     val files = missing(local, place, newest)
-    return MirrorPlan(newest.name, files.size, files.sumOf { it.second.length() }, rotation(place, newest.name, keep, verified(local)), keep)
+    return MirrorPlan(newest.name, files.size, files.sumOf { it.second.length() }, rotation(place, newest.name, keep, setOf(verified(local), whole(local))), keep)
 }
 
 /**
@@ -69,9 +74,61 @@ fun Backups.mirror(local: File, place: BackupPlace, keep: Int = 7): MirrorResult
     val newest = list(local).firstOrNull() ?: throw IOException("There is no backup to copy yet")
     val files = missing(local, place, newest)
     for ((dir, file) in files) deliver(place, dir, file)
-    val removed = rotation(place, newest.name, keep, verified(local))
-    removed.forEach { place.delete("", it) }
+    val removed = rotation(place, newest.name, keep, setOf(verified(local), whole(local)))
+    removed.forEach { place.delete("", it); if (it + Backups.LEFT in place.list("")) place.delete("", it + Backups.LEFT) }
     return MirrorResult(newest.name, files.size, files.sumOf { it.second.length() }, removed)
+}
+
+/** The copies in this place, newest first. */
+fun Backups.copies(place: BackupPlace): List<String> = place.list("").keys.filter(copyName::matches).sortedDescending()
+
+/**
+ * What [bringBack] did. `documents` were added, joined with what is here, or mended; `pdfs` were brought because they were gone or damaged here.
+ * `left` are papers whose PDF the copy has not whole either; `damaged` are notes here that this copy could not mend. Both by id, with their names.
+ */
+class BroughtBack(val records: Int, val documents: Int, val pdfs: Int, val left: Map<String, String>, val damaged: Map<String, String>) {
+    val complete get() = left.isEmpty() && damaged.isEmpty()
+    val summary: String get() = buildList {
+        fun names(all: Collection<String>) = all.take(3).joinToString("; ") { it.ifBlank { "Untitled" }.take(40) } + if (all.size > 3) " and ${all.size - 3} more." else "."
+        add(when {
+            documents == 0 && pdfs == 0 -> if (complete) "Everything in this backup is already here." else "Nothing else in this backup was missing here."
+            documents == 0 -> "$pdfs ${if (pdfs == 1) "PDF was" else "PDFs were"} brought back."
+            else -> "$documents ${if (documents == 1) "document was" else "documents were"} brought back or completed." + if (pdfs > 0) " $pdfs ${if (pdfs == 1) "PDF" else "PDFs"} came with ${if (documents == 1) "it" else "them"}." else ""
+        } + " Nothing you wrote since was replaced.")
+        if (left.isNotEmpty()) add("Not brought back, because the PDF could not be read whole from this backup either: " + names(left.values))
+        if (damaged.isNotEmpty()) add("Still damaged here: " + names(damaged.values) + " An earlier backup may have it.")
+    }.joinToString("\n\n")
+}
+
+/** Reading from a backup's place failed, as opposed to writing here. */
+private class NotRead(cause: IOException) : IOException(cause) {
+    companion object {
+        private inline fun <T> tell(read: () -> T): T = try { read() } catch (e: IOException) { throw NotRead(e) }
+        fun on(open: () -> InputStream): InputStream = object : java.io.FilterInputStream(tell(open)) {
+            override fun read(): Int = tell { super.read() }
+            override fun read(b: ByteArray, off: Int, len: Int): Int = tell { super.read(b, off, len) }
+        }
+    }
+}
+
+/**
+ * Brings the copy `name` in `place` into the library that is open. It adds what is missing, mends what is damaged and joins the rest,
+ * as an import does. Nothing newer is replaced. Each PDF is read through before it counts. When the copy itself cannot be read, no note has changed.
+ */
+fun Backups.bringBack(store: Store, place: BackupPlace, name: String): BroughtBack {
+    require(copyName.matches(name)) { "That is not a backup of Folio" }
+    val beside = without(if (name + LEFT in place.list("")) place.read("", name + LEFT).bufferedReader().use { it.readLines() } else emptyList())
+    val there = place.list("blobs").keys; val before = store.newest(); val broken = store.unreadable().toSet()
+    var pdfs = 0; val left = linkedMapOf<String, String>()
+    val records = place.read("", name).buffered().use { input ->
+        store.importBackup(input, emptySet(), HashSet(), left) { hash ->
+            // One PDF that cannot be read from this place holds back only its own papers. What goes wrong here, such as a full disk, still stops all of it.
+            (hash in there && try { NotRead.on { place.read("blobs", hash) }.use { store.bringBlob(it, hash) } } catch (_: NotRead) { false }).also { if (it) pdfs++ }
+        }
+    }
+    for ((id, title) in beside.papers) if (store.headId(id) == null) left.putIfAbsent(id, title)
+    val now = store.newest(); val still = store.unreadable()
+    return BroughtBack(records, now.count { (id, head) -> before[id] != head || id in broken && id !in still }, pdfs, left, still.associateWith(store::called))
 }
 
 private fun deliver(place: BackupPlace, dir: String, file: File) {

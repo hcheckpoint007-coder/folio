@@ -19,6 +19,7 @@ enum PageMode: String { case text, pages, both }
     private(set) var besideEditor: EditorController?
     private(set) var besidePages: PagesController?
     private(set) var besideInk: InkController?
+    private(set) var besideBoard: BoardController?
     /// Recently open editors keep their undo history, selection and place.
     private var recent: [EditorController] = []
 
@@ -59,7 +60,7 @@ enum PageMode: String { case text, pages, both }
         return e
     }
     private func trim() {
-        while recent.count > 8, let i = recent.firstIndex(where: { $0 !== editor && $0 !== besideEditor }) { recent.remove(at: i).close() }
+        while recent.count > 8, let i = recent.firstIndex(where: { $0 !== editor && $0 !== besideEditor && $0 !== board?.editor && $0 !== besideBoard?.editor }) { recent.remove(at: i).close() }
     }
 
     func show(_ s: NoteSession, at target: Destination? = nil, mode wanted: PageMode? = nil) {
@@ -83,20 +84,21 @@ enum PageMode: String { case text, pages, both }
         let destination = mode == .text ? nil : (pages?.page ?? ink?.page).map { Destination(id: s.id, title: "", kind: s.document.kind, page: $0, excerpt: nil, stroke: nil) }
         show(s, at: next == .text ? nil : destination, mode: next)
     }
-    func showBeside(_ s: NoteSession, at target: Destination?) {
+    /// [writing] asks for its text, whatever it was last shown as, because something is about to be put into it.
+    func showBeside(_ s: NoteSession, at target: Destination?, writing: Bool = false) {
         closeBeside()
         guard s !== session else { if hasPages(s) { setMode(.both); if let target { show(s, at: target) } }; return }
         if mode == .both { setMode(session.map { $0.document.kind == .note || $0.document.kind == .draft } ?? true ? .text : .pages) }
         beside = s
-        if target?.page != nil || preferredMode(s) != .text {
-            if s.document.kind == .pdf { besidePages = PagesController(s, workspace: workspace, target: target) } else { besideInk = InkController(s, workspace: workspace, stroke: target?.stroke) }
+        if !writing, target?.page != nil || preferredMode(s) != .text {
+            if s.document.isBoard { besideBoard = BoardController(s, editor: text(s), workspace: workspace) } else if s.document.kind == .pdf { besidePages = PagesController(s, workspace: workspace, target: target) } else { besideInk = InkController(s, workspace: workspace, stroke: target?.stroke) }
         } else { besideEditor = text(s) }
         layout()
     }
     @objc func closeBeside() {
         guard beside != nil else { return }
-        besidePages?.close(); besideInk?.close()
-        beside = nil; besidePages = nil; besideInk = nil; besideEditor = nil
+        besidePages?.close(); besideInk?.close(); besideBoard?.close()
+        beside = nil; besidePages = nil; besideInk = nil; besideBoard = nil; besideEditor = nil
         layout(); workspace.besideClosed()
     }
     func showNothing(_ count: Int) {
@@ -132,7 +134,7 @@ enum PageMode: String { case text, pages, both }
         if let ink { add(ink) }
         if let board { add(board) }
         if let editor { add(editor) }
-        if let beside, let c = besidePages ?? besideInk ?? besideEditor { add(c, header: beside) }
+        if let beside, let c = besidePages ?? besideInk ?? besideBoard ?? besideEditor { add(c, header: beside) }
         let count = split.arrangedSubviews.count
         split.isHidden = count == 0; empty.isHidden = count > 0
         // Two pages side by side need room for both: the side columns step aside before either is squeezed.

@@ -32,7 +32,12 @@ internal class LabTest {
         run.until("the page") { all(window.decorView).any { it.tag == "lab.Page" } && shelf != null && !Motion.moving }; run.key("Page"); run.on { if (collapsed) minimize(false); setDock("bottom") }; run.until("rest") { !Motion.moving }
         run.on { Motion.byHand = true; setDock("left") }; val a = run.on { (shelf as Palette).pen }; SystemClock.sleep(300); assertEquals("Nothing moves by itself", a, run.on { (shelf as Palette).pen })
         run.on { Motion.advance(1 / 60.0); Motion.advance(1 / 60.0) }; val b = run.on { (shelf as Palette).pen }; assertNotEquals("One frame after the other", a, b)
-        run.on { pace(.1) }; SystemClock.sleep(200); val tenth = run.on { Motion.moving }; assertTrue("At a tenth of the speed it is still on its way: " + run.on { val s = shelf as Palette; "settled=${s.settled} drawn=${s.drawn} pen=${s.pen} began=$a then=$b speed=${Motion.speed} byHand=${Motion.byHand} still=${Motion.still}" }, tenth); run.on { pace(1.0) }; run.until("rest") { !Motion.moving }; run.on { setDock("bottom") }; run.until("rest") { !Motion.moving }
+        // Read by the app's own thread 200 ms on. Asked from outside, the question first waits for an idle moment, which on a busy device can come only when
+        // the movement is over; how long that took is kept in the message.
+        var tenth: Boolean? = null; var readAt = 0L; val read = java.util.concurrent.CountDownLatch(1); val began = SystemClock.uptimeMillis()
+        run.on { pace(.1); window.decorView.postDelayed({ tenth = Motion.moving; readAt = SystemClock.uptimeMillis() - began; read.countDown() }, 200) }
+        assertTrue("read", read.await(10, java.util.concurrent.TimeUnit.SECONDS)); val outside = run.on { Motion.moving }; val askedAt = SystemClock.uptimeMillis() - began
+        android.util.Log.i("FolioLab", "inside moving=$tenth at $readAt ms; outside moving=$outside at $askedAt ms"); assertTrue("At a tenth of the speed it is still on its way ($readAt ms, asked from outside $outside at $askedAt ms): " + run.on { val s = shelf as Palette; "settled=${s.settled} drawn=${s.drawn} pen=${s.pen} began=$a then=$b speed=${Motion.speed} byHand=${Motion.byHand} still=${Motion.still}" }, tenth == true); run.on { pace(1.0) }; run.until("rest") { !Motion.moving }; run.on { setDock("bottom") }; run.until("rest") { !Motion.moving }
     }
     /** Thrown against the edge it comes to rest 82 from it, and it is a circle all the way. */
     @Test fun theInspectionLensIsACircleOnEveryFrame() = ActivityScenario.launch(LabActivity::class.java).use { run ->

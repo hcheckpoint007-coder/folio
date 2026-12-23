@@ -16,6 +16,7 @@ import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Scanned pages read by the real recognizer inside the app, on generated pictures. No network, never a person's library. */
 class ScannedPagesTest {
@@ -102,6 +103,45 @@ class ScannedPagesTest {
             a.scans.forget()
         }
         await(run, "everything forgotten") { it.scans.readings.count() == 0 && !it.scans.enabled }
+    }
+
+    /** Stands in for the recognizer and says when it is closed. */
+    private class Reader : (File, Int) -> PageWords, AutoCloseable {
+        val read = AtomicInteger(); val closed = AtomicInteger(); val early = AtomicInteger()
+        @Volatile private var busy = false
+        override fun invoke(file: File, page: Int): PageWords { busy = true; read.incrementAndGet(); busy = false; return PageWords(emptyList()) }
+        override fun close() { if (busy) early.incrementAndGet(); closed.incrementAndGet() }
+    }
+
+    @Test fun theRecognizerIsClosedAfterEachRunAndNotBetweenPages() = withEditor { run ->
+        val reader = Reader(); lateinit var scans: ScanReader
+        fun paper(a: DeskFixtureActivity, id: String, pages: Int) {
+            val hash = a.store.putBlob(scan(*Array(pages) { emptyList<(Canvas) -> Unit>() }))
+            a.store.save(Doc(id = id, title = id, kind = Kind.PDF, pdfHash = hash, pages = pages, pageText = List(pages) { "" }))
+        }
+        run.onActivity { a ->
+            paper(a, "first", 3)
+            // Settings of its own, so that the reader of the app stays off and leaves these pages alone.
+            val own = a.getSharedPreferences("scan-${uid()}", android.content.Context.MODE_PRIVATE)
+            scans = ScanReader(a.applicationContext, a.store, ScanReader.readings(a, a.store.root.name), own, reader)
+            scans.turn(true)
+        }
+        await(run, "the first run") { reader.closed.get() == 1 }
+        assertEquals("Three pages, one recognizer", 3, reader.read.get())
+        run.onActivity { a -> paper(a, "second", 2); scans.start() }
+        await(run, "the second run") { reader.closed.get() == 2 }
+        assertEquals(5, reader.read.get()); assertEquals("Closed while it read", 0, reader.early.get())
+    }
+
+    @Test fun aReaderThatWasClosedReadsAgain() {
+        val file = File(context.cacheDir, "scan-${uid()}.pdf"); var made = 0
+        val reader = PageReader { made++; ScannedPage.client(context) }
+        try {
+            scan(listOf(words(sentence, 100f, 200f))).use { i -> file.outputStream().use { i.copyTo(it) } }
+            repeat(2) { assertEquals(sentence, reader(file, 0).lines.single().first) }
+            assertEquals(1, made); reader.close()
+            assertEquals(sentence, reader(file, 0).lines.single().first); assertEquals(2, made)
+        } finally { reader.close(); file.delete() }
     }
 
     @Test fun aPageThatCannotBeReadIsNotRememberedAsEmptyAndDoesNotHoldUpTheRest() = withEditor { run ->

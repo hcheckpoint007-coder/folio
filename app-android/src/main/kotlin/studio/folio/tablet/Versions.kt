@@ -49,20 +49,20 @@ internal fun MainActivity.paperVersions() {
 private fun MainActivity.moveCitations(from: Doc, to: Doc, passages: List<folio.Excerpt>, status: android.widget.TextView) {
     work({
         var moved = 0; val left = ArrayList<String>()
-        for (e in passages) {
+        for (passage in passages) {
             val all = store.list()
             val target = store.get(to.id) ?: break
-            when (val r = reattach(e, from, target, all)) {
-                is Reattachment.Unresolved -> left += "p. ${e.label}: ${r.reason}"
+            when (val r = reattach(passage, from, target, all)) {
+                is Reattachment.Unresolved -> left += "p. ${passage.label}: ${r.reason}"
                 is Reattachment.Moved -> {
-                    store.save(r.target, target)
-                    for (d in r.drafts) store.get(d.id)?.let { base -> store.save(d, base) }
-                    moved++
+                    // The passage and every draft that cites it move together, or none of them does.
+                    try { store.save(listOf(r.target to target) + r.drafts.mapNotNull { d -> store.get(d.id)?.let { d to it } }); moved++ }
+                    catch (e: Exception) { left += "p. ${passage.label}: it could not be saved, so it stays where it was." }
                 }
             }
         }
         (if (moved > 0) "Moved $moved to “${to.title}”. " else "") + left.joinToString(" ")
-    }, failure = { notice("Could not move the citations. Nothing was changed.") }) { done -> status.text = done; refresh() }
+    }, failure = { notice("Could not finish. Look at the paper’s citations to see which were moved.") }) { done -> status.text = done; refresh() }
 }
 
 private fun MainActivity.linkVersionTo(paper: Doc) {

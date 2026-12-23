@@ -67,8 +67,10 @@ internal class Print(val height: Float, private val wide: Int, private val tall:
 }
 private fun MainActivity.printOf(d: Doc, page: Int): Print = store.blob(requireNotNull(d.pdfHash)).openPaper().use { pdf -> pdf.openPage(page).use { p ->
     val wide = 640; val tall = (wide.toFloat() * p.height / p.width.coerceAtLeast(1)).toInt().coerceIn(1, 8000); val picture = androidx.core.graphics.createBitmap(wide, tall).apply { eraseColor(-1) }
-    p.render(picture, null, android.graphics.Matrix().apply { setScale(wide.toFloat() / p.width, wide.toFloat() / p.width) }, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-    val px = IntArray(wide * tall); picture.getPixels(px, 0, wide, 0, 0, wide, tall); picture.recycle()
+    val px = try {
+        p.render(picture, null, android.graphics.Matrix().apply { setScale(wide.toFloat() / p.width, wide.toFloat() / p.width) }, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+        IntArray(wide * tall).also { picture.getPixels(it, 0, wide, 0, 0, wide, tall) }
+    } finally { picture.recycle() }
     // The paper is whatever colour most of the page has.
     val paper = px.asSequence().filterIndexed { i, _ -> i % 7 == 0 }.groupingBy { it and 0xf0f0f0 }.eachCount().maxBy { it.value }.key
     fun far(c: Int, shift: Int) = kotlin.math.abs((c shr shift and 255) - (paper shr shift and 255) - 8) > 36

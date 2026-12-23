@@ -67,7 +67,8 @@ final class TitleField: NSTextField {
         NotificationCenter.default.addObserver(self, selector: #selector(documentChanged), name: .documentChanged, object: session)
         typeChanged()
         text.noteTitle = session.title
-        text.load(session.document.text)
+        // What was typed and could not be saved is only in the session. It is shown again, never the older saved text.
+        text.load(session.liveText)
         session.attach(self); session.users += 1
         refresh()
     }
@@ -159,9 +160,9 @@ final class TitleField: NSTextField {
     func focusTitle() { view.window?.makeFirstResponder(titleField); titleField.currentEditor()?.selectAll(nil) }
     func focusText() { view.window?.makeFirstResponder(text) }
     func reveal(_ offset: Int, length: Int = 0) {
-        let r = NSRange(location: min(offset, (text.string as NSString).length), length: length)
+        let all = (text.string as NSString).length, at = max(0, min(offset, all)), r = NSRange(location: at, length: max(0, min(length, all - at)))
         text.setSelectedRange(r); text.scrollRangeToVisible(r); focusText()
-        if length > 0 { text.showFindIndicator(for: r) }
+        if r.length > 0 { text.showFindIndicator(for: r) }
     }
     var selection: String { (text.string as NSString).substring(with: text.selectedRange()) }
 

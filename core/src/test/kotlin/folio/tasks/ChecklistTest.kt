@@ -32,4 +32,23 @@ class ChecklistTest {
         val (kept, added) = Checklist.diff(first, Checklist.from("[ ] Attach the budget. [ ] Print the agenda."))
         assertEquals(first, kept); assertEquals(listOf("Print the agenda"), added.map { it.action })
     }
+
+    @Test fun headingsAndWorkedOutSumsAreNotTasks() {
+        assertEquals(listOf("Print 15 copies at ₹8 each"), Checklist.from("# Printing\nPrint 15 copies at ₹8 each\nTotal for copies: 15 × ₹8 = ₹120").map { it.action })
+    }
+
+    @Test fun ordinarySentencesHaveNoOwnerNoDueDayAndNoUpdate() {
+        for (t in listOf("Introduction to algebra", "Welcome to the course", "There will be rain on Friday.", "It should work by Monday.", "The author uses wood instead of steel.")) {
+            val r = Checklist.from(t).single(); assertNull(r.owner, t); assertNull(r.due, t); assertNull(r.change, t); assertEquals(Status.UNRESOLVED, r.status, t) }
+        assertNull(Checklist.from("Buy wood\nThe author uses wood instead of steel.").first().change, "a comparison updates no row")
+        // “We” is nobody by name, and the day still stands.
+        val we = Checklist.from("We will meet on Friday.").single(); assertNull(we.owner); assertEquals("Friday", we.due)
+    }
+
+    @Test fun aNamedPersonAndARealUpdateStillCount() {
+        val rows = Checklist.from("Mira will send the draft Friday.\nMira will send it Monday instead of Friday.\nDev must book the room.")
+        assertEquals(listOf("Mira", "Dev"), rows.map { it.owner }); assertEquals("Monday", rows[0].due); assertEquals("due Friday → Monday", rows[0].change)
+        assertEquals("updated", Checklist.from("Buy the red paint\nBuy the blue paint instead.").single().change)
+        assertEquals("an update with nothing earlier to update", Checklist.from("Update: the hall is closed").single().change)
+    }
 }

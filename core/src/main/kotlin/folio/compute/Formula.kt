@@ -19,8 +19,9 @@ sealed class Term {
     private fun say(around: Int): String = when (this) {
         is Value -> amount.write().let { if (around > 2 && (' ' in it || it.startsWith("−"))) "($it)" else it }
         is Name -> name
-        is Minus -> "−" + of.say(3)
-        is Power -> of.say(3) + "^$n"
+        is Minus -> ("−" + of.say(3)).let { if (around > 2) "($it)" else it }
+        // −2^2 is −4 and (−2)^2 is 4; (2^3)^2 is not 2^(3^2).
+        is Power -> (of.say(4) + "^$n").let { if (around > 3) "($it)" else it }
         is Two -> {
             val sum = sign == '+' || sign == '−'
             // a ÷ b × c and a ÷ b ÷ c are read in two ways by people, so both get their brackets.
@@ -116,7 +117,7 @@ class Formula(val name: String, val term: Term, val text: String, /** The words 
                 while (true) { val s = sign(); if (s != '×' && s != '÷' && s != '/' && s != '·') break; 
                     val n = p[i - 1] as? Piece.Num; i++; val at = p.getOrNull(i); val r = minus()
                     // People write 1/2 kg for half a kilogram, and 6/2 kg for either.
-                    if (n != null && at is Piece.Num && (s == '/' || s == '÷') && r is Term.Value && r.amount.shown.isNotEmpty()) { val u = r.amount.unit; throw Refused("“${n.s}/${at.s} $u” can be ${n.s}/${at.s} of a $u, or ${n.s} divided by ${at.s} $u. Write it as a decimal, or as ${n.s} ÷ (${at.s} $u).") }
+                    if (n != null && at is Piece.Num && (s == '/' || s == '÷') && r is Term.Value && (r.amount.shown.isNotEmpty() || r.amount.percent)) { val u = if (r.amount.percent) "%" else r.amount.unit; throw Refused("“${n.s}/${at.s} $u” can be ${n.s}/${at.s} of a $u, or ${n.s} divided by ${at.s} $u. Write it as a decimal, or as ${n.s} ÷ (${at.s} $u).") }
                     t = Term.Two(if (s == '×' || s == '·') '×' else '÷', t, r) }
                 return t
             }
@@ -173,7 +174,7 @@ class Formula(val name: String, val term: Term, val text: String, /** The words 
                     if (named(w)) twice(w, v.toPlainString()); used += w
                     val m = Units.of(w)
                     if (m != null) { i++; shown += m to (raised() ?: 1) }
-                    else { val from = i; while (word() != null && !word().equals("per", true) && Units.of(word()!!) == null) i++; shown += Units.own(p.subList(from, i).joinToString(" ", transform = ::say)) to 1 }
+                    else { val from = i; while (word() != null && !word().equals("per", true) && Units.of(word()!!) == null) i++; shown += Units.own(p.subList(from, i).joinToString(" ", transform = ::say)) to (raised() ?: 1) }
                 }
                 while (true) {
                     val per = word().equals("per", true); val w = word(i + 1)
@@ -211,7 +212,7 @@ class Formula(val name: String, val term: Term, val text: String, /** The words 
 // Capitals are all the built-in reader knows, so KG after a number is offered as kg, and MW as both mW and MW.
             val unit = Regex("""(?<=\d ?)(\p{Lu}{2,3})(?![\p{L}\d])""").find(t)
             val cased = unit?.let { u -> Units.meant(u.value).map { t.replaceRange(u.range, it) } }.orEmpty() + (Regex("""(?<=\d ?)(\p{L}{2,3})(?![\p{L}\d])""").find(t)?.let { u -> (runCatching { Units.of(u.value) ?: Units.own(u.value) }.exceptionOrNull()?.message)?.let { Regex("Did you mean (\\S+)\\?").find(it) }?.let { m -> t.replaceRange(u.range, m.groupValues[1]) } })
-            val half = Regex("""(\d+)\s?/\s?(\d+)(?=\s\p{L})""").find(t)?.let { m -> Exact.of(m.groupValues[1]).let { a -> runCatching { (a / Exact.of(m.groupValues[2])).whole() }.getOrNull() }?.let { t.replaceRange(m.range, it.toPlainString()) } }
+            val half = Regex("""(?<![\d.,])(\d+)\s?/\s?(\d+)(?=\s\p{L})""").find(t)?.let { m -> Exact.of(m.groupValues[1]).let { a -> runCatching { (a / Exact.of(m.groupValues[2])).whole() }.getOrNull() }?.let { t.replaceRange(m.range, it.toPlainString()) } }
             val all = (cased + half + t).filterNotNull().distinct()
             // “12 USD / box”: a price for each box, or 12 USD shared over a number of boxes.
             return all.flatMap { s -> val m = Regex("""(\d[\d.,]*\s?(?:[A-Z]{3}|\p{L}+)|[$€£¥₹]\s?\d[\d.,]*)\s?/\s?(\p{L}{2,})""").find(s)

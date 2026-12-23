@@ -12,6 +12,7 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.view.View
+import android.widget.EditText
 import folio.*
 import java.util.Locale
 
@@ -59,6 +60,25 @@ internal fun String.chunkedAtSpaces(size: Int): List<String> {
     return out
 }
 
+/**
+ * The words of a voice note in [box]. While it listens the field is Folio's to write in. After that it is the person's:
+ * what the recognizer still brings is taken only when nothing was corrected meanwhile.
+ */
+internal class Heard(private val box: EditText) {
+    private var listening = false
+    private var written = ""
+    private var shown = ""
+    private val corrected get() = !listening && box.text.toString() != shown
+    fun start() { written = box.text.toString().trim(); shown = box.text.toString(); listening = true; box.isEnabled = false }
+    fun stop() { listening = false; box.isEnabled = true }
+    fun partly(words: String) { if (words.isNotEmpty() && !corrected) show(joined(words)) }
+    fun fully(words: String) { if (words.isNotEmpty() && !corrected) { written = joined(words.replaceFirstChar(Char::uppercase) + "."); show(written) } }
+    private fun joined(words: String) = listOf(written, words).filter(String::isNotBlank).joinToString(" ")
+    private fun show(words: String) { box.setText(words); box.setSelection(box.text.length); shown = words }
+}
+
+internal const val MICROPHONE = 71
+
 /** Speech becomes a draft. Only a recognizer that works on the tablet itself is used, so the sound never leaves it. */
 @SuppressLint("SetTextI18n")
 internal fun MainActivity.voiceNote() {
@@ -67,36 +87,36 @@ internal fun MainActivity.voiceNote() {
         return
     }
     if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-        dialog("Use the microphone?", label("Folio listens only while the voice note is open and you have pressed Start. The tablet turns the sound into text by itself; no recording is kept."), "Continue") { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 71) }
+        dialog("Use the microphone?", label("Folio listens only while the voice note is open and you have pressed Start. The tablet turns the sound into text by itself; no recording is kept."), "Continue") { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MICROPHONE) }
         return
     }
-    val source = doc; val box = column(); var on = false; var written = ""
+    val source = doc; val box = column(); var on = false
     val state = label("Press Start and speak.", 14, colors.soft).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
-    val text = field("What you say appears here", "", true)
+    val text = field("What you say appears here", "", true); val heard = Heard(text)
     val start = primary("Start") {}
     for (v in listOf(state, text, start)) box.mount(v, FILL)
     val ear = SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
     val ask = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-    fun listen() = runCatching { ear.startListening(ask) }.onFailure { on = false; start.text = "Start"; state.text = "The microphone could not be used." }
+    fun listen() = runCatching { ear.startListening(ask) }.onFailure { on = false; heard.stop(); start.text = "Start"; state.text = "The microphone could not be used." }
     ear.setRecognitionListener(object : RecognitionListener {
         private fun words(b: Bundle?) = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-        override fun onPartialResults(b: Bundle?) { words(b).takeIf { it.isNotEmpty() }?.let { text.setText(listOf(written, it).filter(String::isNotBlank).joinToString(" ")); text.setSelection(text.text.length) } }
+        override fun onPartialResults(b: Bundle?) { heard.partly(words(b)) }
         override fun onResults(b: Bundle?) {
-            words(b).takeIf { it.isNotEmpty() }?.let { written = listOf(written, it.replaceFirstChar(Char::uppercase) + ".").filter(String::isNotBlank).joinToString(" "); text.setText(written); text.setSelection(written.length) }
+            heard.fully(words(b))
             if (on) listen()
         }
         override fun onError(error: Int) {
             // Silence ends one stretch of listening, not the note.
             if (on && error in listOf(SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) { listen(); return }
-            on = false; start.text = "Start"
+            on = false; heard.stop(); start.text = "Start"
             state.text = if (Build.VERSION.SDK_INT >= 31 && error in listOf(SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE, SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED)) "The offline speech language is not installed on this tablet." else "Listening stopped. Press Start to go on."
         }
-        override fun onReadyForSpeech(p: Bundle?) { state.text = "Listening… The sound stays on this tablet." }
+        override fun onReadyForSpeech(p: Bundle?) { state.text = "Listening… The sound stays on this tablet. Press Stop to correct the words." }
         override fun onBeginningOfSpeech() {} ; override fun onRmsChanged(v: Float) {} ; override fun onBufferReceived(b: ByteArray?) {} ; override fun onEndOfSpeech() {} ; override fun onEvent(t: Int, p: Bundle?) {}
     })
     start.setOnClickListener {
         on = !on; start.text = if (on) "Stop" else "Start"
-        if (on) { written = text.text.toString().trim(); listen() } else { ear.stopListening(); state.text = "Stopped. You can correct the text before saving." }
+        if (on) { heard.start(); listen() } else { heard.stop(); ear.stopListening(); state.text = "Stopped. You can correct the text before saving." }
     }
     fun keep(then: (Doc) -> Unit) {
         val said = text.text.toString().trim(); if (said.isEmpty()) return notice("There is nothing to save yet.")

@@ -185,7 +185,7 @@ internal class PenCheckActivity : MainActivity() {
         ui.postDelayed({
             PixelCopy.request(window, bitmap, { result ->
                 overlay?.visibility = View.VISIBLE
-                if (result != PixelCopy.SUCCESS) { screenResult = "The screen could not be read. Nothing is wrong with the ink."; update(); return@request }
+                if (result != PixelCopy.SUCCESS) { bitmap.recycle(); screenResult = "The screen could not be read. Nothing is wrong with the ink."; update(); return@request }
                 val paper = bitmap.getPixel(bitmap.width / 2, (bitmap.height * .02f).toInt().coerceAtLeast(1))
                 val size = dp(48)
                 var seen = 0

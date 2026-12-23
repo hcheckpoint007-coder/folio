@@ -162,6 +162,9 @@ internal class Answering(profile: File, private val library: Library) {
         val d = Doc(title = a.title.ifBlank { "Answer" }, kind = Kind.DRAFT, project = from.project, localOnly = private, tags = listOf(a.tag(ids)) + if (model) listOf("generated") else emptyList(), text = "# ${a.title}\n\n$md\n")
         val saved = library.save(d, null); shelf.save(a.keptIn(ids, d.id)); return saved
     }
+    /** What was sent for answers, as the lines of usage.tsv: when, which service, which model, tokens in and out. One opened again was not sent. */
+    fun used(): List<String> = runCatching { purse.entries() }.getOrDefault(emptyList()).filter { !it.again && it.model.isNotEmpty() && it.state != Spent.State.FREED && it.state != Spent.State.RESERVED }
+        .map { "${it.at}\t${it.route}\t${it.model}\t${it.input ?: "?"}\t${it.output ?: "?"}" }
     fun limits(p: JsonObject): JsonObject {
         p.s("reach")?.let { reach = Reach.valueOf(it) }; if (p.s("one") != null) purse.setLimits(Purse.nano(p.must("one").toDouble()), Purse.nano(p.must("month").toDouble())); p.s("allow")?.let { purse.allow(owner(Provider.valueOf(it)), p.s("yes") == "true") }
         when (p.s("clear")) { "answers" -> shelf.clear(); "record" -> purse.clear() }
@@ -169,13 +172,14 @@ internal class Answering(profile: File, private val library: Library) {
         return buildJsonObject { put("reach", reach.name); putJsonArray("reaches") { for (r in Reach.entries) addJsonObject { put("id", r.name); put("title", r.title); put("says", r.says.replace("this device", "this Mac")) } }
             runCatching { purse.limits() }.getOrNull()?.let { (o, m) -> put("one", o / 1e9); put("month", m / 1e9); put("monthText", Purse.dollars(m)) }; if (spent != null) put("spent", Purse.dollars(spent)); put("answers", shelf.count)
             putJsonArray("record") { for (e in runCatching { purse.entries() }.getOrDefault(emptyList()).asReversed().take(60)) addJsonObject { put("id", e.id); put("at", e.at); put("route", e.route); put("model", e.model)
-                put("cost", when { e.again -> "Opened again, nothing sent"; e.plan -> "Your plan"; e.state == Spent.State.UNKNOWN -> "Not known, up to ${Purse.dollars(e.reserved)}"; e.state == Spent.State.FAILED -> "Refused, nothing charged"; e.state == Spent.State.FREED -> "Not sent"; e.state == Spent.State.RESERVED -> "On its way"; e.actual != null -> Purse.dollars(e.actual!!); e.reserved == 0L -> "Free"; else -> "Up to ${Purse.dollars(e.reserved)}" })
+                put("cost", e.cost)
                 e.input?.let { put("input", it) }; e.output?.let { put("output", it) }; e.ms?.let { put("ms", it) } } } }
     }
 
     // ---- For drawing
 
     private fun view(a: Answer, live: Boolean = false, again: Boolean = false) = buildJsonObject {
+        put("unsourced", a.unsourced())
         val changed = if (live) emptySet() else a.changed { library.head(it) }; val ground = Check.ground(a)
         put("id", a.id); put("question", a.question); put("title", a.title); put("depth", a.depth.name); put("route", a.route); put("made", a.made); put("whole", a.finish == Finish.WHOLE); put("grounded", a.grounded); put("local", a.route == "On this device"); put("again", again); put("removed", a.sections.count { it.removed })
         putJsonArray("left") { if (!live && a.route == "On this device") runCatching { left.all(library.doc(a.doc).project) }.getOrDefault(emptyList()).forEach { addJsonObject { put("key", it.key); put("place", it.place); put("words", it.words) } } }
@@ -192,7 +196,7 @@ internal class Answering(profile: File, private val library: Library) {
     private fun JsonArrayBuilder.remark(r: Remark) = addJsonObject { put("kind", r.kind.name); put("text", r.text) }
     /** Words are cut into runs and formulas into their tree here, so that the app only has to draw. */
     private fun draw(b: Block): JsonObject = buildJsonObject {
-        put("part", b.part.name); put("text", b.text); put("level", b.level); put("plain", Writer.plain(b)); put("more", b.more)
+        put("part", b.part.name); put("text", b.text); put("level", b.level); put("plain", Writer.plain(b)); put("more", b.more); if (b.part == Part.CAUTION) put("label", Writer.doubt(b))
         if (b.part == Part.EQUATION) put("math", tree(Tex.read(b.text))) else if (b.part != Part.CODE && b.text.isNotEmpty()) put("runs", runs(b.text))
         if (b.items.isNotEmpty() && b.part == Part.LIST) putJsonArray("items") { b.items.forEach { i -> addJsonObject { put("depth", i.depth); put("runs", runs(i.text)) } } }
         if (b.part == Part.TABLE) putJsonArray("rows") { b.rows.forEach { r -> addJsonArray { r.forEach { add(runs(it)) } } } }

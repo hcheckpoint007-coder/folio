@@ -162,16 +162,28 @@ class RelaySync(private val store: Store, private val relay: Relay, private val 
         if (store.peerState(other) == null) store.registerPeer(other)
     }
 
+    // This device's own note that the upload finished is believed, not the listing: a drive
+    // that shows a file cut short must not leave the other device waiting on it for ever.
+    private fun uploaded(hash: String, listing: Set<String>): Boolean =
+        keys.name("pdf", hash).let { it in listing && File(work, "pdf-$it").isFile }
+
+    /** The changes whose PDF is neither here nor on the relay, and those made from them, which the other device could not take without them. */
+    private fun heldBack(entries: List<kotlin.Pair<String, String?>>, listing: Set<String>): Set<String> {
+        val gone = entries.mapNotNullTo(HashSet()) { it.second }.filterTo(HashSet()) { !store.blob(it).isFile && !uploaded(it, listing) }
+        if (gone.isEmpty()) return emptySet()
+        val held = HashSet<String>()
+        // Oldest first, so what a change was made from has been looked at before it.
+        for ((id, pdf) in entries) if (pdf in gone || store.parentsOf(id).any { it in held }) held.add(id)
+        return held
+    }
+
     private fun upload(n: Long, entries: List<kotlin.Pair<String, String?>>, epoch: Long, listing: Set<String>) {
         val pdfs = entries.mapNotNull { it.second }.distinct()
         for (hash in pdfs) {
+            if (uploaded(hash, listing)) continue
             val name = keys.name("pdf", hash)
-            // This device's own note that the upload finished is believed, not the listing: a drive
-            // that shows a file cut short must not leave the other device waiting on it for ever.
-            val done = File(work, "pdf-$name")
-            if (name in listing && done.isFile) continue
             relay.write(name) { out -> store.blob(hash).inputStream().use { Sealed.write(keys, name, out, it) } }
-            done.writeText("")
+            File(work, "pdf-$name").writeText("")
         }
         val name = batch(me, n)
         val plain = temp()
@@ -179,7 +191,8 @@ class RelaySync(private val store: Store, private val relay: Relay, private val 
             DataOutputStream(plain.outputStream().buffered(64 * 1024)).use { out ->
                 out.writeInt(pdfs.size)
                 pdfs.forEach(out::writeBytes)
-                store.exportOwed(out, Owed(entries, epoch), pdfs.toHashSet())
+                // This way has nothing that keeps a change owed, so one that is held back stops it.
+                check(store.exportOwed(out, Owed(entries, epoch), pdfs.toHashSet()).isEmpty()) { "Revision checksum mismatch" }
             }
             relay.write(name) { out -> plain.inputStream().use { Sealed.write(keys, name, out, it) } }
         } finally { plain.delete() }
@@ -198,15 +211,29 @@ class RelaySync(private val store: Store, private val relay: Relay, private val 
         val direct = store.owed(other)
         if (pending.epoch != direct.epoch) throw IOException("Privacy changed during sync. Retry.")
         check(work.isDirectory || work.mkdirs())
+        // A paper whose PDF is missing holds back only itself. It stays owed until the file is back.
+        val held = heldBack(direct.entries, listing)
         // A batch the other device has not read and the relay no longer lists goes up again under its
         // own number, so the sequence the other device follows has no gap.
         for (n in number("relay.read") + 1..number("relay.out")) {
-            if (batch(me, n) in listing || !listed(n).isFile) continue
+            if (!listed(n).isFile) continue
             val ids = listed(n).readLines().filter { it.isNotBlank() }.toHashSet()
+            val without = ids.filter { it in held }
+            if (batch(me, n) in listing && without.isEmpty()) continue
+            // What can no longer go up in this batch goes in a later one. A listed batch is written again too: its PDF is
+            // gone, and it may build on what an earlier one has just lost. The record shrinks before the new batch goes up,
+            // so a receipt never confirms what was left out, even if the first version had been read. Taking the old one
+            // away first means that a stop half way is finished by the next push.
+            if (without.isNotEmpty()) {
+                relay.delete(batch(me, n))
+                store.owe(RELAY, without)
+                ids.removeAll(without.toSet())
+                listed(n).writeText(ids.joinToString("\n"))
+            }
             upload(n, direct.entries.filter { it.first in ids }, direct.epoch, listing)
         }
-        val entries = direct.entries.filter { it.first in pending.ids }
-        if (entries.isEmpty()) { store.confirm(RELAY, pending.ids, 0); return 0 }
+        val entries = direct.entries.filter { it.first in pending.ids && it.first !in held }
+        if (entries.isEmpty()) { store.confirm(RELAY, pending.ids - held, 0); return 0 }
         var n = number("relay.out") + 1
         // A whole batch whose record was lost stays as it is: the other device may have read it.
         // One cut short, which only a careless drive would list, is written again.
@@ -214,7 +241,7 @@ class RelaySync(private val store: Store, private val relay: Relay, private val 
         upload(n, entries, direct.epoch, listing)
         listed(n).writeText(entries.joinToString("\n") { it.first })
         store.setting("relay.out", n.toString())
-        store.confirm(RELAY, pending.ids, 0)
+        store.confirm(RELAY, pending.ids - held, 0)
         return entries.size
     }
 

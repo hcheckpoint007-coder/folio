@@ -10,6 +10,11 @@ enum ImagePaper {
     struct Refused: LocalizedError { let errorDescription: String? }
 
     /// Writes the picture in `data` as a one-page PDF. Nothing is left at `url` when it cannot.
+    /// A picture too large to take is refused by its size, before it is read into memory.
+    static func data(_ file: URL) throws -> Data {
+        guard (try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) <= maxBytes else { throw Refused(errorDescription: "The image is larger than 25 MB.") }
+        return try Data(contentsOf: file)
+    }
     static func write(_ data: Data, to url: URL) throws {
         guard data.count <= maxBytes else { throw Refused(errorDescription: "The image is larger than 25 MB.") }
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
@@ -44,7 +49,8 @@ enum ImagePaper {
 
 extension WorkspaceController {
     /// Makes papers of picture files and imports them like any PDF. The temporary files are gone afterwards.
-    func importPictures(_ files: [(name: String, data: Data)], into project: String) {
+    /// Each picture is read when its turn comes and let go before the next, however many are dropped at once.
+    func importPictures(_ files: [(name: String, read: @Sendable () throws -> Data)], into project: String) {
         perform { [self] in
             let folder = FileManager.default.temporaryDirectory.appending(path: "folio-images-\(UUID().uuidString)", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -55,8 +61,8 @@ extension WorkspaceController {
                 let url = folder.appending(path: "\(i)", directoryHint: .isDirectory).appending(path: String((clean.isEmpty ? "Image" : clean).prefix(120)) + ".pdf")
                 do {
                     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    let data = f.data
-                    try await Task.detached { try ImagePaper.write(data, to: url) }.value
+                    let read = f.read
+                    try await Task.detached { try autoreleasepool { try ImagePaper.write(try read(), to: url) } }.value
                     let r: Imported = try await library.call("import", ["path": .string(url.path), "project": .string(project)], timeout: 600)
                     last = r.id ?? last
                 } catch { failed.append("\(f.name): \((error as? HelperError)?.message ?? error.localizedDescription)") }
@@ -78,6 +84,6 @@ extension WorkspaceController {
         preview.widthAnchor.constraint(equalToConstant: 320).isActive = true; preview.heightAnchor.constraint(equalToConstant: 180).isActive = true
         let stack = NSStackView(views: [preview, title]); stack.orientation = .vertical; stack.spacing = 8; stack.frame = NSRect(x: 0, y: 0, width: 320, height: 214)
         alert.accessoryView = stack; alert.addButton(withTitle: "Save"); alert.addButton(withTitle: "Cancel"); alert.window.initialFirstResponder = title
-        alert.beginSheetModal(for: window) { [self] in if $0 == .alertFirstButtonReturn { importPictures([(title.stringValue, picture)], into: project) } }
+        alert.beginSheetModal(for: window) { [self] in if $0 == .alertFirstButtonReturn { importPictures([(title.stringValue, { picture })], into: project) } }
     }
 }

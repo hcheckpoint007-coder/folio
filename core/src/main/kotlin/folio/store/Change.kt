@@ -151,6 +151,8 @@ internal data class Change(
     }
 }
 
+/** The rules every saved note meets, for one that comes from a file. */
+fun Doc.wellFormed() = validate()
 internal fun Doc.validate() {
     require(idPattern.matches(id) && id != "." && id != "..") { "Invalid document ID" }
     require(pages in 1..100_000)

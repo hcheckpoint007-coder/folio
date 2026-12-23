@@ -39,6 +39,9 @@ internal class TreePlace(private val resolver: ContentResolver, private val tree
     }
     private fun find(dir: String, name: String) = at(dir, false)?.let { id -> children(id).firstOrNull { !it.directory && it.name == name } }
 
+    /** The folders right inside the one that was picked. */
+    fun folders(): List<String> = children(DocumentsContract.getTreeDocumentId(tree)).filter { it.directory }.map { it.name }
+
     override fun list(dir: String) = at(dir, false)?.let { id -> children(id).filter { !it.directory }.associate { it.name to it.size } }.orEmpty()
     override fun read(dir: String, name: String): InputStream =
         find(dir, name)?.let { resolver.openInputStream(uri(it.id)) } ?: throw IOException("$name is not there")

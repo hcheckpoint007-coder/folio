@@ -28,7 +28,7 @@ export ANDROID_HOME=/path/to/android-sdk
 ./gradlew :core:test :app-desktop:test
 ```
 
-The core library has 173 tests and the desktop module 52. Ten of them skip themselves unless you opt in, because they need a local AI server, a long benchmark or a connected test device. On Linux, the desktop tests that need a screen or the Mac's text recognition skip as well.
+Some tests skip themselves unless you opt in, because they need a local AI server, a long benchmark or a connected test device. On Linux, the desktop tests that need a screen or the Mac's text recognition skip as well.
 
 ## Android
 

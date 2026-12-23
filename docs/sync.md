@@ -40,8 +40,13 @@ When both sides changed the same note while apart:
 - Ink added on both sides is combined.
 - Anything else, such as both sides editing the same lines or one side removing ink the other moved, keeps both versions. The note shows a conflict, and you choose which to keep. Your choice is recorded as a new revision, so the history keeps both.
 
+## iPhone and iPad
+
+The iPhone and iPad app does not pair or sync. One note at a time is handed over as a file: **Export → One note · for iPad and iPhone** on the tablet or **File → Export → Note for iPad…** on the Mac, then **Bring in a note…** on the iPad; back with its Share button and an ordinary import. The file names the revision it was made from and the changes that were handed over before, so what comes back is merged from the last state both had, by the same rules as above. The same file brought in twice changes nothing. The iPad replaces its own copy only when it was not changed there, or when the file says its last change was received; otherwise it keeps both. Papers are not handed over.
+
 ## What is not done yet
 
+- Sync for iPhone and iPad.
 - Sync while Folio is in the background on Android.
 - Sync over the internet. There is code for an encrypted relay through a shared folder, but neither app uses it.
 

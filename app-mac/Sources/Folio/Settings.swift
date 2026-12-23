@@ -50,18 +50,45 @@ private struct AppearancePane: View {
     }.onChange(of: face) { Preferences.type.face = face }.onChange(of: size) { Preferences.type.size = size }.onChange(of: width) { Preferences.measure = width } }
 }
 
-private struct AssistantPane: View { let library: Library
+/// The models a service offers. Opening Settings or choosing another service asks no one: a list comes only when the person asks for it.
+@MainActor @Observable final class ModelLists {
+    typealias Found = [(id: String, name: String)]
+    private struct Models: Decodable { let models: [String] }
+    private(set) var found: Found?
+    private(set) var loading = false
+    private(set) var problem: String?
+    @ObservationIgnored private let ask: @MainActor (Provider) async throws -> Found
+    /// A list that arrives after another service was chosen is dropped.
+    @ObservationIgnored private var turn = 0
+    init(ask: @escaping @MainActor (Provider) async throws -> Found) { self.ask = ask }
+    func forget() { turn += 1; found = nil; loading = false; problem = nil }
+    func load(_ p: Provider) async {
+        turn += 1; let t = turn; loading = true; problem = nil
+        do { let list = try await ask(p); if t == turn { found = list; loading = false } }
+        catch { if t == turn { problem = error.localizedDescription; loading = false } }
+    }
+    static func fetch(_ p: Provider, _ library: Library) async throws -> Found {
+        if p == .plan { return try await PlanAccount.models(library) }
+        let m: Models = try await library.call(p == .ollama ? "models" : "routerModels", timeout: p == .ollama ? 8 : 25)
+        return m.models.map { (id: $0, name: $0 == "openrouter/free" ? "Free models, picked automatically" : $0) }
+    }
+}
+
+struct AssistantPane: View { let library: Library
+    private let has: (Provider) -> Bool
+    @State private var lists: ModelLists
+    /// Tests stand in for the keychain and for the services.
+    init(library: Library, has: @escaping (Provider) -> Bool = { KeyStore.has($0) }, ask: (@MainActor (Provider) async throws -> ModelLists.Found)? = nil) {
+        let real: @MainActor (Provider) async throws -> ModelLists.Found = { try await ModelLists.fetch($0, library) }
+        self.library = library; self.has = has; _lists = State(initialValue: ModelLists(ask: ask ?? real))
+    }
     @State private var provider = Provider.starting
     @State private var model = ""
     @State private var key = ""
     @State private var saved = false
     @State private var problem: String?
-    @State private var limit = Preferences.store.object(forKey: "answerLimit") as? Int ?? 1024
-    @State private var local: [String]?
     @State private var usage: [String] = []
     @State private var asksRemove = false
-    @State private var plan: [(id: String, name: String)] = []
-    private struct Models: Decodable { let models: [String] }
     private struct Usage: Decodable { let rows: [String] }
     @State private var strict = !OutsideAI.allowed
     @State private var neverSpend = Preferences.neverSpend
@@ -69,34 +96,49 @@ private struct AssistantPane: View { let library: Library
         Section {
             Toggle("Never contact AI services", isOn: Binding(get: { strict }, set: { on in Task { if on { await OutsideAI.set(false, library); strict = true } else { strict = !(await OutsideAI.ask(library)) } } }))
             Toggle("Never spend additional money", isOn: Binding(get: { neverSpend }, set: { neverSpend = $0; Preferences.neverSpend = $0 }))
-        } footer: { Text(strict ? "Folio makes no request to any AI service: no questions, no sign-in refreshes, no model lists. Looking in your own papers and a model on this Mac still work." : "Folio contacts the account you connect only when you press Send, Sign In or Check.").foregroundStyle(.secondary) }
+        } footer: { Text(strict ? "Folio makes no request to any AI service: no questions, no sign-in refreshes, no model lists. Looking in your own papers and a model on this Mac still work." : "Folio contacts the account you connect only when you press Send, Sign In, Sign Out or Load Models.").foregroundStyle(.secondary) }
         Section {
             Picker("Service", selection: $provider) { ForEach(Provider.allCases) { Text($0.name).tag($0) } }
             if provider.cloud {
-                if provider == .plan { if saved { LabeledContent("Account") { HStack { Text("Using ChatGPT plan").foregroundStyle(.secondary); Link("Manage usage", destination: PlanAccount.manage); Button("Sign Out\u{2026}") { asksRemove = true } } } } else { PlanButton(library: library) { saved = KeyStore.has(.plan); Task { await planModels() } } } }
+                if provider == .plan { if saved { LabeledContent("Account") { HStack { Text("Using ChatGPT plan").foregroundStyle(.secondary); Link("Manage usage", destination: PlanAccount.manage); Button("Sign Out\u{2026}") { asksRemove = true } } } } else { PlanButton(library: library) { saved = KeyStore.has(.plan); Task { await loadModels() } } } }
                 else if provider == .router { if saved { LabeledContent("Account") { HStack { Text("Connected").foregroundStyle(.secondary); Button("Disconnect\u{2026}") { asksRemove = true } } } } else { RouterButton(library: library) { saved = KeyStore.has(.router) } } }
                 else if saved { LabeledContent("API key") { HStack { Text("Saved in your keychain").foregroundStyle(.secondary); Button("Remove\u{2026}") { asksRemove = true } } } }
                 else { SecureField("API key", text: $key).onSubmit(save); HStack { if let page = provider.keyPage { Link("Get a key from \(provider.company)", destination: page) }; Spacer(); Button("Save Key", action: save).disabled(key.trimmingCharacters(in: .whitespaces).isEmpty) } }
-                if provider == .plan { if saved, !plan.isEmpty { Picker("Model", selection: $model) { ForEach(plan, id: \.id) { Text($0.name).tag($0.id) } } } }
-                else if provider == .router, let local, !local.isEmpty { Picker("Model", selection: $model) { ForEach(local.contains(model) ? local : [model] + local, id: \.self) { Text($0 == "openrouter/free" ? "Free models, picked automatically" : $0).tag($0) } } }
+                if provider == .plan { if saved { modelRows } }
+                else if provider == .router { modelRows }
                 else { TextField("Model", text: $model, prompt: Text("Model name")).onSubmit { provider.model = model } }
             } else if provider == .ollama {
-                if let local, !local.isEmpty { Picker("Model", selection: $model) { ForEach(local, id: \.self) { Text($0).tag($0) } } } else { Text(local == nil ? "Looking for Ollama\u{2026}" : "Ollama isn\u{2019}t running on this Mac, or has no models installed.").foregroundStyle(.secondary) }
+                modelRows
             }
             if let problem { Text(problem).foregroundStyle(.folioDanger) }
         } footer: { Text(provider == .plan ? "Only the selection you choose to ask about is sent, to OpenAI. It counts toward your ChatGPT plan\u{2019}s limits. Plus and Pro plans can be used this way." : provider == .router ? "Only the selection you choose to ask about is sent. It goes to OpenRouter, which passes it to the model\u{2019}s maker. OpenRouter is a separate account with its own billing, never a Claude or Gemini subscription. Free models have a daily limit; others are charged to your OpenRouter account." : provider.cloud ? "Only the selection you choose to ask about is sent. A saved key isn\u{2019}t checked until you send a question. \(provider.company) bills your key." : provider == .ollama ? "Questions stay on this Mac." : "Shows sample answers so you can try the flow. Nothing is sent.").font(.callout).foregroundStyle(.secondary) }
-        Section { Picker("Longest answer", selection: $limit) { Text("Short").tag(512); Text("Medium").tag(1024); Text("Long").tag(4096) }.onChange(of: limit) { Preferences.store.set(limit, forKey: "answerLimit") }
+        Section {
             LabeledContent("Usage on this Mac") { HStack { Text(summary).foregroundStyle(.secondary); if !usage.isEmpty { Button("Clear") { Task { let _: Nothing? = try? await library.call("usageClear"); usage = [] } } } } } }
     }
-    .task(id: provider) { Preferences.store.set(provider.rawValue, forKey: "provider"); model = provider.model; key = ""; problem = nil; saved = provider.cloud && KeyStore.has(provider)
-        if provider == .ollama { let m: Models? = try? await library.call("models", timeout: 8); local = m?.models ?? []; if !(local ?? []).contains(model) { model = local?.first ?? "" } }
-        if let u: Usage = try? await library.call("usage") { usage = u.rows }
-        if provider == .plan, saved, OutsideAI.allowed { await planModels() }
-        if provider == .router { local = nil; let m: Models? = try? await library.call("routerModels", timeout: 25); if provider == .router { local = m?.models } } }
+    .task(id: provider) { Preferences.store.set(provider.rawValue, forKey: "provider"); model = provider.model; key = ""; problem = nil; lists.forget(); saved = provider.cloud && has(provider)
+        if let u: Usage = try? await library.call("usage") { usage = u.rows } }
+    // Asking for a first answer can turn this on from elsewhere, and this window stays open behind it.
+    .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: DispatchQueue.main)) { _ in if strict == OutsideAI.allowed { strict = !OutsideAI.allowed }; if neverSpend != Preferences.neverSpend { neverSpend = Preferences.neverSpend } }
     .onChange(of: model) { if !model.isEmpty { provider.model = model.trimmingCharacters(in: .whitespaces) } }
-    .alert(provider == .plan ? "Sign out of ChatGPT in Folio?" : provider == .router ? "Disconnect the AI account?" : "Remove the \(provider.name) key?", isPresented: $asksRemove) { Button(provider == .plan ? "Sign Out" : "Remove", role: .destructive) { if provider == .plan { Task { await PlanAccount.signOut(library); saved = false; plan = []; model = "" } } else { KeyStore.remove(provider) }; saved = KeyStore.has(provider) }; Button("Cancel", role: .cancel) {} } message: { Text(provider == .plan ? "The sign-in is ended at OpenAI and deleted from this Mac\u{2019}s keychain. If Folio can\u{2019}t reach OpenAI, or isn\u{2019}t allowed to contact AI services, end it in ChatGPT under Settings." : provider == .router ? "The connection is deleted from this Mac\u{2019}s keychain. To end it at OpenRouter too, delete the key named Folio at openrouter.ai/settings/keys." : "It\u{2019}s deleted from this Mac\u{2019}s keychain. It stays valid until you revoke it with \(provider.company).") }
+    .alert(provider == .plan ? "Sign out of ChatGPT in Folio?" : provider == .router ? "Disconnect the AI account?" : "Remove the \(provider.name) key?", isPresented: $asksRemove) { Button(provider == .plan ? "Sign Out" : "Remove", role: .destructive) { if provider == .plan { Task { await PlanAccount.signOut(library); saved = false; lists.forget(); model = "" } } else { KeyStore.remove(provider) }; saved = KeyStore.has(provider) }; Button("Cancel", role: .cancel) {} } message: { Text(provider == .plan ? "The sign-in is ended at OpenAI and deleted from this Mac\u{2019}s keychain. If Folio can\u{2019}t reach OpenAI, or isn\u{2019}t allowed to contact AI services, end it in ChatGPT under Settings." : provider == .router ? "The connection is deleted from this Mac\u{2019}s keychain. To end it at OpenRouter too, delete the key named Folio at openrouter.ai/settings/keys." : "It\u{2019}s deleted from this Mac\u{2019}s keychain. It stays valid until you revoke it with \(provider.company).") }
     }
-    private func planModels() async { do { plan = try await PlanAccount.models(library); if provider == .plan { model = plan.contains { $0.id == Provider.plan.model } ? Provider.plan.model : plan.first?.id ?? "" }; problem = nil } catch { if provider == .plan { problem = error.localizedDescription } } }
+    /// The model chosen before stays usable without a list.
+    @ViewBuilder private var modelRows: some View {
+        if let found = lists.found, !found.isEmpty { Picker("Model", selection: $model) { ForEach(offered(found), id: \.id) { Text($0.name).tag($0.id) } } }
+        else if provider == .router { TextField("Model", text: $model, prompt: Text("Model name")).onSubmit { provider.model = model } }
+        else if !model.isEmpty { LabeledContent("Model") { Text(model).foregroundStyle(.secondary) } }
+        HStack { Button("Load Models") { Task { await loadModels() } }.disabled(lists.loading); if lists.loading { ProgressView().controlSize(.small) } }
+        if provider == .ollama { if lists.problem != nil || lists.found?.isEmpty == true { Text("Ollama isn\u{2019}t running on this Mac, or has no models installed.").foregroundStyle(.secondary) } }
+        else if let why = lists.problem { Text(why).foregroundStyle(.folioDanger) }
+    }
+    private func offered(_ found: ModelLists.Found) -> ModelLists.Found { model.isEmpty || found.contains(where: { $0.id == model }) ? found : [(id: model, name: model)] + found }
+    private func loadModels() async {
+        let p = provider
+        if p.cloud { let yes = await OutsideAI.ask(library); strict = !yes; guard yes else { return } }
+        await lists.load(p)
+        guard p == provider, p != .router, let found = lists.found, let first = found.first else { return }
+        if !found.contains(where: { $0.id == model }) { model = first.id }
+    }
     private var summary: String { let n = usage.reduce(into: (0, 0)) { t, r in let c = r.split(separator: "\t", omittingEmptySubsequences: false); if c.count >= 5 { t.0 += Int(c[3]) ?? 0; t.1 += Int(c[4]) ?? 0 } }; return usage.isEmpty ? "None" : "\(usage.count) answer\(usage.count == 1 ? "" : "s"), \(n.0.formatted()) tokens in, \(n.1.formatted()) out" }
     private func save() { let k = key.trimmingCharacters(in: .whitespacesAndNewlines); guard !k.isEmpty else { return }; do { try KeyStore.save(k, for: provider); key = ""; saved = true; problem = nil } catch { problem = error.localizedDescription; return }
         // A saved key is not permission to use it. Saying no keeps the key and contacts no one.
@@ -113,6 +155,7 @@ private struct TabletPane: View { let library: Library
     var body: some View { let s = library.sync
         Form {
             Section { LabeledContent("Status", value: s?.status ?? "Unavailable")
+                if let why = s?.problem { Label(why, systemImage: "exclamationmark.triangle").foregroundStyle(.folioDanger) }
                 if let i = s?.invitation { LabeledContent("Invitation") { HStack { Text(i).font(.caption.monospaced()).lineLimit(2).truncationMode(.middle).textSelection(.enabled); Button("Copy") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(i, forType: .string); for kind in ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"] { NSPasteboard.general.setString("", forType: NSPasteboard.PasteboardType(kind)) } } } }; if let f = s?.fingerprint { LabeledContent("Check on the tablet") { Text(f).font(.caption.monospaced()).lineLimit(2).textSelection(.enabled) } } }
                 if let a = s?.addresses, a.count > 1 { Picker("Network address", selection: $address) { ForEach(a, id: \.self) { Text($0).tag($0) } } }
                 HStack { Spacer(); if s?.paired ?? false { Button((s?.devices?.count ?? 1) > 1 ? "Disconnect All\u{2026}" : "Disconnect\u{2026}") { asks = true } }; Button("New Invitation") { run("invite", ["address": .string(address.isEmpty ? s?.addresses.first ?? "" : address)]) }.disabled(s?.addresses.isEmpty ?? true) }
@@ -200,7 +243,7 @@ enum SyncDiagnostics {
     }
 }
 
-private struct BackupList: Decodable { let folder: String; let last: Double; let due: Bool; let items: [Item]; var missing: [String]? = nil; var verified: String? = nil; var place: Place? = nil
+private struct BackupList: Decodable { let folder: String; let last: Double; let due: Bool; let items: [Item]; var missing: [String]? = nil; var damaged: [String]? = nil; var trouble: String? = nil; var verified: String? = nil; var place: Place? = nil
     struct Place: Decodable { let folder: String; let last: Double; let error: String }
     struct Item: Decodable, Hashable { let name: String; let time: Double; let size: Double }
 }
@@ -218,7 +261,7 @@ struct PlacePlan: Decodable {
         return s
     }
 }
-private struct Restored: Decodable { let records: Int; let folder: String }
+private struct Restored: Decodable { let records: Int; let folder: String; let left: [String]?; let damaged: [String]? }
 private struct DataPane: View { let library: Library
     @State private var note: String?
     @State private var busy = false
@@ -246,6 +289,10 @@ private struct DataPane: View { let library: Library
             LabeledContent("Location") { HStack { Text(backups?.folder ?? "\u{2014}").lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(backups?.folder ?? ""); Button("Show in Finder") { reveal() }.disabled(backups == nil) } }
             LabeledContent("Last backup", value: backups.map { SyncDiagnostics.when($0.last).replacingOccurrences(of: "Never", with: "None yet") } ?? "\u{2014}")
             LabeledContent("Back up") { Button("Back Up Now") { backUp() } }
+            if let trouble = backups?.trouble, !trouble.isEmpty { Label("The last daily backup could not be made. \(trouble)", systemImage: "exclamationmark.triangle").foregroundStyle(.secondary).font(.callout) }
+            if let damaged = backups?.damaged, !damaged.isEmpty {
+                Label("Partly damaged in this library, so the newest backup lacks some of it: \(damaged.joined(separator: ", ")). The last backup made before that is kept.", systemImage: "exclamationmark.triangle").foregroundStyle(.secondary).font(.callout)
+            }
             if let place = backups?.place {
                 LabeledContent("Also copied to") { HStack { Text(place.folder).lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(place.folder); Button("Stop Copying") { stopCopying() } } }
                 if place.error.isEmpty { Text("Last copied there: \(SyncDiagnostics.when(place.last)).").font(.caption).foregroundStyle(.secondary) }
@@ -325,7 +372,10 @@ private struct DataPane: View { let library: Library
             guard response == .OK, let url = panel.url else { return }
             busy = true
             Task { do { let r: Restored = try await library.call("restoreBackup", ["name": .string(name), "into": .string(url.path)], timeout: 900)
-                    note = "Restored into \u{201c}\(URL(fileURLWithPath: r.folder).lastPathComponent)\u{201d}. This library wasn\u{2019}t changed." }
+                    let left = r.left ?? []
+                    note = "Restored into \u{201c}\(URL(fileURLWithPath: r.folder).lastPathComponent)\u{201d}. This library wasn\u{2019}t changed."
+                        + (left.isEmpty ? "" : " \(left.count == 1 ? "One paper was" : "\(left.count) papers were") left out because the PDF is damaged or missing in this backup: \(left.joined(separator: "; ")).")
+                        + ((r.damaged ?? []).isEmpty ? "" : " Something was already damaged when this backup was made, in: \((r.damaged ?? []).joined(separator: "; ")). An earlier backup may have it whole.") }
                 catch { note = error.localizedDescription }; busy = false }
         }
     }

@@ -9,6 +9,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private fun framed(vararg records: ByteArray): ByteArray {
@@ -217,5 +218,15 @@ class ArchiveTest {
             assertFails { target.importArchive(framed(request).inputStream(), sync = true) }
             assertTrue(target.inventory().isEmpty())
         }
+    }
+
+    /** The next change of a paper cannot be taken without the one before it, so neither is sent, and every other note still arrives. */
+    @Test fun aPaperWithoutItsPdfHoldsBackAllItsChangesAndNothingElse() = profiles { root ->
+        Store(File(root, "a")).use { a -> Store(File(root, "b")).use { b ->
+            val hash = a.putBlob("%PDF-1.7 synthetic".byteInputStream()); a.save(Doc(id = "paper", title = "Paper", kind = Kind.PDF, pdfHash = hash)); assertTrue(a.blob(hash).delete())
+            val paper = a.get("paper")!!; a.save(paper.copy(kind = Kind.NOTE, pdfHash = null, text = "Now a note"), paper); a.save(Doc(id = "note", text = "Travels anyway"))
+            a.deliver(b); assertEquals("Travels anyway", b.get("note")!!.text); assertNull(b.get("paper"))
+            a.putBlob("%PDF-1.7 synthetic".byteInputStream()); a.deliver(b); assertEquals("Now a note", b.get("paper")!!.text); assertEquals(a.inventory(), b.inventory())
+        } }
     }
 }

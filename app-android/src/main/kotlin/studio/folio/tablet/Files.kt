@@ -17,6 +17,7 @@ import java.util.Locale
 internal const val PICK_PDF = 81
 internal const val PICK_ARCHIVE = 82
 internal const val EXPORT = 83
+internal const val PICK_BACKUP = 84
 
 internal data class PaperDestination(val project: String, val notebook: String, val local: Boolean,
                                      val title: String = "")
@@ -67,14 +68,24 @@ internal fun MainActivity.writeExport(uri: Uri, write: (OutputStream) -> Unit) {
     } finally { ready.delete() }
 }
 
+/** Words, ink or pages of a private note go to a file or another app only after a yes, whatever kind of copy it is. */
+internal fun MainActivity.leaving(source: Doc, go: () -> Unit) {
+    val now = if (doc.id == source.id) doc else source
+    if (!now.localOnly && !store.isProtected(now.project)) return go()
+    dialog("This note is private", label("It stays on this device and is never synced. A copy can be read by anyone who has it. Choose carefully where it goes."), "Continue") { go() }
+}
+
 internal fun MainActivity.exports() {
     val source = doc
     val at = page
     val options = mutableListOf<Pair<String, () -> Unit>>()
     options.add("Entire library · editable archive" to {
         dialog("Export all documents?", label("The archive contains readable documents, private notes, revisions, trash and originals. Choose a secure location."), "Choose location") {
-            export("application/octet-stream", "Folio.folio") { store.exportArchive(it) }
+            export("application/octet-stream", "Folio.folio") { exportLacks = store.leftOut(store.exportArchive(it), "Exported") }
         }
+    })
+    if (source.pdfHash == null) options.add("One note · for iPad and iPhone" to {
+        export("application/json", "${source.title}.folio.json") { it.write(folio.store.Handoff(store).write(source.id)) }
     })
     if (source.text.isNotEmpty()) {
         options.add("Markdown source · text only" to {
@@ -119,7 +130,9 @@ internal fun MainActivity.exports() {
         }, FILL)
     }
     for ((name, action) in options) {
-        box.mount(button(name) { popup.dismiss(); action() }.apply { gravity = Gravity.CENTER_VERTICAL }, FILL)
+        // The archive has a question of its own.
+        val go = if (name.startsWith("Entire library")) action else ({ leaving(source, action) })
+        box.mount(button(name) { popup.dismiss(); go() }.apply { gravity = Gravity.CENTER_VERTICAL }, FILL)
     }
     popup = dialog("Save a copy", box)
     if (hasPage) work({ pagePreview(source.pdfHash?.let(store::blob), source, at, null) }) {
@@ -211,11 +224,61 @@ private fun MainActivity.pdfCopy(source: Doc, at: Int) {
 private const val MOST_PAGES = 5_000
 private const val MOST_TEXT = 6_000_000
 
+/** "folio-20261222-091500.folio" as a date a person can read. */
+internal fun backupDate(name: String): String = runCatching {
+    val at = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).parse(name.removePrefix("folio-").take(15))!!
+    java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(at)
+}.getOrDefault(name)
+
+/** The daily copies on this tablet, newest first, or a folder that holds copies, such as those of another tablet. */
+internal fun MainActivity.chooseBackup() {
+    val here = FolderPlace(services.backupFolder)
+    work({ Backups.copies(here) }, failure = { notice("The backups on this tablet could not be listed.") }) { own ->
+        choices("Bring back a backup", own.map { name -> "On this tablet \u00b7 ${backupDate(name)}" to { offerBackup(here, name) } } + ("Look in a folder\u2026" to { pickBackup() }))
+    }
+}
+
+@Suppress("DEPRECATION")
+private fun MainActivity.pickBackup() {
+    runCatching { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_BACKUP) }.onFailure { notice("This device has no folder picker.") }
+}
+
+/** Looks for copies in the folder that was picked and in Folio's own folders right inside it. */
+internal fun MainActivity.findBackups(tree: Uri) {
+    notice("Looking for backups\u2026")
+    work({
+        val top = TreePlace(contentResolver, tree, "")
+        (listOf("" to top) + top.folders().filter { it.startsWith("Folio Backups") }.map { it to TreePlace(contentResolver, tree, it) })
+            .flatMap { (folder, place) -> Backups.copies(place).map { Triple(folder, place, it) } }
+    }, failure = { notice("That folder could not be read. Nothing was changed.") }, long = true) { found ->
+        if (found.isEmpty()) dialog("No backup in this folder", label("Choose the folder whose name begins with \u201cFolio Backups\u201d, or the one it is in. Nothing was changed."), "Choose again") { pickBackup() }
+        else choices("Bring back a backup", found.map { (folder, place, name) -> backupDate(name) + (if (folder.isEmpty()) "" else " \u00b7 $folder") to { offerBackup(place, name) } })
+    }
+}
+
+private fun MainActivity.offerBackup(place: BackupPlace, name: String) {
+    dialog("Bring this backup back?", label("${backupDate(name)}\n\nFolio adds what is missing here and mends what is damaged. Nothing you wrote since is replaced, and what is in Trash stays there."), "Bring back") {
+        saved {
+            notice("Bringing the backup back\u2026")
+            work({ Backups.bringBack(store, place, name) }, failure = { dialog("The backup was not brought back", label("It is damaged, it could not be read to its end, or there is too little free space. Your notes were not changed. Free some space or try another backup.")) }, long = true) { back ->
+                refresh()
+                dialog(if (back.complete) "The backup is back" else "The backup is back, with gaps", label(back.summary), "Open Library") { library() }
+            }
+        }
+    }
+}
+
 internal fun MainActivity.importArchive(uri: Uri) = saved {
     notice("Checking archive…")
-    work({ requireNotNull(contentResolver.openInputStream(uri)).use { store.importArchive(it) } },
-        failure = { notice("Archive could not be imported. Check file integrity and free space.") }, long = true) {
-        notice("Imported $it changes")
+    work({ requireNotNull(contentResolver.openInputStream(uri)).buffered().use { input ->
+            // One note from an iPad or iPhone, or a whole archive: told apart by how the file begins.
+            input.mark(64); val first = ByteArray(32).let { b -> b.copyOf(maxOf(0, input.read(b))) }; input.reset()
+            if (folio.store.Handoff.looksLikeNote(first)) "“${folio.store.Handoff(store).read(input).title}” is in this library now" else "Imported ${store.importArchive(input)} changes" } },
+        failure = {
+            // A backup has its PDFs in the folder it lies in, so its file alone is not the whole of it.
+            if (it.message == "Missing attachment") dialog("This is a backup", label("Its PDFs are in the folder it lies in. Choose that folder to bring everything back. Nothing was changed yet."), "Choose the folder") { pickBackup() }
+            else notice((it as? folio.correct.Said)?.message ?: "Archive could not be imported. Check file integrity and free space.") }, long = true) {
+        notice(it)
         refresh()
         library()
     }

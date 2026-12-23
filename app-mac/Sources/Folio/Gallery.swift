@@ -24,7 +24,7 @@ import PDFKit
         let scroll = NSScrollView(); scroll.documentView = grid; scroll.hasVerticalScroller = true; scroll.autohidesScrollers = true; scroll.drawsBackground = false; view = scroll
     }
     func reload(_ next: [NoteItem]) {
-        guard list.showsGallery, next != notes else { if !list.showsGallery { notes = [] }; return }
+        guard list.showsGallery, next != notes else { if !list.showsGallery, !notes.isEmpty { notes = []; grid.reloadData() }; return }
         notes = next; grid.reloadData(); select(workspace.selection)
     }
     func select(_ ids: [String]) {
@@ -52,7 +52,24 @@ import PDFKit
 final class CardItem: NSCollectionViewItem {
     private let card = NSView(), picture = NSImageView(), text = NSTextField(wrappingLabelWithString: ""), name = NSTextField(labelWithString: ""), date = NSTextField(labelWithString: "")
     private var load: Task<Void, Never>?
-    private static let cache = NSCache<NSString, NSImage>()
+    /// Pictures already made. An edited note leaves its old picture behind, so together they may take only so much.
+    static let cache: NSCache<NSString, NSImage> = { let c = NSCache<NSString, NSImage>(); c.totalCostLimit = 64 << 20; return c }()
+    static func keep(_ image: NSImage, _ key: NSString, in cache: NSCache<NSString, NSImage> = CardItem.cache) { cache.setObject(image, forKey: key, cost: bytes(image)) }
+    /// What the picture's pixels take in memory.
+    static func bytes(_ image: NSImage) -> Int { image.representations.reduce(0) { sum, r in
+        if let b = r as? NSBitmapImageRep { return sum + b.bytesPerRow * b.pixelsHigh }
+        // A picture made from pixels says how many it would have on this display. What counts is how many there are.
+        return sum + (r.cgImage(forProposedRect: nil, context: nil, hints: nil).map { $0.bytesPerRow * $0.height } ?? r.pixelsWide * r.pixelsHigh * 4) } }
+    /// The ink of a page as pixels, sharp on a Retina display. The strokes themselves are not kept.
+    static func picture(_ page: InkPage, dark: Bool) -> NSImage? {
+        guard page.bounds.width > 0, page.bounds.height > 0 else { return nil }
+        let k = 300 / page.bounds.width, size = NSSize(width: 300, height: max(1, min(400, page.bounds.height * k)))
+        guard let c = CGContext(data: nil, width: 600, height: Int((size.height * 2).rounded(.up)), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        // From the top left, as the page counts.
+        c.translateBy(x: 0, y: CGFloat(c.height)); c.scaleBy(x: 2 * k, y: -2 * k); c.translateBy(x: -page.x, y: -page.y)
+        page.strokes.compactMap(InkShape.init).forEach { $0.draw(in: c, dark: dark) }
+        return c.makeImage().map { NSImage(cgImage: $0, size: size) }
+    }
     override func loadView() {
         view = NSView(); card.wantsLayer = true; card.layer?.cornerRadius = 8; card.layer?.cornerCurve = .continuous; card.layer?.borderWidth = 1; card.layer?.masksToBounds = true
         picture.imageScaling = .scaleProportionallyUpOrDown; picture.imageAlignment = .alignTop
@@ -92,13 +109,10 @@ final class CardItem: NSCollectionViewItem {
             var image: NSImage?
             if n.kind == .pdf { if let d: NoteDocument = try? await library.call("open", ["id": .string(n.id)]), let url = d.pdfURL { image = await Task.detached { PDFDocument(url: url)?.page(at: 0)?.thumbnail(of: NSSize(width: 300, height: 400), for: .cropBox) }.value } }
             else if let page: InkPage = try? await library.call("ink", ["id": .string(n.id), "page": 0]) {
-                let shapes = page.strokes.compactMap(InkShape.init), k = 300 / page.bounds.width
-                image = NSImage(size: NSSize(width: 300, height: min(400, page.bounds.height * k)), flipped: true) { _ in
-                    guard let c = NSGraphicsContext.current?.cgContext else { return false }
-                    c.scaleBy(x: k, y: k); c.translateBy(x: -page.x, y: -page.y); shapes.forEach { $0.draw(in: c, dark: dark) }; return true }
+                image = Self.picture(page, dark: dark)
             }
             guard !Task.isCancelled, let self, let image else { return }
-            Self.cache.setObject(image, forKey: key); picture.image = image; text.stringValue = ""
+            Self.keep(image, key); picture.image = image; text.stringValue = ""
         }
     }
 }

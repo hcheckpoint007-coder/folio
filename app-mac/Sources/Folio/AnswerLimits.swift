@@ -23,7 +23,7 @@ struct AnswerLimits: View {
                     } header: { Text("Record of requests") } footer: { Text("Answers are kept on this Mac so that opening one again costs nothing. Neither they nor this record are synced, exported or backed up.").foregroundStyle(.secondary) }
                 } else { ProgressView() }
             }.formStyle(.grouped)
-            HStack { Spacer(); Button("Done") { if state?.one != one || state?.month != month { set(["one": .string("\(max(0, one))"), "month": .string("\(max(0, month))")]) }; close() }.keyboardShortcut(.defaultAction) }.padding(14)
+            HStack { Spacer(); Button("Done") { if let o = state?.one, let m = state?.month, o != one || m != month { set(["one": .string("\(max(0, one))"), "month": .string("\(max(0, month))")]) }; close() }.keyboardShortcut(.defaultAction) }.padding(14)
         }.frame(width: 460, height: 560).onAppear { set([:]) }
             .confirmationDialog(asks == "answers" ? "Clear the saved answers?" : "Clear the record of requests?", isPresented: Binding(get: { asks != nil }, set: { if !$0 { asks = nil } })) { Button("Clear", role: .destructive) { if let a = asks { set(["clear": .string(a)]) } } } message: { Text(asks == "answers" ? "What you kept in your notes stays there. This can\u{2019}t be undone." : "What this month has cost stays as one line, so your limit still holds.") }
     }

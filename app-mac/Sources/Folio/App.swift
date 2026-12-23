@@ -17,37 +17,57 @@ import SwiftUI
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url.standardizedFileURL
     }()
-    let library = Library(profile: App.profileArgument ?? URL.applicationSupportDirectory.appending(path: "Folio Preview", directoryHint: .isDirectory))
+    /// The library a person works in.
+    nonisolated static let everyday = URL.applicationSupportDirectory.appending(path: "Folio Preview", directoryHint: .isDirectory)
+    let library = Library(profile: App.profileArgument ?? App.everyday)
     private(set) lazy var scans = ScanReader(library: library)
     private(set) lazy var inkReader = InkReader(library: library)
     let undo = UndoManager()
+    private(set) lazy var order: StepOrder = { let o = StepOrder()
+        // Words typed after such a step are a step of their own.
+        o.made = { [weak self] m in guard let self, m === undo else { return }; for w in windows { w.area.textEditor?.text.breakUndoCoalescing(); w.area.besideEditor?.text.breakUndoCoalescing() } }
+        return o }()
     private(set) var windows: [WorkspaceController] = []
     private var settings: NSWindow?, shortcuts: NSWindow?
     private var pendingFiles: [URL] = []
+    private var offeredDrafts = false
     private var closing = false
     private var automation: Automation?
-    /// `--drive DIR` runs interface checks on a separate library. It is ignored without `--profile`.
-    nonisolated static let driveArgument: URL? = {
-        let a = CommandLine.arguments
-        guard profileArgument != nil, let i = a.firstIndex(of: "--drive"), i + 1 < a.count else { return nil }
+    /// `--drive DIR` runs interface checks on a separate library. It is ignored without `--profile`, and when that names the everyday library.
+    nonisolated static let driveArgument: URL? = driven(by: CommandLine.arguments, profile: profileArgument, everyday: everyday)
+    nonisolated static func driven(by a: [String], profile: URL?, everyday: URL) -> URL? {
+        guard let profile, !same(profile, everyday), let i = a.firstIndex(of: "--drive"), i + 1 < a.count else { return nil }
         return URL(fileURLWithPath: a[i + 1], isDirectory: true).standardizedFileURL
-    }()
+    }
+    /// Whether two paths lead to one folder, through links and whatever the spelling.
+    nonisolated private static func same(_ a: URL, _ b: URL) -> Bool {
+        let x = a.resolvingSymlinksInPath().standardizedFileURL, y = b.resolvingSymlinksInPath().standardizedFileURL
+        if x.path == y.path { return true }
+        guard let i = try? x.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier, let j = try? y.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier else { return false }
+        return i.isEqual(j)
+    }
     var front: WorkspaceController? { (NSApp.mainWindow?.contentViewController as? WorkspaceController) ?? NSApp.orderedWindows.lazy.compactMap { $0.contentViewController as? WorkspaceController }.first ?? windows.last }
 
     func applicationWillFinishLaunching(_ n: Notification) {
         // AppKit adds Enter Full Screen to the View menu by itself.
         NSWindow.allowsAutomaticWindowTabbing = true; MainMenu.install(); Preferences.applyAppearance() }
     func applicationDidFinishLaunching(_ n: Notification) {
+        _ = order   // It has to see every step, also those from before the first Undo.
         openWindow()
+        library.opened = { [weak self] in self?.libraryReady() }
         Task {
             await library.open(sample: CommandLine.arguments.contains("--sample"))
             if ScanReader.enabled { scans.start() }
             if InkReader.enabled { inkReader.start() }
-            let files = pendingFiles; pendingFiles = []
-            if !files.isEmpty { front?.importFiles(files) }
-            if library.state == .ready, !UnsavedDraft.all(in: library.profile).isEmpty { front?.showRecovered(nil) }
         }
         if let folder = App.driveArgument { automation = Automation(folder: folder) } else { NSApp.activate() }
+    }
+    /// The library is open: at the start, after its process was started again, and after a failed opening that worked the next time.
+    /// Files opened from the Finder meanwhile are imported now, and writing kept apart is offered back once.
+    func libraryReady() {
+        let files = pendingFiles; pendingFiles = []
+        if !files.isEmpty { if front == nil { openWindow() }; front?.importFiles(files) }
+        if !offeredDrafts, !library.recoverable.isEmpty { offeredDrafts = true; front?.showRecovered(nil) }
     }
     func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows: Bool) -> Bool { if !hasVisibleWindows { openWindow() }; return true }
     func applicationSupportsSecureRestorableState(_ a: NSApplication) -> Bool { true }

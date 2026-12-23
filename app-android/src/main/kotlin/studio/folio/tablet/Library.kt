@@ -79,7 +79,7 @@ internal fun MainActivity.more() {
     workspace.add("Keep project local only" to { protectWorkspace() })
     if (doc.strokes.any { it.link != null }) research.add("Notes linked to ink" to { inkLinks(doc.strokes) })
     workspace.add("Import PDF" to { pick(false) })
-    workspace.add("Import Folio archive" to { pick(true) })
+    workspace.add("Import Folio archive" to { pick(true) }); workspace.add("Import a note from iPad" to { pick(true) }); workspace.add("Bring back a backup" to { chooseBackup() })
     if (!doc.localOnly) research.add("Project assistant" to { projectAssistant() })
     research.add("Sources and evidence" to { evidence() })
     if (textMode && doc.text.isNotBlank()) research.add("Review sources" to { sourceReview() })
@@ -162,12 +162,12 @@ internal fun MainActivity.sample() = saved {
 
 internal fun MainActivity.metadata() {
     val before = doc
-    work({ store.isProtected(before.project) }) { protected ->
-        if (doc === before) editMetadata(protected)
+    work({ store.isProtected(before.project) to (!before.localOnly && store.staysHere(before.id)) }) { (protected, stays) ->
+        if (doc === before) editMetadata(protected, stays)
     }
 }
 
-private fun MainActivity.editMetadata(protected: Boolean) {
+private fun MainActivity.editMetadata(protected: Boolean, stays: Boolean) {
     val previous = doc
     val box = column()
     fun input(name: String, value: String): EditText {
@@ -184,24 +184,28 @@ private fun MainActivity.editMetadata(protected: Boolean) {
     box.mount(pinned, FILL)
     box.mount(restricted, FILL)
     if (protected) box.mount(label("Protected project. Moving this document keeps its history private.", 13, colors.accent))
-    box.mount(label("Excludes future sync and paired AI. Previous copies stay on other devices. Manual library archives include private notes.", 13, colors.soft), FILL)
+    // Its history holds what was private, so the note itself never leaves again. Off does not mean synced.
+    if (stays && !protected) box.mount(label("This note was local only before, so it still does not sync. To sync what is in it, open History and recovery, choose the newest version and restore it as a separate copy.", 13, colors.accent))
+    box.mount(label("Excludes future sync and paired AI. A note that was local only once never syncs again; a copy of it can. Previous copies stay on other devices. Manual library archives include private notes.", 13, colors.soft), FILL)
     val author = input("Author", doc.source.author)
     val date = input("Date", doc.source.date)
     val key = input("Cite key", doc.source.citeKey)
     val doi = input("DOI", doc.source.doi)
     val url = input("URL", doc.source.url)
     dialog("Document details", box, "Save") {
-        if (doc !== previous) { notice("The document changed. Open details again."); return@dialog }
-        val target = doc.copy(
-            title = name.text.toString().ifBlank { doc.title },
-            project = project.text.toString().ifBlank { "Inbox" }, notebook = notebook.text.toString(),
-            tags = tags.text.toString().split(',').map { it.trim() }.filter { it.isNotEmpty() } + doc.tags.filter(::ownTag),
-            pinned = pinned.isChecked, localOnly = restricted.isChecked,
-            source = Source(author.text.toString(), date.text.toString(), doi.text.toString(), url.text.toString(), key.text.toString())
-        )
-        work({ store.isProtected(target.project) }) { local ->
-            if (previous === doc) edit(if (local) target.copy(localOnly = true) else target)
-            else notice("The document changed. Open details again.")
+        if (doc.id != previous.id) { notice("Another note is open now. Nothing was changed."); return@dialog }
+        // What was changed here is put on the note as it is now: words that arrived from another device meanwhile stay.
+        fun <T> now(typed: T, was: T, is_: T) = if (typed == was) is_ else typed
+        fun target(): Doc { val d = doc; val p = previous; return d.copy(
+            title = now(name.text.toString().ifBlank { p.title }, p.title, d.title),
+            project = now(project.text.toString().ifBlank { "Inbox" }, p.project, d.project), notebook = now(notebook.text.toString(), p.notebook, d.notebook),
+            tags = now(tags.text.toString().split(',').map { it.trim() }.filter { it.isNotEmpty() }, p.tags.filterNot(::ownTag), d.tags.filterNot(::ownTag)) + d.tags.filter(::ownTag),
+            pinned = now(pinned.isChecked, p.pinned, d.pinned), localOnly = now(restricted.isChecked, p.localOnly, d.localOnly),
+            source = Source(now(author.text.toString(), p.source.author, d.source.author), now(date.text.toString(), p.source.date, d.source.date), now(doi.text.toString(), p.source.doi, d.source.doi),
+                now(url.text.toString(), p.source.url, d.source.url), now(key.text.toString(), p.source.citeKey, d.source.citeKey))) }
+        val into = target().project
+        work({ store.isProtected(into) }) { local ->
+            if (doc.id == previous.id) edit(target().let { if (local) it.copy(localOnly = true) else it }) else notice("Another note is open now. Nothing was changed.")
         }
     }
 }

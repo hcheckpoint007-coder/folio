@@ -10,7 +10,12 @@ import folio.*
 object Studio {
     // ---- Cards and quizzes
 
-    data class Card(val front: String, val back: String) { val key get() = front.lowercase().filter(Char::isLetterOrDigit).hashCode().toString(36) + front.length.toString(36) }
+    data class Card(val front: String, val back: String) {
+        /** The key of a card before its signs counted: 5+3 and 5−3 were one card. What was kept under it still holds. */
+        val was get() = front.lowercase().filter(Char::isLetterOrDigit).hashCode().toString(36) + front.length.toString(36)
+        val key get() = front.filter { it in SIGNS || Character.getType(it) == Character.MATH_SYMBOL.toInt() }.let { if (it.isEmpty()) was else was + "." + it.hashCode().toString(36) }
+    }
+    private const val SIGNS = "-−*/^%.!°"
 
     private val label = Regex("""^[\s>*#\-\d.)]*\**(Q|A|Question|Answer)\s*\d*\**\s*[:：]\**\s*(.*)$""", RegexOption.IGNORE_CASE)
 
@@ -185,7 +190,7 @@ object Studio {
     // ---- Citations in a draft
 
     data class Claim(val text: String, val label: String, val excerpt: String, val offset: Int)
-    private val cite = Regex("""\[([^\]\n]*)]\(folio://excerpt/([^)\s]+)\)""")
+    private val cite = Regex("""\[([^\[\]\n]*)]\(folio://excerpt/([^)\s]+)\)""")
     /** Each citation with the sentence it is there to support. */
     fun claims(text: String): List<Claim> = cite.findAll(text).map { m ->
         val before = text.substring(0, m.range.first)

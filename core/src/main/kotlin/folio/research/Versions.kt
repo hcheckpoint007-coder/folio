@@ -104,7 +104,7 @@ fun reattach(excerpt: Excerpt, from: Doc, to: Doc, drafts: List<Doc>, label: (In
     if (pages.size > 1) return Reattachment.Unresolved("The quotation appears on ${pages.size} pages of “${to.title}”; highlight the right one there.")
     val moved = excerpt.copy(id = uid(), sourceId = to.id, hash = to.pdfHash, page = pages.single(), label = label(pages.single()),
         rects = emptyList(), context = "")
-    val old = Regex("""\[[^\]\n]*]\(folio://excerpt/${Regex.escape(excerpt.id)}\)""")
+    val old = Regex("""\[[^\[\]\n]*]\(folio://excerpt/${Regex.escape(excerpt.id)}\)""")
     val rewritten = drafts.filter { old.containsMatchIn(it.text) }.map { d -> d.copy(text = old.replace(d.text) { citation(to, moved) }) }
     return Reattachment.Moved(moved, to.copy(excerpts = to.excerpts + moved), rewritten)
 }

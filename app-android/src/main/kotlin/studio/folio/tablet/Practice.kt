@@ -258,8 +258,9 @@ internal class Coach(private val app: PracticeActivity) {
                             "2(x + 3) means 2 × x plus 2 × 3.", "Look at what the 2 multiplies.") { seen += "named" } }) { "named" in seen },
                     Step("Write the correct second line yourself, then tap Check.", "Check" to {
                         val typed = c.typed("try")
-                        val ok = typed.contains("=") && runCatching { Algebra.check(Algebra.read("2(x + 3) = 10"), Algebra.read(typed)) == null }.getOrDefault(false)
+                        val step = if (typed.contains("=")) runCatching { Algebra.step(Algebra.read("2(x + 3) = 10"), Algebra.read(typed)) }.getOrNull() else null; val ok = step == Algebra.Step.Follows
                         if (ok) { val (l, r) = Algebra.substitute(Algebra.read("2(x + 3) = 10") as Written.Equation, folio.compute.Exact.of(2)); c.say("Right: 2x + 6 = 10, so x = 2. Check by putting 2 back in: 2(2 + 3) = $l, and the right side is $r."); seen += "fixed" }
+                        else if (step is Algebra.Step.Unsure) c.say("Folio cannot tell whether that line follows. Expand 2(x + 3) and write an equation.")
                         else c.say("That line does not follow yet. Expand 2(x + 3) again.") }, show = { c.field("Your second line", "", "try") }) { "fixed" in seen },
                 )
             },

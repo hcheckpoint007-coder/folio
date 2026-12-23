@@ -10,7 +10,7 @@ struct BoardState: Decodable, Equatable {
 /// Cards that stand for passages, notes and handwriting elsewhere. A change is one step of this note\u{2019}s own words, and moves nothing but this note.
 @MainActor final class BoardController: NSViewController {
     let session: NoteSession
-    private let editor: EditorController
+    let editor: EditorController
     private unowned let workspace: WorkspaceController
     private(set) var state: BoardState?
     private let canvas = BoardView(), scroll = NSScrollView(), bar = NSStackView()

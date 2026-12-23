@@ -44,4 +44,18 @@ class MindMapTest {
         assertEquals(MindMap.all(m).size, at.size); assertEquals(MindMap.all(m).size, at.map { it.node.id }.toSet().size)
         assertEquals(300, MindMap.all(m).mapNotNull { it.page }.toSet().size)
     }
+
+    @Test fun twoBranchesThatChangedPlacesComeBackAsTheyWere() {
+        val built = { MindMap.build("Book", listOf("# A\n## B\n### C"), listOf("p")) }
+        for (order in listOf(listOf("p#h0", "p#h1", "p#h2"), listOf("p#h2", "p#h1", "p#h0"))) {
+            val want = mapOf("p#h0" to "p#h2", "p#h1" to "p#h0", "p#h2" to "root"); val e = MindMap.Edits(order.associateWith { want.getValue(it) })
+            val (m, _) = MindMap.restore(built(), e); assertEquals(want, want.keys.associateWith { MindMap.parentOf(m, it)!!.id })
+        }
+    }
+
+    @Test fun aChapterAddedLaterStandsWhereThePagesPutIt() {
+        fun of(vararg ids: String) = MindMap.Node("root", "Book", null, null, ids.mapTo(ArrayList()) { MindMap.Node(it, it, null, null) })
+        val e = MindMap.edits(of("c", "a", "b")); val order = MindMap.restore(of("new-first", "a", "new", "b", "c"), e).first.children.map { it.id }
+        assertEquals(listOf("new-first", "c", "a", "new", "b"), order)
+    }
 }

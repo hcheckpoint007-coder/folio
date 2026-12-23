@@ -22,13 +22,17 @@ data class FolioLink(val start: Int, val end: Int, val caption: String, val kind
 private val fenceOpen = Regex("""^(`{3,}|~{3,})""")
 internal val spaces = Regex("\\s+")
 private val marks = Regex("\\p{M}+")
-private val linkPattern = Regex("""\[([^\]\n]*)]\(folio://(excerpt|doc|stroke)/([A-Za-z0-9._-]+)\)""")
+// The caption holds no opening bracket: one that stands earlier on the line is the writer's own, and not the start of the link.
+private val linkPattern = Regex("""\[([^\[\]\n]*)]\(folio://(excerpt|doc|stroke)/([A-Za-z0-9._-]+)\)""")
 
 /**
  * Character ranges that Markdown renders literally: fenced code blocks (``` or ~~~) and inline
  * code spans. Folio never rewrites or resolves links inside them.
  */
-fun codeRanges(text: String): List<IntRange> {
+fun codeRanges(text: String): List<IntRange> = code(text).first
+/** The marks of a code block that was opened and never closed, or null. */
+fun openFence(text: String): String? = code(text).second
+private fun code(text: String): Pair<List<IntRange>, String?> {
     val ranges = mutableListOf<IntRange>()
     var lineStart = 0
     var fence: String? = null
@@ -58,7 +62,7 @@ fun codeRanges(text: String): List<IntRange> {
     }
     if (fence != null) ranges += fenceStart until text.length
     else prose(proseStart, text.length)
-    return ranges.filter { !it.isEmpty() }.sortedBy { it.first }
+    return ranges.filter { !it.isEmpty() }.sortedBy { it.first } to fence
 }
 
 private fun inlineCode(text: String, from: Int, to: Int): List<IntRange> {
@@ -72,6 +76,8 @@ private fun inlineCode(text: String, from: Int, to: Int): List<IntRange> {
         var j = run
         var close = -1
         while (j < to) {
+            // Code within a line ends with its paragraph. Two lone marks far apart hold no code between them.
+            if (text[j] == '\n' && text.substring(j + 1, to).substringBefore('\n').isBlank()) break
             if (text[j] == '`') {
                 var k = j
                 while (k < to && text[k] == '`') k++

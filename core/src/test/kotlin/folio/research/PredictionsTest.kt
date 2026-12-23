@@ -44,4 +44,9 @@ class PredictionsTest {
         val d = made(); val open = d.opening(day, ""); assertEquals("Not as expected: it is 1 percentage point, 4 points below the 5 you named.", open.compared(listOf(paper, open))!!.verdict); val met = open.copy(text = open.text.replace("at least 5", "at least 1")); assertEquals("As expected: it is 1 percentage point.", met.compared(listOf(paper, met))!!.verdict); assertEquals("", d.compared(listOf(paper, d))!!.verdict, "Nothing is said before it is open")
         val root = kotlin.io.path.createTempDirectory("predict").toFile(); val store = folio.Store(root); store.save(d); val first = store.history(d.id).size; store.save(met, store.get(d.id)!!); assertTrue(store.history(d.id).size > first); assertTrue(store.history(d.id).any { it.doc.prediction()?.words == words }); store.close(); root.deleteRecursively()
     }
+
+    @Test fun whatIsHeldBackIsCoveredWhereverItStands() {
+        val said = "gap was 51% against 50%"; val twice = paper.copy(pageText = listOf("Nothing.", "First the $said. Later again: the gap was\n51% against 50%, as shown."), excerpts = listOf(Excerpt("held-one", "paper-a", "x", 1, "2", emptyList(), said)))
+        val open = listOf(twice, made("folio://excerpt/held-one")).withoutHeld().first { it.id == "paper-a" }; assertFalse("51%" in open.pageText[1], open.pageText[1]); assertTrue("as shown" in open.pageText[1])
+    }
 }

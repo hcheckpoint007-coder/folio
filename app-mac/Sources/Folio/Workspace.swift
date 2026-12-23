@@ -130,7 +130,9 @@ import UniformTypeIdentifiers
         Preferences.store.set(w.frameDescriptor, forKey: "windowFrame")
     }
     func windowWillClose(_ notification: Notification) { rememberPlace(); keepFrame(); opening?.cancel(); area.release(); App.shared.closed(self) }
-    func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { (window.firstResponder as? WritingView).flatMap { _ in area.activeEditor?.session.undo } ?? App.shared.undo }
+    /// What is typed in the search field or another field is its own: Command-Z in a note never answers for it, and in the field it never touches a note.
+    private let fields = UndoManager()
+    func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { if let t = window.firstResponder as? NSTextView, !(t is WritingView) { return fields }; return (window.firstResponder as? WritingView).flatMap { _ in area.activeEditor?.session.undo } ?? App.shared.undo }
     func window(_ window: NSWindow, willPositionSheet sheet: NSWindow, using rect: NSRect) -> NSRect { rect }
 
     @objc private func libraryMoved() {
@@ -189,7 +191,9 @@ import UniformTypeIdentifiers
         }
     }
     /// Keeps where work in this project is, on this Mac only, before another note takes its place.
-    func rememberPlace() { if let place = area.resumePlace(), let project = session?.document.project { ResumePlace.keep(place, for: project) } }
+    func rememberPlace() { if let place = area.resumePlace(), let project = session?.document.project { ResumePlace.keep(place, for: project)
+        // Also what Catch Me Up compares with later: the note as it was when it was first left.
+        let l = library; Task { struct None: Decodable {}; let _: None? = try? await l.call("left", ["id": .string(place.main.note), "page": .int(place.main.page ?? 0)].merging(place.main.caret.map { ["offset": .int($0)] } ?? [:]) { $1 }.json) } } }
     /// Opens a project where it was left: the note, what was beside it, page, zoom and caret.
     func resume(_ project: String, _ place: ResumePlace) {
         opening?.cancel()
@@ -243,13 +247,18 @@ import UniformTypeIdentifiers
 
     func selectionMoved() { inspector.selectionMoved(); refreshToolbar() }
     func pageMoved() { inspector.pageMoved() }
+    /// A place in the main note, which is the one the panels speak of. The caret may be in the note beside it.
+    func reveal(_ offset: Int, length: Int = 0) { if area.editor == nil { showText(nil) }; area.editor?.reveal(offset, length: length) }
     func documentMoved() { title(); inspector.documentMoved(); refreshToolbar() }
     /// The search finished, so the window says how many notes it found.
     func resultsMoved() { title() }
+    private weak var share: NSSharingServicePickerToolbarItem?
     private func refreshToolbar() {
         view.window?.toolbar?.validateVisibleItems()
         modeControl?.selectedSegment = area.mode == .text ? 0 : area.mode == .pages ? 1 : 2
         modeControl?.isEnabled = area.canChangeMode
+        let kept = session?.document.localOnly == true
+        share?.isEnabled = session != nil && !kept; share?.toolTip = kept ? "This note is kept on this Mac. To hand it over, export it from the File menu." : "Share"
         // What sets text has nothing to set in the other two workspaces, so it steps aside there.
         if #available(macOS 15, *) { for i in view.window?.toolbar?.items ?? [] where [Item.mode, Item.format, Item.task, Item.insert, Item.highlight].contains(i.itemIdentifier) { i.isHidden = rooms.room != .write } }
     }
@@ -310,7 +319,7 @@ import UniformTypeIdentifiers
         case Item.insert: return menu("Insert", "plus", "Insert a link, citation, table or formula", MainMenu.insertions())
         case Item.highlight: let i = button("Highlight", "highlighter", #selector(highlightSelection(_:)), "Highlight Selected Text, or Click to Keep Highlighting"); highlightItem = i; return i
         case Item.ask: return button("Ask", "text.quote", #selector(askAboutSelection(_:)), "Ask About the Selection")
-        case Item.share: let i = NSSharingServicePickerToolbarItem(itemIdentifier: id); i.label = "Share"; i.toolTip = "Share"; i.delegate = self; return i
+        case Item.share: let i = NSSharingServicePickerToolbarItem(itemIdentifier: id); i.label = "Share"; i.autovalidates = false; i.delegate = self; if willBeInsertedIntoToolbar { share = i }; DispatchQueue.main.async { self.refreshToolbar() }; return i
         case Item.search: let i = NSSearchToolbarItem(itemIdentifier: id); i.searchField.placeholderString = "Search"; i.searchField.delegate = self; i.searchField.setAccessibilityLabel("Search library"); i.preferredWidthForSearchField = 190; i.resignsFirstResponderWithCancel = true; searchItem = i; return i
         default: return nil
         }
@@ -417,13 +426,16 @@ import UniformTypeIdentifiers
     func validateMenuItem(_ item: NSMenuItem) -> Bool { item.action.map { allows($0, item) } ?? true }
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool { (item.action == #selector(NSSplitViewController.toggleSidebar(_:)) || item.action == #selector(NSSplitViewController.toggleInspector(_:))) ? super.validateUserInterfaceItem(item) : item.action.map { allows($0, item as? NSMenuItem) } ?? true }
     private var picked: [NoteItem] { selection.compactMap { library[$0] } }
+    /// Command-Delete belongs to the words being written: there it deletes to the start of the line, never the note.
+    private var erasing: Bool { guard let e = NSApp.currentEvent, e.type == .keyDown, e.charactersIgnoringModifiers == "\u{7f}", let t = view.window?.firstResponder as? NSTextView else { return false }; return t.isEditable }
     private func allows(_ action: Selector, _ item: NSMenuItem?) -> Bool {
         let notes = picked, one = session?.document, live = !notes.isEmpty && notes.allSatisfy { !$0.deleted }, ready = library.state == .ready
         func title(_ t: String) { item?.title = t }
         func check(_ on: Bool) { item?.state = on ? .on : .off }
         switch action {
         case #selector(newNote(_:)), #selector(newDraft(_:)), #selector(importDocuments(_:)), #selector(exportArchive(_:)), #selector(searchLibrary(_:)), #selector(showConflicts(_:)), #selector(quickOpen(_:)): return ready
-        case #selector(moveToTrash(_:)), #selector(moveToProject(_:)), #selector(moveToNewProject(_:)): return live
+        case #selector(moveToTrash(_:)): return live && !erasing
+        case #selector(moveToProject(_:)), #selector(moveToNewProject(_:)): return live
         case #selector(restoreSelected(_:)): return !notes.isEmpty && notes.allSatisfy(\.deleted)
         case #selector(togglePinned(_:)): title(live && notes.allSatisfy(\.pinned) ? "Unpin Note" : "Pin Note"); return live
         case #selector(toggleQueue(_:)): title(live && notes.allSatisfy(\.queued) ? "Remove from Reading Queue" : "Add to Reading Queue"); return live
@@ -432,6 +444,7 @@ import UniformTypeIdentifiers
         case #selector(compareSources(_:)), #selector(showEvidenceBoard(_:)), #selector(showLinks(_:)), #selector(showEvidence(_:)): return ready && (one != nil || scope.project != nil)
         case #selector(exportMarkdown(_:)), #selector(exportDraft(_:)): return one != nil
         case #selector(exportPages(_:)): return one != nil && area.canChangeMode
+        case #selector(exportNote(_:)): return one != nil && one?.kind != .pdf
         case #selector(exportAnnotated(_:)), #selector(exportBibTeX(_:)), #selector(exportCSL(_:)): return one?.kind == .pdf
         case #selector(printDocument(_:)): return one != nil
         case #selector(insertLink(_:)), #selector(addLink(_:)), #selector(insertCitation(_:)), #selector(insertBibliography(_:)): return area.activeEditor?.text.isEditable ?? false
@@ -465,7 +478,7 @@ import UniformTypeIdentifiers
 }
 extension NSToolbarItem { func responder() -> NSToolbarItem { target = nil; return self } }
 extension WorkspaceController: NSSharingServicePickerToolbarItemDelegate {
-    func items(for item: NSSharingServicePickerToolbarItem) -> [Any] { guard let s = session else { return [] }; return s.document.pdfURL.map { [$0] } ?? [s.title + "\n\n" + s.liveText] }
+    func items(for item: NSSharingServicePickerToolbarItem) -> [Any] { guard let s = session, !s.document.localOnly else { return [] }; return s.document.pdfURL.map { [$0] } ?? [s.title + "\n\n" + s.liveText] }
 }
 
 /// A quiet line in the toolbar saying where the tablet link stands. It opens Settings ▸ Tablet, or the
@@ -492,7 +505,7 @@ extension WorkspaceController: NSSharingServicePickerToolbarItemDelegate {
         reviewing = status?.link == .conflict
         // A state that needs the person stands out; everything else stays quiet.
         button.contentTintColor = status?.link == .conflict || status?.link == .denied ? .systemOrange : .secondaryLabelColor
-        button.toolTip = status.map { reviewing ? "\($0.text). Review the notes that have two versions." : "\($0.text). Open Tablet settings." }
+        button.toolTip = status.map { reviewing ? "\($0.text). Review the notes that have two versions." : $0.problem.map { p in "\(p) Open Tablet settings." } ?? "\($0.text). Open Tablet settings." }
         button.setAccessibilityLabel(text.isEmpty ? "Sync status" : "Sync status: \(text)")
         isHidden = !(status?.showsInToolbar ?? false)
     }

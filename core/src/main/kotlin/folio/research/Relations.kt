@@ -36,7 +36,7 @@ fun relations(center: Doc, all: List<Doc>, room: Int = 18): Relations {
     val place = docs.withIndex().associate { (i, d) -> d.id to i }; val near = weight.keys.sortedWith(compareByDescending<String> { weight[it] }.thenBy { place[it] }); val shown = near.take(room).toSet() + center.id
     return Relations(center.id, listOf(center) + near.take(room).mapNotNull { byId[it] }, found.filterKeys { it.first in shown && it.second in shown }.map { (k, v) -> Tie(k.first, k.second, k.third, v.first, v.second) }, near.size - (shown.size - 1))
 }
-private val link = Regex("""\[([^\]]*)]\(folio://[^)]*\)"""); private val signs = Regex("""^\s*(?:[-*>#]+|\d+[.)])\s*|\*\*|`""")
+private val link = Regex("""\[([^\[\]]*)]\(folio://[^)]*\)"""); private val signs = Regex("""^\s*(?:[-*>#]+|\d+[.)])\s*|\*\*|`""")
 private fun readable(line: String) = line.replace(link, "$1").replace(signs, "").replace(Regex("folio://\\S+"), "").replace(Regex("\\s+"), " ").trim().let { if (it.length <= 160) it else it.take(157).trimEnd() + "…" }
 
 /** Where the documents stand when nobody has moved them: the centre in the middle, the rest around it with the closest ties first and neighbours beside each other. In units of the page. */

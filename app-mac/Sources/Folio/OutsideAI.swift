@@ -1,13 +1,17 @@
 import SwiftUI
 
-/// Whether Folio itself may contact AI services. Off on a new Mac. Someone who had already connected one keeps it: that is
-/// decided once, the first time this version opens, and written down, so saving a key later is never taken for permission.
+/// Whether Folio itself may contact AI services. Off until the person allows it in words; a saved key or sign-in is never
+/// taken for permission. Earlier versions wrote down a yes for whoever had a key, which cannot be told from a real one, so
+/// what they left counts for nothing and every Mac is asked once more. Keys and sign-ins stay where they are.
 @MainActor enum OutsideAI {
-    static var allowed: Bool { Reports.mayGenerate && Preferences.store.object(forKey: "outsideAI") as? Bool ?? false }
-    static func decide() { if Preferences.store.object(forKey: "outsideAI") == nil { Preferences.store.set([Provider.claude, .openai, .router].contains { KeyStore.has($0) }, forKey: "outsideAI") } }
+    /// Written with every answer given since then. An answer without it is from an earlier version.
+    private static let inWords = "outsideAIInWords"
+    static var allowed: Bool { Reports.mayGenerate && Preferences.store.bool(forKey: inWords) && Preferences.store.object(forKey: "outsideAI") as? Bool ?? false }
+    static func decide() { if !Preferences.store.bool(forKey: inWords) { write(false) } }
+    private static func write(_ on: Bool) { Preferences.store.set(on, forKey: "outsideAI"); Preferences.store.set(true, forKey: inWords) }
     /// The library process refuses on its own until it is told otherwise, so forgetting to tell it means nothing is sent.
     static func tell(_ helper: Helper) async { struct Told: Decodable { let allowed: Bool }; _ = try? await helper.call("outside", ["allowed": .bool(allowed)]) as Told }
-    static func set(_ on: Bool, _ library: Library) async { Preferences.store.set(on, forKey: "outsideAI"); if let h = library.helper { await tell(h) } }
+    static func set(_ on: Bool, _ library: Library) async { write(on); if let h = library.helper { await tell(h) } }
     /// Says what changes before anything does.
     static func ask(_ library: Library) async -> Bool {
         if allowed { return true }

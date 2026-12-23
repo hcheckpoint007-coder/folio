@@ -159,7 +159,8 @@ internal class InkIndexer(
 
     private fun read(id: String, gen: Int) {
         val head = store.headId(id)
-        val doc = store.get(id)
+        val doc = store.getWhole(id)
+        if (head != null && doc == null) return  // Damaged here. What was read of it before stays.
         if (head == null || doc == null || doc.deleted) { index.purge(id); return }
         for (tag in languages) {
             val recognizer = recognizer(tag)

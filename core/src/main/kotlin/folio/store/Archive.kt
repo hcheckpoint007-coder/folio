@@ -72,6 +72,18 @@ private fun Store.install(file: File, hash: String) {
     dir.syncDirectory()
 }
 
+/** Puts the PDF called `hash` in its place, also instead of a damaged one. False, and nothing changed, when `input` is not that PDF. */
+internal fun Store.bringBlob(input: InputStream, hash: String): Boolean {
+    val tmp = File.createTempFile(TEMP_PREFIX, ".tmp", root)
+    try {
+        val digest = sha()
+        FileOutputStream(tmp).use { out -> DigestInputStream(input, digest).copyTo(out, BUFFER); out.fd.sync() }
+        if (digest.digest().hexDigest() != hash) return false
+        install(tmp, hash)
+        return true
+    } finally { tmp.delete() }
+}
+
 internal fun Store.writeBlob(input: InputStream): String {
     val tmp = File.createTempFile(TEMP_PREFIX, ".tmp", root)
     try {
@@ -109,20 +121,35 @@ internal class Owed(val entries: List<kotlin.Pair<String, String?>>, val epoch: 
     val ids: Set<String> = entries.mapTo(LinkedHashSet(entries.size * 2)) { it.first }
 }
 
+private const val READ_ONCE = 8 * 1024 * 1024
+
 // With `only`, exactly those changes are written, and the PDFs they use that `known` does not list.
 // Otherwise everything `known` does not list is written.
-internal fun Store.writeArchive(output: OutputStream, known: Set<String>, sync: Boolean, legacy: Boolean = false, only: Owed? = null) {
+// Returns the changes that were wanted but held back, for a missing PDF or because they are damaged here, so that nobody counts them as delivered.
+internal fun Store.writeArchive(output: OutputStream, known: Set<String>, sync: Boolean, legacy: Boolean = false, only: Owed? = null, left: ((lost: Set<String>, damaged: Set<String>) -> Unit)? = null): Set<String> {
     val all = if (only == null) manifest(sync, legacy) else Manifest(emptySet(), emptySet(), emptySet(), only.epoch)
     fun checkPolicy() = check(privacyEpoch == all.privacyEpoch) { "Privacy changed during transfer. Retry." }
     checkPolicy()
     val wanted: Collection<String> = if (only == null) all.revisions - known else only.entries.map { it.first }.filter { it !in known }
     val needed: Set<String> = if (only == null) all.blobs - known
         else only.entries.filter { it.first !in known }.mapNotNullTo(LinkedHashSet()) { it.second } - known
-    // A PDF whose file has gone missing holds back only its own document, never the whole archive:
+    // A PDF whose file has gone missing or is damaged holds back only its own document, never the whole archive:
     // the receiver would refuse a change whose attachment it cannot get. It stays owed until the file is back.
-    val lost = needed.filterTo(HashSet()) { !blob(it).isFile }
-    val held = if (lost.isEmpty()) emptySet() else revisionsUsing(lost)
-    val revisions: Collection<String> = if (held.isEmpty()) wanted else wanted.filter { it !in held }
+    val lost = needed.filterTo(HashSet()) { checkPolicy(); !holds(it) }
+    // A stored change whose bytes no longer are what was written holds back itself and what was made from it, which cannot be read without it.
+    // The number of entries comes first, so this is known before anything is written. What is read here is kept for the writing, up to a few megabytes.
+    val read = HashMap<String, ByteArray>(); var kept = 0; val damaged = HashSet<String>()
+    for (id in wanted) {
+        checkPolicy()
+        val bytes = payload(id)
+        if (bytes.checksum() != id) { damaged.add(id); torn(id) } else if (kept + bytes.size <= READ_ONCE) { read[id] = bytes; kept += bytes.size }
+    }
+    val held = (if (lost.isEmpty()) emptySet() else revisionsUsing(lost)) + (if (damaged.isEmpty()) emptySet() else madeFrom(damaged))
+    left?.invoke(lost, damaged)
+    // A copy for keeping holds such a document as it is now. A paired device waits for the changes themselves.
+    val standing = if (sync || damaged.isEmpty()) emptyList() else standing(held, lost)
+    for ((id, bytes) in standing) read[id] = bytes
+    val revisions: Collection<String> = if (held.isEmpty()) wanted else wanted.filter { it !in held } + standing.map { it.first }
     val blobs: Set<String> = needed - lost
     val count = revisions.size + blobs.size + all.policies.size
     require(count <= if (legacy) OLDER_MAX_ITEMS else MAX_ITEMS) { "Too many archive entries" }
@@ -164,10 +191,10 @@ internal fun Store.writeArchive(output: OutputStream, known: Set<String>, sync: 
                 position += read
             }
         }
-        check(md.digest().hexDigest() == hash) { "Attachment checksum mismatch" }
+        if (md.digest().hexDigest() != hash) { doubt(hash); error("Attachment checksum mismatch") }
     }
     for (id in revisions) {
-        val bytes = payload(id)
+        val bytes = read.remove(id) ?: payload(id)
         checkPolicy()
         total += bytes.size
         require(total <= MAX_BUNDLE) { "Archive exceeds 1 GiB" }
@@ -187,6 +214,7 @@ internal fun Store.writeArchive(output: OutputStream, known: Set<String>, sync: 
     checkPolicy()
     output.write(digest.digest())
     output.flush()
+    return if (held.isEmpty()) emptySet() else wanted.filterTo(HashSet()) { it in held }
 }
 
 private fun DataInputStream.bytes(n: Int) = ByteArray(n).also(::readFully)
@@ -212,11 +240,13 @@ private fun streamBlob(stream: DataInputStream, file: File, hash: String, length
 
 // `placed` names attachments the caller already put in this library. Each is still checked against its hash.
 /**
- * `lost`, given only when checking a backup, collects attachments the copy needs but lacks: the documents
- * that need them are set aside instead of failing the whole copy. Every other use refuses such a copy.
+ * `lost`, given only when checking or restoring a backup, collects attachments the copy needs but lacks: the
+ * documents that need them are set aside instead of failing the whole copy, and named in `left` by id and title.
+ * Every other use refuses such a copy.
  */
 internal fun Store.receiveArchive(input: InputStream, sync: Boolean, placed: Set<String> = emptySet(), from: String? = null,
-                                  lost: MutableSet<String>? = null): Int {
+                                  lost: MutableSet<String>? = null, left: MutableMap<String, String>? = null,
+                                  /** Brings a PDF that the archive needs and this library has not whole. False when it is not to be had. */ fetch: ((String) -> Boolean)? = null): Int {
     val digest = sha()
     val stream = DataInputStream(DigestInputStream(input, digest))
     val version = stream.bytes(MAGIC.length).decodeToString()
@@ -295,12 +325,18 @@ internal fun Store.receiveArchive(input: InputStream, sync: Boolean, placed: Set
             reading = false
             val existing = if (referenced.isEmpty() && files.isEmpty()) emptySet() else manifest(true).blobs
             require(files.keys.all { it in referenced || it in existing }) { "Unexpected attachment" }
-            for (hash in referenced - files.keys) {
-                val present = (hash in existing || hash in placed) && blob(hash).contentsHash() == hash
-                if (!present && lost != null) lost += hash else require(present) { "Missing attachment" }
-            }
+            var missing = false
+            for (hash in referenced - files.keys) if (!((hash in existing || hash in placed) && sound(hash)) && fetch?.invoke(hash) != true) { if (lost != null) lost += hash else missing = true }
+            // Only after all were looked at, so that the next exchange brings every one of them.
+            require(!missing) { "Missing attachment" }
             if (!lost.isNullOrEmpty()) {
                 val without = records.values.filter { it.pdfHash in lost }.mapTo(HashSet()) { it.doc }
+                if (left != null) for ((doc, id) in records.filterValues { it.doc in without }.entries.associate { it.value.doc to it.key }) {
+                    val last = records.getValue(id)
+                    tmp.seek(last.offset)
+                    // One that was in Trash is not missed.
+                    Change.decode(ByteArray(last.size).also(tmp::readFully), id).data.takeIf { !it.deleted }?.let { left[doc] = it.title }
+                }
                 records.entries.removeAll { it.value.doc in without }
             }
             // A failed SQL commit may leave an unreferenced valid blob. Export and sync

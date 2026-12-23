@@ -45,8 +45,10 @@ internal object ScannedPage {
     fun picture(file: File, index: Int): Bitmap = file.openPaper().use { pdf -> pdf.openPage(index).use { page ->
         val fit = LONG_SIDE.toFloat() / max(page.width, page.height).coerceAtLeast(1)
         createBitmap(max(32, (page.width * fit).toInt()), max(32, (page.height * fit).toInt())).also {
-            it.eraseColor(Color.WHITE)
-            page.render(it, null, Matrix().apply { setScale(fit, fit) }, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            try {
+                it.eraseColor(Color.WHITE)
+                page.render(it, null, Matrix().apply { setScale(fit, fit) }, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            } catch (e: Exception) { it.recycle(); throw e }
         }
     } }
 
@@ -104,7 +106,7 @@ internal class ScanReader(private val context: Context, private val store: Store
             val gen = generation
             for (scope in listOf(GalleryScope.ACTIVE, GalleryScope.ARCHIVE)) for (entry in store.gallery(GalleryFilter(kind = Kind.PDF, scope = scope)).entries) {
                 if (paper(entry)?.done != false) continue
-                val doc = store.get(entry.id) ?: continue
+                val doc = store.getWhole(entry.id) ?: continue
                 var whole = true
                 for ((_, page) in readings.wanted(listOf(doc), ScannedPage.RECOGNIZER, Int.MAX_VALUE)) {
                     if (!quiet(gen)) return
@@ -113,7 +115,8 @@ internal class ScanReader(private val context: Context, private val store: Store
                     val file = store.blob(hash)
                     if (!file.isFile) { whole = false; waiting++; break }  // Its file has not arrived from the other device yet.
                     state = "Reading ${doc.title}, page ${page + 1}"
-                    val words = try { read(file, page) } catch (_: Exception) {
+                    val words = try { read(file, page) } catch (e: Throwable) {
+                        if (e !is Exception && e !is OutOfMemoryError) throw e
                         synchronized(failed) { failed[key] = (failed[key] ?: 0) + 1 }; whole = false; waiting++; continue
                     }
                     if (gen != generation) return
@@ -126,6 +129,8 @@ internal class ScanReader(private val context: Context, private val store: Store
             android.util.Log.w("Folio", "Reading scanned pages stopped", e)
             state = "Stopped after an error. Folio tries again the next time it starts."
         } finally {
+            // The model is large. It is closed on the thread that reads, so never while a page is being read.
+            runCatching { (read as? AutoCloseable)?.close() }
             val more = synchronized(failed) { running = false; again }
             if (more) start()
         }
@@ -150,7 +155,7 @@ internal class ScanReader(private val context: Context, private val store: Store
         if (files.isEmpty()) return emptySet()
         return GalleryScope.entries.filter { it == GalleryScope.ACTIVE || it == GalleryScope.ARCHIVE }
             .flatMap { store.gallery(GalleryFilter(kind = Kind.PDF, scope = it)).entries }
-            .filter { paper(it)?.hash in files }.mapNotNull { store.get(it.id) }
+            .filter { paper(it)?.hash in files }.mapNotNull { store.getWhole(it.id) }
             // A page that has text of its own by now is found by that text, not by an older reading.
             .filter { readings.search(listOf(it), terms, ScannedPage.RECOGNIZER, 1).isNotEmpty() }.mapTo(HashSet()) { it.id }
     }
@@ -163,15 +168,22 @@ internal class ScanReader(private val context: Context, private val store: Store
         private const val QUIET = 3000L
         private const val TRIES = 3
         /** One recognizer for a run of pages; made on first use, so nothing of it starts while reading is off. */
-        private fun reader(context: Context): (File, Int) -> PageWords {
-            val client by lazy { ScannedPage.client(context) }
-            return { file, page -> val image = ScannedPage.picture(file, page); try { ScannedPage.read(client, image) } finally { image.recycle() } }
-        }
+        private fun reader(context: Context): (File, Int) -> PageWords = PageReader { ScannedPage.client(context) }
         private val open = HashMap<String, PageReadings>()
         fun file(context: Context, profile: String) = File(context.noBackupFilesDir, "derived/$profile/page-readings.sqlite")
         @Synchronized fun readings(context: Context, profile: String): PageReadings =
             open.getOrPut(profile) { PageReadings(file(context.applicationContext, profile).apply { parentFile?.mkdirs() }) }
     }
+}
+
+/** Reads pages with one recognizer until it is closed. The next page after that makes a new one. For one thread only. */
+internal class PageReader(private val make: () -> TextRecognizer) : (File, Int) -> PageWords, AutoCloseable {
+    private var client: TextRecognizer? = null
+    override fun invoke(file: File, page: Int): PageWords {
+        val image = ScannedPage.picture(file, page)
+        try { return ScannedPage.read(client ?: make().also { client = it }, image) } finally { image.recycle() }
+    }
+    override fun close() { client?.close(); client = null }
 }
 
 private val readers = WeakHashMap<MainActivity, ScanReader>()

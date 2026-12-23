@@ -33,6 +33,8 @@ private const val MAX_ITEMS = 1_000_000
 // Above this many unconfirmed changes the two devices compare everything they hold instead.
 private const val QUICK_LIMIT = 20_000
 internal const val COMPARE_ALL = "sync.compare."
+/** Set while the last finished exchange left the two devices holding different changes, for example because one keeps a note to itself. */
+internal const val UNLEVEL = "sync.unlevel."
 /** How long the link waits before it decides the other side has gone. Shortened only by tests. */
 internal object Patience {
     @Volatile var connect = 4_000
@@ -263,20 +265,22 @@ private class Wire(socket: Socket) {
         ids.forEach(out::writeUTF)
         out.flush()
     }
-    /** Sends exactly the changes in `owed` that the other device did not list itself. */
-    fun pushOwed(store: Store, owed: folio.Owed, known: Set<String>) {
+    /** Sends exactly the changes in `owed` that the other device did not list itself. Returns those held back for a missing PDF. */
+    fun pushOwed(store: Store, owed: folio.Owed, known: Set<String>): Set<String> {
         val frame = BufferedOutputStream(FramesOut(out), 65536)
-        store.exportOwed(frame, owed, known)
+        val held = store.exportOwed(frame, owed, known)
         frame.flush()
         out.writeInt(0)
         out.flush()
+        return held
     }
-    fun push(store: Store, known: Set<String>, legacy: Boolean = false) {
+    fun push(store: Store, known: Set<String>, legacy: Boolean = false): Set<String> {
         val frame = BufferedOutputStream(FramesOut(out), 65536)
-        if (legacy) store.exportLegacy(frame, known) else store.exportArchive(frame, known, sync = true)
+        val held = if (legacy) store.exportLegacy(frame, known) else store.exportSync(frame, known)
         frame.flush()
         out.writeInt(0)
         out.flush()
+        return held
     }
     fun pull(store: Store, from: String? = null): Int {
         val frame = FramesIn(input)
@@ -456,8 +460,8 @@ class Host(
             val theirDigest = ByteArray(32).also(input::readFully)
             out.write(digest); out.flush()
             if (theirDigest.contentEquals(digest)) {
-                store.confirm(peer, before.ids, 0)
-                store.flag(COMPARE_ALL + peer, false)
+                store.confirm(peer, before.ids, 0); store.heldBack(peer, emptySet())
+                store.flag(COMPARE_ALL + peer, false); store.flag(UNLEVEL + peer, false)
                 out.writeBoolean(true); out.flush(); changed(0); return false
             }
             // Usually each side names only what the other has not confirmed. Everything is compared after
@@ -481,22 +485,27 @@ class Host(
             // before the export, so nothing saved later is counted as delivered.
             val owed = store.owed(peer)
             val sent = if (fast) owed.ids else PeerInventory(store).ids
-            if (fast) wire.pushOwed(store, owed, theirs) else wire.push(store, theirs)
+            // A change held back for a missing PDF was not sent, so it stays owed until the file is back.
+            val held = if (fast) wire.pushOwed(store, owed, theirs) else wire.push(store, theirs)
             // The device says when its import is durable, and what it then holds. Only then is a change
             // counted as received.
             check(input.readUnsignedByte() == 1)
             val theirLevel = ByteArray(36).also(input::readFully)
-            store.confirm(peer, sent, received)
             val level = theirLevel.contentEquals(store.brief().level())
+            val differed = store.flag(UNLEVEL + peer)
+            // Before the receipt is counted, so that nothing shows "synced" in between.
+            store.flag(UNLEVEL + peer, !level)
+            val news = store.heldBack(peer, held)
+            store.confirm(peer, sent - held, received)
             store.flag(COMPARE_ALL + peer, !level)
             out.writeBoolean(true); out.writeByte(if (level) 1 else 0); out.flush()
-            if (received == 0) changed(0)
+            if (received == 0 || differed == level || news) changed(0)
             return false
         }
         val snapshot = PeerInventory(store, legacy = true)
         val mine = snapshot.ids
         if (wire.sameInventory(snapshot)) {
-            store.confirm(peer, mine, 0)
+            store.confirm(peer, mine, 0); store.heldBack(peer, emptySet())
             out.writeBoolean(true); out.flush(); changed(0); return false
         }
         val theirs = wire.inventory()
@@ -504,7 +513,7 @@ class Host(
         val received = if (theirs != mine) wire.pull(store, peer) else 0
         if (received != 0) changed(received)
         if (!pairing.authorized(token)) return false
-        if (theirs != mine) wire.push(store, theirs, legacy = true)
+        store.heldBack(peer, if (theirs != mine) wire.push(store, theirs, legacy = true) else emptySet())
         // An older device sends no receipt, so only what it listed itself is known to be there.
         store.confirm(peer, mine intersect theirs, received)
         out.writeBoolean(true)
@@ -624,8 +633,8 @@ class Peer(private val endpoint: Endpoint, private val peer: String = MAC) : Clo
         val theirDigest = ByteArray(32).also(wire.input::readFully)
         if (theirDigest.contentEquals(digest)) {
             check(wire.input.readBoolean())
-            store.confirm(peer, before.ids, 0)
-            store.flag(COMPARE_ALL + peer, false)
+            store.confirm(peer, before.ids, 0); store.heldBack(peer, emptySet())
+            store.flag(COMPARE_ALL + peer, false); store.flag(UNLEVEL + peer, false)
             return 0
         }
         val offered = wire.input.readUnsignedByte() == 1
@@ -638,7 +647,7 @@ class Peer(private val endpoint: Endpoint, private val peer: String = MAC) : Clo
         if (all != null) all.send(wire.out) else wire.list(before.ids + brief.present + brief.partial)
         val theirs = wire.inventory()
         check(store.privacyEpoch == epoch) { "Privacy changed during sync. Retry." }
-        if (fast) wire.pushOwed(store, before, theirs) else wire.push(store, theirs)
+        val held = if (fast) wire.pushOwed(store, before, theirs) else wire.push(store, theirs)
         val n = wire.pull(store, peer)
         // The import above is durable. Say so, and what this device now holds, so the Mac can count its
         // changes as received and both can tell whether they are level.
@@ -647,7 +656,9 @@ class Peer(private val endpoint: Endpoint, private val peer: String = MAC) : Clo
         // The Mac imports before it answers, so this answer is its receipt for what was pushed.
         check(wire.input.readBoolean())
         val level = wire.input.readUnsignedByte() == 1
-        store.confirm(peer, all?.ids ?: before.ids, n)
+        store.flag(UNLEVEL + peer, !level)
+        store.heldBack(peer, held)
+        store.confirm(peer, (all?.ids ?: before.ids) - held, n)
         store.flag(COMPARE_ALL + peer, !level)
         return n
     }
@@ -657,14 +668,14 @@ class Peer(private val endpoint: Endpoint, private val peer: String = MAC) : Clo
         val mine = snapshot.ids
         if (wire.sameInventory(snapshot)) {
             check(wire.input.readBoolean())
-            store.confirm(peer, mine, 0)
+            store.confirm(peer, mine, 0); store.heldBack(peer, emptySet())
             return 0
         }
         snapshot.send(wire.out)
         val theirs = wire.inventory()
         var n = 0
         if (theirs != mine) {
-            wire.push(store, theirs, true)
+            store.heldBack(peer, wire.push(store, theirs, true))
             n = wire.pull(store, peer)
             if (n != 0) onIncoming(n)
         }

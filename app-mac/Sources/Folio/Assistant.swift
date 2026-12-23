@@ -28,8 +28,9 @@ enum KeyStore {
         var status = SecItemUpdate(query(p) as CFDictionary, [kSecValueData: data] as CFDictionary)
         if status == errSecItemNotFound { status = SecItemAdd(query(p).merging([kSecValueData: data, kSecAttrAccessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly, kSecAttrLabel: "Folio Preview \(p.name) key"]) { $1 } as CFDictionary, nil) }
         guard status == errSecSuccess else { throw HelperError(code: "keychain", message: "The key could not be saved to your keychain.") }
+        NotificationCenter.default.post(name: .keysChanged, object: nil)
     }
-    static func remove(_ p: Provider) { SecItemDelete(query(p) as CFDictionary) }
+    static func remove(_ p: Provider) { SecItemDelete(query(p) as CFDictionary); NotificationCenter.default.post(name: .keysChanged, object: nil) }
 }
 
 @MainActor @Observable final class AssistantModel {
@@ -110,7 +111,7 @@ enum KeyStore {
     func reworded(_ text: String) -> Bool { guard canReplace || canReword, let r = range, let e = editor, NSMaxRange(r) <= (e.liveText as NSString).length, (e.liveText as NSString).substring(with: r) == selection else { return false }; e.text.breakUndoCoalescing(); e.text.replace(r, with: text, select: NSRange(location: r.location, length: (text as NSString).length)); e.text.undoManager?.setActionName("Reword"); e.focusText(); inspector?.flash("Reworded"); return true }
     /// What one request for a wording would send and cost, and the wording it brings back. Nothing is replaced by it.
     func revision() -> [String: JSON]? { guard let s = session else { return nil }; var p = service(about(s)); p["revise"] = "true"; p["png"] = nil; return p }
-    func revised() async throws -> Wording { guard var p = revision() else { throw HelperError(code: "stale", message: "Select the words again.") }; let provider = provider; p["key"] = .string(provider == .plan ? try await PlanAccount.fresh(library).access : provider.cloud ? KeyStore.read(provider) ?? "" : ""); return try await library.call("asked", .object(p), timeout: 600) }
+    func revised(priced: String) async throws -> Wording { guard priced == choice else { throw HelperError(code: "stale", message: "The AI service was changed. See what is sent now, then ask again.") }; guard var p = revision() else { throw HelperError(code: "stale", message: "Select the words again.") }; let provider = provider; p["key"] = .string(provider == .plan ? try await PlanAccount.fresh(library).access : provider.cloud ? KeyStore.read(provider) ?? "" : ""); try Task.checkCancellation(); return try await library.call("asked", .object(p), timeout: 600) }
     struct Wording: Decodable { let text, route: String }
     var canSend: Bool { Reports.mayGenerate && !blocked && !needsSetup && phase != .sending && !question.trimmingCharacters(in: .whitespaces).isEmpty && (!selection.isEmpty || picture != nil || evidence.contains(where: \.on) || web && provider == .router) }
     var chosen: [Evidence] { evidence.filter(\.on) }
@@ -122,7 +123,9 @@ enum KeyStore {
         if provider == .ollama { struct M: Decodable { let models: [String] }
             Task { let m: M? = try? await library.call("models", timeout: 8); models = m?.models ?? []; if let first = m?.models.first, !(m?.models.contains(provider.model) ?? false) { provider.model = first } } }
     }
-    func noteChanged() { turn += 1; stop(); reset(); offersCheck = false; held = false }
+    /// Something else is asked now. What is still on its way ends, so it can neither land here nor go on unseen.
+    private func anew() { turn += 1; stop(); reset() }
+    func noteChanged() { anew(); offersCheck = false; held = false }
     private func reset() { phase = .ready; doc = nil; chosenSections = []; active = nil; web = false; progress = ""; talk = ""; after = ""; said = []; next = nil; nextSends = nil; selectedIn = nil; sends = nil; evidence = []; memory = nil; memoryText = nil; loadEarlier() }
     /// Follows the selection until a question is being answered. Looking never sends anything.
     func selectionMoved() {
@@ -142,11 +145,11 @@ enum KeyStore {
         else if let p = area.activePages, !p.selectedText.isEmpty { selection = p.selectedText; origin = "\(p.session.title), page \(p.label)"; sources.insert(p.session.id); selectedIn = (p.session.id, p.page) }
     }
     func begin() { check(); if phase != .sending { reset(); held = false; capture(); if question.isEmpty { question = Self.prompts[0] } } }
-    func beginPassage(_ p: Passage, in s: NoteSession) { workspace?.showInspector(.assistant); check(); reset(); capture(); sources.insert(s.id); selection = ""; picture = nil; strokes = []; origin = "\(s.title), page \(p.label)"; held = true; question = "Explain"; evidence = [Evidence(id: p.id, title: s.title, label: p.label, quote: p.quote, on: true)] }
+    func beginPassage(_ p: Passage, in s: NoteSession) { workspace?.showInspector(.assistant); check(); anew(); capture(); sources.insert(s.id); selection = ""; picture = nil; strokes = []; origin = "\(s.title), page \(p.label)"; held = true; question = "Explain"; evidence = [Evidence(id: p.id, title: s.title, label: p.label, quote: p.quote, on: true)] }
     /// The passages of one comparison, with the question what speaks against it. Each can be left out before anything is sent.
-    func beginEvidence(_ t: EvidenceReport.Thread) { workspace?.showInspector(.assistant); check(); reset(); held = true; picture = nil; strokes = []; selection = t.statements.map(\.text).joined(separator: "\n"); origin = t.topic
+    func beginEvidence(_ t: EvidenceReport.Thread) { workspace?.showInspector(.assistant); check(); anew(); held = true; picture = nil; strokes = []; selection = t.statements.map(\.text).joined(separator: "\n"); origin = t.topic
         evidence = t.columns.compactMap { c in c.id.map { Evidence(id: $0, title: c.title, label: c.label ?? "\(c.page + 1)", quote: c.quote, on: true) } }; question = "What speaks against this, and what would settle it?"; refreshSends() }
-    func beginCompare() { check(); reset(); held = true; selection = ""; picture = nil; origin = session?.document.project ?? ""; question = "Compare sources"; loadEvidence(select: true) }
+    func beginCompare() { check(); anew(); held = true; selection = ""; picture = nil; origin = session?.document.project ?? ""; question = "Compare sources"; loadEvidence(select: true) }
     func loadEvidence(select: Bool = false) {
         guard let s = session else { return }
         Task {
@@ -174,11 +177,11 @@ enum KeyStore {
     func look(before: Bool = false) { guard let s = session, phase != .sending else { return }; var p = about(s); if before { p["before"] = "true" }; held = true; phase = .sending; progress = "Looking in your papers and notes"; doc = nil; turn += 1; let t = turn
         task = Task { do { guard await s.flush() else { throw HelperError(code: "failed", message: "Save this note before asking.") }; let a: AnswerDoc = try await library.call("look", .object(p), timeout: 60); guard mine(t, s.id) else { return }; doc = a; phase = .done } catch { if mine(t, s.id) { fail(error) } } } }
     /// Sends only when the panel has said where it goes and what it can cost.
-    func send() { guard canSend, sends?.known == true, let s = session else { return }; var p = service(about(s)); if fresh { p["fresh"] = "true" }; fresh = false; doc = nil; run(p, "Waiting for \(provider.company)") }
+    func send() { guard canSend, sends?.known == true, let s = session else { return }; guard stated == choice else { return refreshSends() }; var p = service(about(s)); if fresh { p["fresh"] = "true" }; fresh = false; doc = nil; run(p, "Waiting for \(provider.company)") }
     private func again(_ n: Next, _ s: NoteSession) -> [String: JSON] { var p = service(about(s)); p["answer"] = .string(doc?.id ?? ""); if let x = n.section { p["section"] = .string(x) }; if let h = n.how { p["how"] = .string(h) }; p["png"] = nil; return p }
     /// Shows what one more request would send and cost. Nothing goes out before `sendNext`.
-    func prepare(_ n: Next?) { next = n; nextSends = nil; guard let n, let s = session else { return }; let p = again(n, s), t = turn; Task { let x: Sends? = try? await library.call("sends", .object(p), timeout: 10); if mine(t, s.id), next == n { nextSends = x } } }
-    func sendNext() { guard Reports.mayGenerate, let n = next, nextSends?.known == true, let s = session, settled else { return }; let p = again(n, s); next = nil; nextSends = nil; active = nil; run(p, "\(n.title): waiting for \(provider.company)") }
+    func prepare(_ n: Next?) { next = n; nextSends = nil; guard let n, let s = session else { return }; let p = again(n, s), t = turn, c = choice; Task { let x: Sends? = try? await library.call("sends", .object(p), timeout: 10); if mine(t, s.id), next == n, choice == c { nextSends = x; nextStated = c } } }
+    func sendNext() { guard Reports.mayGenerate, let n = next, nextSends?.known == true, let s = session, settled else { return }; guard nextStated == choice else { return prepare(n) }; let p = again(n, s); next = nil; nextSends = nil; active = nil; run(p, "\(n.title): waiting for \(provider.company)") }
     private func run(_ request: [String: JSON], _ says: String) {
         guard let s = session else { return }
         held = true; phase = .sending; progress = says; chosenSections = []; turn += 1; let provider = provider, t = turn
@@ -186,7 +189,7 @@ enum KeyStore {
             do {
                 guard await s.flush() else { throw HelperError(code: "failed", message: "Save this note before asking.") }
                 var p = request; p["key"] = .string(provider == .plan ? try await PlanAccount.fresh(library).access : provider.cloud ? KeyStore.read(provider) ?? "" : "")
-                guard mine(t, s.id) else { return }
+                guard mine(t, s.id) else { return }; try Task.checkCancellation()
                 let a: AnswerDoc = try await library.call("asked", .object(p), timeout: 600) { part in DispatchQueue.main.async { guard self.mine(t, s.id), self.phase == .sending else { return }; if let d = part.answer { self.doc = d }; if let w = part.says { self.progress = w } } }
                 guard mine(t, s.id) else { return }
                 doc = a; phase = .done; loadEarlier()
@@ -201,8 +204,15 @@ enum KeyStore {
     func allowCost() { unpriced = false; Task { let _: Ignored? = try? await library.call("aiLimits", ["allow": .string(provider.rawValue), "yes": "true"]); if case .failed = phase, doc == nil { phase = .ready }; refreshSends(); if next != nil { prepare(next) } } }
     struct Ignored: Decodable {}
     /// What would be sent, asked of the same code that sends it.
-    func refreshSends() { guard let s = session, provider.cloud || provider == .ollama || provider == .demo, !localOnly || !provider.cloud, !question.isEmpty else { sends = nil; return }; let p = service(about(s)), q = question, t = turn; sends = nil
-        Task { let x: Sends? = try? await library.call("sends", .object(p), timeout: 10); if mine(t, s.id), question == q { sends = x } } }
+    func refreshSends() { guard let s = session, provider.cloud || provider == .ollama || provider == .demo, !localOnly || !provider.cloud, !question.isEmpty else { sends = nil; return }; let p = service(about(s)), q = question, t = turn, c = choice; sends = nil; asked = c
+        Task { let x: Sends? = try? await library.call("sends", .object(p), timeout: 10); if mine(t, s.id), question == q, choice == c { sends = x; stated = c } } }
+    /// The service and model a shown cost is for. Nothing is sent under the cost of another one.
+    var choice: String { provider.rawValue + "|" + provider.model }
+    @ObservationIgnored private var stated = ""
+    @ObservationIgnored private var asked = ""
+    @ObservationIgnored private var nextStated = ""
+    /// Settings names the service for every window. An answer on its way keeps the one it was sent to.
+    func followSettings() { guard phase != .sending else { return }; guard let p = Provider(rawValue: Preferences.store.string(forKey: "provider") ?? "") else { return }; if p != provider { provider = p; refreshSends() } else if asked != choice { refreshSends() } }
     /// What can be drawn from the words selected, or from the passages of the answer, without asking anyone.
     private(set) var figures: [LiveFigure] = []
     private struct Figures: Decodable { let items: [LiveFigure] }
@@ -218,7 +228,7 @@ enum KeyStore {
     func choose(_ s: AnswerDoc.Section) { let g = Set(s.under); chosenSections = g.isSubset(of: chosenSections) ? chosenSections.subtracting(g) : chosenSections.union(g) }
     var picked: [String] { doc?.sections.map(\.id).filter(chosenSections.contains) ?? [] }
     func follow(_ alias: String) { guard let x = doc?.sources.first(where: { $0.alias == alias }), !x.own else { return }; workspace?.follow(x.link, beside: true) }
-    func followUp() { guard let d = doc else { return }; talk = String((talk + "\n\nQuestion: \(d.question)\nAnswer: " + d.sections.map(\.plain).joined(separator: "\n")).suffix(14_000)); said.append(d.id); after = d.title; question = ""; doc = nil; phase = .ready }
+    func followUp() { guard let d = doc else { return }; talk = String((talk + "\n\nQuestion: \(d.question)\nAnswer: " + d.unsourced).suffix(14_000)); said.append(d.id); after = d.title; question = ""; doc = nil; phase = .ready }
     func forgetTalk() { talk = ""; after = ""; said = []; refreshSends() }
     func stop() { task?.cancel(); task = nil }
     /// Turning outside AI off also ends what is already on its way.
@@ -253,11 +263,11 @@ enum KeyStore {
         pause?.cancel()
         pause = Task { [weak self] in
             try? await Task.sleep(for: .seconds(20))
-            guard !Task.isCancelled, let self, pauseNote == session?.id, Date().timeIntervalSince(lastOffer) > 60, let e = workspace?.area.activeEditor else { return }
+            guard !Task.isCancelled, let self, phase != .sending, pauseNote == session?.id, Date().timeIntervalSince(lastOffer) > 60, let e = workspace?.area.activeEditor else { return }
             let t = e.liveText as NSString, line = t.lineRange(for: NSRange(location: min(e.text.selectedRange().location, t.length), length: 0))
             guard line.length > 60 else { return }
             lastOffer = Date()
-            workspace?.area.offer("Check the reasoning in this paragraph?", "Review\u{2026}") { [weak self] in guard let self else { return }; e.text.setSelectedRange(line); question = "Check reasoning"; workspace?.showInspector(.assistant); check(); reset(); capture() }
+            workspace?.area.offer("Check the reasoning in this paragraph?", "Review\u{2026}") { [weak self] in guard let self, phase != .sending, NSMaxRange(line) <= (e.liveText as NSString).length else { return }; e.text.setSelectedRange(line); question = "Check reasoning"; workspace?.showInspector(.assistant); check(); reset(); capture() }
         }
     }
 }
@@ -305,6 +315,8 @@ struct AssistantPanel: View {
     private enum Sheet: String, Identifiable { case export, expect, reword, practice; var id: String { rawValue } }
     @State private var sheet: Sheet?
     @State private var limits = false
+    /// Said beside the limits, because a cost nobody can name is not in the month's sum.
+    static let uncounted = "Requests with an unknown price are not counted in the limits below, so what they cost can go beyond them. They are sent only where you allowed unknown cost."
     /// No service may be asked, because the person has not allowed it or the note is private. Looking on this Mac still works.
     private var alone: Bool { model.provider.cloud && (!outside || model.blocked) }
     @State private var place = ScrollPosition(); @State private var below = false; @State private var following = false; @FocusState private var asking: Bool
@@ -323,14 +335,18 @@ struct AssistantPanel: View {
             Divider()
             // What comes next is always in the same place, however long the text above it is.
             foot.padding(.horizontal, 16).padding(.vertical, 10)
-        }.onAppear { outside = OutsideAI.allowed; model.check(); model.selectionMoved(); model.loadEarlier(); model.refreshSends() }
-            .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in if outside != OutsideAI.allowed { outside = OutsideAI.allowed; if !outside { model.permissionEnded() }; model.check(); model.refreshSends() } }
+        }.onAppear { outside = OutsideAI.allowed; model.followSettings(); model.check(); model.selectionMoved(); model.loadEarlier(); model.refreshSends() }
+            .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in if outside != OutsideAI.allowed { outside = OutsideAI.allowed; if !outside { model.permissionEnded() }; model.check(); model.refreshSends() }; model.followSettings() }
+            .onReceive(NotificationCenter.default.publisher(for: .keysChanged).receive(on: DispatchQueue.main)) { _ in model.check(); model.refreshSends() }
             .task(id: "\(model.doc?.id ?? "")|\(model.doc?.sections.count ?? 0)|\(model.selection)") { await model.findFigures() }
             .onChange(of: [model.question, model.selection, model.depth, model.provider.rawValue, model.provider.model, model.chosen.map(\.id).joined(), "\(model.web)", model.memory?.id ?? "", model.after]) { model.refreshSends() }
             .environment(\.openURL, OpenURLAction { url in if url.scheme == "folio-source" { model.follow(url.host() ?? "") }; return .handled })
             .sheet(item: $sheet) { s in switch s { case .export: ReasoningSheet(model: model) { sheet = nil }; case .expect: ExpectSheet(model: model) { sheet = nil }; case .reword: RewordSheet(model: model) { sheet = nil }; case .practice: PracticeSheet(model: model) { sheet = nil } } }
             .sheet(item: $reported) { s in if let url = Reports.address { ReportSheet(words: (model.doc?.sections ?? []).filter { s.under.contains($0.id) }.map(\.plain).joined(separator: "\n\n"), model: s.makers.flatMap { $0.isEmpty ? nil : $0 } ?? "unknown", url: url) { reported = nil } } }
-            .sheet(isPresented: $limits) { AnswerLimits(library: model.library) { limits = false; model.refreshSends() } }
+            .sheet(isPresented: $limits) { VStack(spacing: 0) {
+                Text(Self.uncounted).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding([.horizontal, .top], 20)
+                AnswerLimits(library: model.library) { limits = false; model.refreshSends() }
+            }.frame(width: 460) }
     }
     private func toEnd() { following = true; move(.workspace) { place.scrollTo(edge: .bottom) } }
     @ViewBuilder private var foot: some View {

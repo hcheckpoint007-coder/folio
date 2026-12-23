@@ -20,6 +20,12 @@ private fun Doc.searchable(): String = buildString {
 
 private fun Doc.transcripts() = strokes.asSequence().map { it.transcript }.filterNot { it.isBlank() }.toList()
 
+/** The title in what the search keeps of a note, or without one the first words of its text: never the project it lies in. See [searchable]. */
+internal fun String.words(project: String, tags: List<String>): String {
+    val lines = lines(); if (lines.size > 6) return lines[0].ifBlank { lines.drop(6).firstOrNull { it.isNotBlank() && it !in tags }.orEmpty() }
+    val inside = token.findAll(project).joinToString(" ", " ", " ") { it.value }
+    return if (inside.isBlank()) this else substringBefore(inside).ifBlank { substringAfter(inside) }
+}
 internal fun SQLiteConnection.index(revision: Revision, base: Revision? = null) {
     val doc = revision.doc
     // Pure ink edits don't change search terms. Compare everything except
@@ -84,14 +90,15 @@ class GalleryResult internal constructor(
 )
 
 /** Only what will be shown is read: every hit loads its whole document, strokes included. */
-internal fun SQLiteConnection.find(query: String, most: Int = 100, load: (String) -> Doc): List<Hit> =
-    lookup(query, null).take(most).map { load(it.head).hit(it.terms) }
+internal fun SQLiteConnection.find(query: String, most: Int = 100, load: (String) -> Doc?): List<Hit> =
+    lookup(query, null).take(most).mapNotNull { load(it.head)?.hit(it.terms) }
 
 internal fun SQLiteConnection.gallery(options: GalleryFilter): GalleryResult {
     // The projection normalizes project names. Read the original spelling from
     // one current revision per project, never reconstructing any stroke chains.
-    val projects = strings("""SELECT coalesce(json_extract(CAST(payload AS TEXT),'$.data.project'),'Inbox')
-        FROM journal WHERE id IN (SELECT min(head) FROM library WHERE deleted=0 GROUP BY project)""")
+    // Of one that is damaged only the lower case of the index is left.
+    val projects = strings("""SELECT CASE WHEN json_valid(CAST(payload AS TEXT)) THEN coalesce(json_extract(CAST(payload AS TEXT),'$.data.project'),'Inbox') ELSE library.project END
+        FROM library JOIN journal ON journal.id=library.head WHERE head IN (SELECT min(head) FROM library WHERE deleted=0 GROUP BY project)""")
     val conflicts = strings("SELECT doc FROM heads GROUP BY doc HAVING count(*)>1 LIMIT 1")
     return GalleryResult(lookup(options.query, options), projects.sorted(), conflicts.isNotEmpty())
 }
@@ -134,13 +141,15 @@ private fun SQLiteConnection.lookup(query: String, options: GalleryFilter?): Lis
     }
     val filtered = clauses.toList()
     val filterArgs = args.toList()
-    val useFts = terms.isNotEmpty() && strings("SELECT value FROM settings WHERE name='index'").single() == "fts5"
+    val indexed = terms.isNotEmpty() && strings("SELECT value FROM settings WHERE name='index'").single() == "fts5"
+    // The index holds whole runs of letters. A script written without spaces makes one run of a sentence, so its words are looked for inside.
+    val (inside, starting) = terms.partition(::unspaced)
+    val useFts = indexed && starting.isNotEmpty()
     if (useFts) {
         clauses += "words MATCH ?"
-        args += terms.joinToString(" AND ") { "\"$it\"*" }
-    } else {
-        terms.forEach { clauses += "instr(words.body,?)>0"; args += " $it" }
-    }
+        args += starting.joinToString(" AND ") { "\"$it\"*" }
+    } else starting.forEach { clauses += "instr(words.body,?)>0"; args += " $it" }
+    inside.forEach { clauses += "instr(words.body,?)>0"; args += it }
     val order = if (useFts) "rank, " else ""
     val from = if (terms.isEmpty()) "library" else "words JOIN library ON library.rowid=words.rowid"
     val limit = if (options == null || q.isNotBlank()) "LIMIT 100" else ""
@@ -167,24 +176,50 @@ private fun SQLiteConnection.lookup(query: String, options: GalleryFilter?): Lis
     val titleSearch = trash && query.isNotBlank()
     if (!byTitle && !titleSearch) return entries
     val labels = entries.mapNotNull { entry ->
-        val title = strings("""SELECT coalesce(json_extract(CAST(payload AS TEXT),'$.data.title'),'Untitled')
+        val title = strings("""SELECT CASE WHEN json_valid(CAST(payload AS TEXT)) THEN coalesce(json_extract(CAST(payload AS TEXT),'$.data.title'),'Untitled') ELSE 'Untitled' END
             FROM journal WHERE id=?""", entry.head).single()
         if (titleSearch && !title.contains(query, true)) null else entry to title.lowercase()
     }
     return (if (byTitle) labels.sortedBy { it.second } else labels).map { it.first }
 }
 
+/** Chinese, Japanese, Thai, Lao, Khmer and Burmese are written without spaces between words. */
+internal fun unspaced(term: String) = term.codePoints().anyMatch {
+    when (Character.UnicodeScript.of(it)) {
+        Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA, Character.UnicodeScript.THAI,
+        Character.UnicodeScript.LAO, Character.UnicodeScript.KHMER, Character.UnicodeScript.MYANMAR -> true
+        else -> false
+    }
+}
+
+/** Where a term stands as the search finds it: at the start of a word. */
+private fun String.wordAt(term: String): Int? {
+    var at = indexOf(term, ignoreCase = true)
+    if (unspaced(term)) return at.takeIf { it >= 0 }
+    while (at >= 0) {
+        if (at == 0 || !(this[at - 1].isLetterOrDigit() || Character.getType(this[at - 1]) in MARKS)) return at
+        at = indexOf(term, at + 1, ignoreCase = true)
+    }
+    return null
+}
+private val MARKS = setOf(Character.NON_SPACING_MARK.toInt(), Character.COMBINING_SPACING_MARK.toInt(), Character.ENCLOSING_MARK.toInt(), Character.LETTER_NUMBER.toInt(), Character.OTHER_NUMBER.toInt())
+
 internal fun Doc.hit(terms: List<String>): Hit {
     if (terms.isEmpty()) return Hit(this, text.ifBlank { title }.take(150))
+    // The place that has every word, else the first one that has the most of them.
+    var best: Hit? = null; var most = 0
     fun candidate(content: String, page: Int? = null, typed: Boolean = false, ink: folio.ink.InkTarget? = null): Hit? {
         if (content.isBlank()) return null
-        val offset = terms.firstNotNullOfOrNull { content.indexOf(it, ignoreCase = true).takeIf { i -> i >= 0 } }
-            ?: return null
+        val places = terms.mapNotNull { content.wordAt(it) }
+        if (places.size <= most) return null
+        val offset = places.first()
         val start = maxOf(0, offset - 48)
         val end = minOf(content.length, start + 150)
-        val snippet = (if (start > 0) "…" else "") +
-            content.substring(start, end).replace('\n', ' ') + (if (end < content.length) "…" else "")
-        return Hit(this, snippet, page, offset.takeIf { typed }, ink)
+        val snippet = (if (start > 0) "\u2026" else "") +
+            content.substring(start, end).replace('\n', ' ') + (if (end < content.length) "\u2026" else "")
+        most = places.size
+        best = Hit(this, snippet, page, offset.takeIf { typed }, ink)
+        return best.takeIf { most == terms.size }
     }
     candidate(text, typed = true)?.let { return it }
     for (e in excerpts) candidate(e.comment + "\n" + e.quote + "\n" + e.claim, e.page)?.let { return it }
@@ -193,5 +228,5 @@ internal fun Doc.hit(terms: List<String>): Hit {
     for (s in strokes) candidate(s.transcript, s.page,
         ink = folio.ink.InkTarget(s.id, listOf(s.id), s.page, folio.ink.InkSource.REVIEWED_ANCHOR))?.let { return it }
     for ((page, content) in pageText.withIndex()) candidate(content, page)?.let { return it }
-    return Hit(this, text.ifBlank { title }.take(150))
+    return best ?: Hit(this, text.ifBlank { title }.take(150))
 }

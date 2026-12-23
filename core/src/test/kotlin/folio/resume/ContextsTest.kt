@@ -68,4 +68,36 @@ class ContextsTest {
         val c = CatchUps.of(Checkpoint("h", "r1"), before, before.copy(text = "Seaview hotel: ₹4,600 per night for 3 nights"))
         assertTrue("increases by ₹1,800" in c.changed!!.text, c.changed!!.text)
     }
+
+    @Test fun aLostSolutionIsSaidButNotGivenAway() {
+        val d = Doc(kind = Kind.DRAFT, text = "x^2 = 1\nx = 1"); val n = CatchUps.of(cp(d), null, d).next!!
+        assertTrue("loses a solution" in n.text, n.text); assertFalse("−1" in n.text || "-1" in n.text, n.text)
+    }
+    @Test fun twoSeparateProblemsAreNotOneProof() {
+        val apart = Doc(kind = Kind.DRAFT, text = "x = 4\n\nNext problem\n2x = 14\nx = 7")
+        assertTrue(Contexts.proof(apart) == null, "the second problem is not a wrong step from the first")
+        assertTrue(Contexts.proof(Doc(kind = Kind.DRAFT, text = "x = 4\ny = 9")) == null)
+    }
+
+    @Test fun anAmountThatStayedTheSameIsNotADifference() {
+        val was = Doc(id = "p", kind = Kind.DRAFT, text = "Print 15 copies at ₹8 each"); val c = CatchUps.of(Checkpoint("p", "r"), was, was.copy(text = "Print 12 copies at ₹8 each"))
+        assertFalse("Two amounts" in c.changed!!.text, c.changed!!.text); assertTrue("12 copies" in c.changed!!.text)
+    }
+
+    @Test fun aStepThatCannotBeCheckedIsNotTheFirstWrongOne() {
+        assertTrue(Contexts.proof(Doc(kind = Kind.DRAFT, text = "x^3 = 8\nx = 2")) == null, "it ends in a value and no step is known to be wrong")
+        // The first step that is wrong is still found after one that could not be checked.
+        val later = assertNotNull(Contexts.proof(Doc(kind = Kind.DRAFT, text = "x^3 = 8\n2x = 4\nx = 3")))
+        assertEquals("the first step that does not follow", later.signal); assertTrue(later.next!!.text.startsWith("Resume at “x = 3”"), later.next!!.text)
+    }
+    @Test fun aNegativeSolutionIsFinishedWork() {
+        for (t in listOf("2x = −8\nx = −4", "2x = -8\nx = -4", "x² = 16\nx = −4 or x = 4")) assertTrue(Contexts.proof(Doc(kind = Kind.DRAFT, text = t)) == null, t)
+        assertEquals("an unfinished solution", Contexts.proof(Doc(kind = Kind.DRAFT, text = "2x + 1 = −7\n2x = −8"))!!.signal)
+    }
+
+    @Test fun ordinarySentencesAreNotOpenActions() {
+        for (t in listOf("Introduction to algebra\nWelcome to the course", "There will be rain on Friday.\nThere will be sun on Monday.", "The author uses wood instead of steel."))
+            assertTrue(Contexts.meeting(Doc(kind = Kind.DRAFT, text = t)) == null, t)
+        assertNotNull(Contexts.meeting(Doc(kind = Kind.DRAFT, text = "Mira will send the draft Friday.\nDev must book the room.")))
+    }
 }

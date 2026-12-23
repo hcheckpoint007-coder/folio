@@ -70,7 +70,8 @@ object FollowUp {
         var t = text.trim()
         for (f in filler) if (t.lowercase().startsWith(f)) t = t.substring(f.length).replaceFirstChar { it.uppercase() }
         t = t.replace(Regex("\\s*\\((?![^)]*[=<>])[^)]{3,}\\)"), "")                       // asides, not bracketed maths
-        val cut = Regex("\\s+(—|–|-|because|which means|so that|, which)\\s+").find(t)
+        // Never at a minus sign: a dash with a number after it is arithmetic.
+        val cut = Regex("\\s+(—|–|-|because|which means|so that)\\s+(?![\\d(])|\\s*, which\\s+").find(t)
         if (cut != null && cut.range.first >= 12) { val rest = t.substring(cut.range.first); if (!(keepFormula && formula.containsMatchIn(rest))) t = t.substring(0, cut.range.first).trimEnd(',', ' ') + if (text.trim().endsWith("?")) "?" else "" }
         return t.replace(Regex("\\s{2,}"), " ").trim()
     }

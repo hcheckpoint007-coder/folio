@@ -45,6 +45,8 @@ internal class AiConnections(private val activity: MainActivity, private val ide
     private companion object {
         /** More than OpenRouter's web plugin charges for the five results Folio asks for. */
         const val SEARCH = "0.05"
+        /** What Test sends. Nothing of a note goes with it. */
+        const val PROBE = "Reply with OK"
         /** Stands for a request that never came to be. */
         val NotSent = AiHttp(CLAUDE, { false }, { error("") })
     }
@@ -272,10 +274,25 @@ internal class AiConnections(private val activity: MainActivity, private val ide
         if (noSpend && choice in connections.getValue(choice.provider).models && !AiRoutes.spendsNothing(cost(choice))) return onDone(Reason.SPEND.says)
         if (choice !in choices()) return onDone("Check access again in AI connections.")
         if (web && noSpend) return onDone("A web search is charged by OpenRouter, so it is off while Never spend additional money is on.")
+        counted(choice, question, text, png, stillAllowed, onDelta, web, if (web) Purpose.WEB_SEARCH else Purpose.INFERENCE, about, onDone)
+    }
+
+    /** Sends one short question to see whether a model answers. It can cost like any other, so it is set aside and written down like any other. */
+    internal fun test(choice: AiChoice, onDone: (String?) -> Unit = {}) {
+        if (closed || !enabled) return
+        counted(choice, PROBE, null, null, purpose = Purpose.CONNECTION_TEST) { said ->
+            if (said != null) { connections.getValue(choice.provider).status = said; draw() }
+            onDone(said)
+        }
+    }
+
+    /** Every request that can cost something goes through here. */
+    private fun counted(choice: AiChoice, question: String, text: String?, png: ByteArray?, stillAllowed: () -> Boolean = { true },
+                        onDelta: (String) -> Unit = {}, web: Boolean = false, purpose: Purpose, about: AiAbout? = null, onDone: (String?) -> Unit) {
         // The most it can cost is set aside before anything is sent, in one step, so that two requests cannot share the last of a limit.
         val cost = cost(choice, question, text, png != null, web); val id = folio.uid(); val route = choice.provider.label; val began = android.os.SystemClock.elapsedRealtime()
         try { purse.reserve(id, route, choice.model, cost.most, cost.plan) } catch (limit: folio.answer.OverLimit) { return onDone(limit.message) }
-        run(choice.provider, choice, question, text, png, onDelta, onDone, web, stillAllowed, if (web) Purpose.WEB_SEARCH else Purpose.INFERENCE, about) { request, failure ->
+        run(choice.provider, choice, question, text, png, onDelta, onDone, web, stillAllowed, purpose, about) { request, failure ->
             val ms = android.os.SystemClock.elapsedRealtime() - began; val http = request as? AiHttp; val actual = http?.used?.cost?.let(folio.answer.Purse::nano)
             runCatching { when {
                 failure == null -> purse.done(id, actual, http?.used?.input, http?.used?.output, ms)
@@ -465,8 +482,12 @@ internal class AiConnections(private val activity: MainActivity, private val ide
                     val actions = row()
                     actions.mount(button("Check access") { allowOutside { run(id) } }, 0, WRAP, 1f)
                     if (model != null && (!noSpend || AiRoutes.spendsNothing(cost(model)))) actions.mount(button("Test") {
-                        dialog("Test ${id.label}?", label("Send “Reply with OK” to ${model.display}. This uses plan allowance or API credit and may cost money. No note content is sent."), "Send test") {
-                            run(id, model, "Reply with OK", purpose = Purpose.CONNECTION_TEST)
+                        // Where the cost is not known, sending is allowed in words first, as it is for a question.
+                        val loose = cost(model, PROBE, null, false).let { it.most == null && !it.plan } && !purse.allows(id.label)
+                        dialog("Test ${id.label}?", label("Send “$PROBE” to ${model.display}. This uses plan allowance or API credit and may cost money. No note content is sent." +
+                            if (loose) "\n\n${id.label} does not say beforehand what a request costs. This also allows unknown cost for later questions to ${id.label}. You can stop that in Limits and record." else ""), if (loose) "Allow and send test" else "Send test") {
+                            if (loose) runCatching { purse.allow(id.label, true) }
+                            test(model)
                         }
                     }, 0, WRAP, 1f)
                     body.mount(actions, FILL)

@@ -59,7 +59,8 @@ class RouterSignIn(private val exchange: (String) -> Pair<Int, String> = ::post)
         val query = path?.substringAfter('?', "")?.split('&')?.filter { '=' in it }
             ?.associate { runCatching { URLDecoder.decode(it.substringBefore('='), "UTF-8") to URLDecoder.decode(it.substringAfter('='), "UTF-8") }.getOrDefault("" to "") }.orEmpty()
         if (path?.substringBefore('?') != "/callback") { answer(socket, 404, "Nothing here", ""); return null }
-        if ("error" in query) { answer(socket, 200, "Not connected", "You can close this page and return to Folio."); throw Declined() }
+        // A refusal with another sign-in's state is not this one's. Without any it is taken as the person saying no.
+        if ("error" in query && query["state"].let { it == null || MessageDigest.isEqual(it.toByteArray(), state.toByteArray()) }) { answer(socket, 200, "Not connected", "You can close this page and return to Folio."); throw Declined() }
         val code = query["code"].orEmpty()
         if (code.isEmpty() || !MessageDigest.isEqual(query["state"].orEmpty().toByteArray(), state.toByteArray())) {
             answer(socket, 400, "This link does not belong to a sign-in Folio started", "Return to Folio and try again."); return null

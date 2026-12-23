@@ -117,7 +117,7 @@ internal fun MainActivity.aiStudio() {
         val text = doc.studyText(); val rate = Regex("(\\d+(?:\\.\\d+)?)\\s+\\w+\\s+(?:per|a|each)\\s+minute", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)?.toDoubleOrNull()
         val curve = text.lines().firstOrNull { l -> runCatching { folio.compute.Algebra.read(l.trim()) }.getOrNull() is folio.compute.Written.Curve }
         choices("Explain with an animation", listOfNotNull("A constant rate" + (rate?.let { " ($it a minute)" } ?: "") to { animateRate(rate ?: 3.0, 6.0) },
-            "A curve with dials" + (curve?.let { " ($it)" } ?: "") to { workLocally(folio.answer.Act.GRAPH, listOf(curve?.trim() ?: "y = x² + 2x + 1")) },
+            "A curve with dials" + (curve?.let { " ($it)" } ?: "") to { workLocally(folio.answer.Act.GRAPH, listOf(curve?.trim() ?: "y = x² + 2x + 1"), doc.takeIf { curve != null }) },
             "A tank emptying at a constant rate" to { animateTank() }))
     }
     go("Mind map", "A map of the headings and bookmarks you can move, zoom and open from, with an outline beside it. Works offline") { mindMapOffline() }
@@ -125,6 +125,7 @@ internal fun MainActivity.aiStudio() {
     go("Unfinished work", "Long work you paused, or that was interrupted. It waits for you; nothing restarts by itself") { unfinishedWork() }
     go("Change these cards", "Make saved cards shorter or change one answer, by asking once. Works offline") { changeCards() }
     go("Correct a number", "Fix a misread or changed number and review everything Folio made from it, before anything changes") { correctNumber() }
+    if (useBook.kept() != null) go("Take back the last correction", "The number and every change kept with it, as one step. Writing made since stays") { undoCorrection() }
     go("Work out the total", "“15 copies at ₹8 each” becomes a total that follows a corrected number") { workOutTotal() }
     go("Voice note", "Speak, and the tablet writes it down without sending the sound anywhere") { voiceNote() }
     head("Help")
@@ -230,7 +231,7 @@ internal fun MainActivity.runAi(job: AiJob) {
         fun fail(why: String) { active = false; trouble = null; need.text = why; send.text = "Try again"; update(); need.text = why; need.visibility = View.VISIBLE }
         work({
             check(unchanged())
-            if (job.picture == null || !c.vision) null else job.picture.invoke().let { image -> ByteArrayOutputStream().use { out -> check(image.compress(Bitmap.CompressFormat.PNG, 100, out)); image.recycle(); out.toByteArray() } }
+            if (job.picture == null || !c.vision) null else job.picture.invoke().let { image -> try { ByteArrayOutputStream().use { out -> check(image.compress(Bitmap.CompressFormat.PNG, 100, out)); out.toByteArray() } } finally { image.recycle() } }
         }, { if (open() && serial == token) fail(getString(R.string.ai_send_block)) }) { png ->
             if (!open() || serial != token) return@work
             need.text = getString(R.string.ai_waiting_for, c.provider.label)
@@ -309,8 +310,10 @@ private fun MainActivity.nameIt() {
 internal fun numberedInk(lines: List<List<Stroke>>): Bitmap {
     val ink = lines.flatten(); val box = ink.extent(); val plain = ink.raster(box)
     val ratio = plain.width / box.width(); val side = (46 * ratio).toInt()
-    val out = createBitmap(plain.width + side, plain.height)
-    val c = Canvas(out); c.drawColor(android.graphics.Color.WHITE); c.drawBitmap(plain, side.toFloat(), 0f, null); plain.recycle()
+    val out = try {
+        createBitmap(plain.width + side, plain.height).also { Canvas(it).apply { drawColor(android.graphics.Color.WHITE); drawBitmap(plain, side.toFloat(), 0f, null) } }
+    } finally { plain.recycle() }
+    val c = Canvas(out)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xffc62828.toInt(); textSize = 20f * ratio; typeface = Typeface.DEFAULT_BOLD }
     lines.forEachIndexed { i, line -> val b = line.extent(); c.drawText("L${i + 1}", 4f * ratio, ((b.centerY() - box.top) * ratio + 7f * ratio).coerceIn(20f * ratio, out.height - 2f), paint) }
     return out
@@ -415,11 +418,13 @@ private val today get() = TimeUnit.MILLISECONDS.toDays(System.currentTimeMillis(
 private fun MainActivity.memories(): HashMap<String, Studio.Memory> = HashMap<String, Studio.Memory>().also { out ->
     runCatching { val j = JSONObject(prefs.getString("ai.recall", "{}")!!); for (k in j.keys()) j.getString(k).split(':').let { out[k] = Studio.Memory(it[0].toInt(), it[1].toLong()) } } }
 
+private fun Map<String, Studio.Memory>.of(c: Studio.Card) = this[c.key] ?: this[c.was]
+
 /** Every card of every saved deck that is due, the longest waiting first. Decks are ordinary drafts, so they sync; when a card is due is kept on this tablet. */
 internal fun MainActivity.dueCards(): List<Studio.Card> {
     val seen = memories(); val now = today
-    return store.gallery(GalleryFilter("tag:$CARDS", kind = Kind.DRAFT)).entries.mapNotNull { store.get(it.id) }.flatMap { Studio.cards(it.text) }.distinctBy { it.key }
-        .filter { (seen[it.key]?.due ?: 0) <= now }.sortedBy { seen[it.key]?.due ?: Long.MAX_VALUE }
+    return store.gallery(GalleryFilter("tag:$CARDS", kind = Kind.DRAFT)).entries.mapNotNull { store.getWhole(it.id) }.flatMap { Studio.cards(it.text) }.distinctBy { it.key }
+        .filter { (seen.of(it)?.due ?: 0) <= now }.sortedBy { seen.of(it)?.due ?: Long.MAX_VALUE }
 }
 internal fun MainActivity.reviewDue() = saved { work({ dueCards() }) { cards ->
     if (cards.isEmpty()) dialog("Nothing is due", label("Save a deck from Flashcards and its cards appear here when it is time to see them again.")) else study(cards.take(30), true) } }
@@ -443,7 +448,7 @@ internal fun MainActivity.study(cards: List<Studio.Card>, remember: Boolean) {
     for ((name, grade) in listOf("Again" to Studio.Grade.AGAIN, "Hard" to Studio.Grade.HARD, "Good" to Studio.Grade.GOOD, "Easy" to Studio.Grade.EASY)) grades.mount(button(name) {
         val c = waiting.removeFirstOrNull() ?: return@button
         if (grade == Studio.Grade.AGAIN) waiting.addLast(c) else good++
-        seen[c.key] = Studio.after(seen[c.key] ?: Studio.Memory(), grade, today)
+        seen[c.key] = Studio.after(seen.of(c) ?: Studio.Memory(), grade, today)
         prefs.edit { putString("ai.recall", JSONObject().apply { seen.forEach { (k, m) -> put(k, "${m.step}:${m.due}") } }.toString()) }
         shown = false; show()
     }, 0, WRAP, 1f)
@@ -519,7 +524,7 @@ internal fun MainActivity.libraryPassages(question: String, project: String?): P
     val words = Studio.words(question); val votes = HashMap<String, Int>()
     if (words.isEmpty()) store.gallery(GalleryFilter(project = project)).entries.take(24).forEach { votes[it.id] = 1 }
     else for (w in words) for (e in store.gallery(GalleryFilter(w, project = project)).entries) votes.merge(e.id, 1, Int::plus)
-    val docs = votes.entries.sortedByDescending { it.value }.take(40).mapNotNull { store.get(it.key)?.let { d -> store.held().cover(d) } }.filter(::shareable)
+    val docs = votes.entries.sortedByDescending { it.value }.take(40).mapNotNull { store.getWhole(it.key)?.let { d -> store.held().cover(d) } }.filter(::shareable)
     val pieces = docs.flatMap { Studio.pieces(it) }
     val best = if (words.isEmpty()) docs.flatMap { d -> pieces.filter { it.doc == d.id }.take(3) }.let { all -> var room = 22_000; all.filter { p -> (p.text.length <= room).also { if (it) room -= p.text.length } }.take(24) } else Studio.best(pieces, words)
     return best to docs.filter { d -> best.any { it.doc == d.id } }
@@ -527,7 +532,7 @@ internal fun MainActivity.libraryPassages(question: String, project: String?): P
 
 private fun MainActivity.comparePapers() = saved {
     val project = doc.project
-    work({ store.gallery(GalleryFilter(project = project, kind = Kind.PDF)).entries.take(60).mapNotNull { store.get(it.id)?.let { d -> store.held().cover(d) } }.filter { shareable(it) && it.pageText.any(String::isNotBlank) } }) { papers ->
+    work({ store.gallery(GalleryFilter(project = project, kind = Kind.PDF)).entries.take(60).mapNotNull { store.getWhole(it.id)?.let { d -> store.held().cover(d) } }.filter { shareable(it) && it.pageText.any(String::isNotBlank) } }) { papers ->
         if (papers.size < 2) return@work notice("This project needs at least two papers with readable text.")
         val box = column(); val ticks = papers.map { p -> CheckBox(this).apply { text = p.title; setTextColor(colors.ink); isChecked = papers.size <= 4 } }
         box.mount(label("Choose two to six papers.", 14, colors.soft), FILL); ticks.forEach { box.mount(it, FILL) }

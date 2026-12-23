@@ -60,8 +60,13 @@ internal class ProjectPrivacy(private val db: SQLiteConnection) {
             while (row.step()) {
                 val doc = row.getText(0)
                 if (doc in ids || doc in matched) continue
-                val change = Change.decode(row.getBlob(2), row.getText(1))
-                if (includes(change.data.project)) matched.add(doc)
+                val bytes = row.getBlob(2)
+                val change = try { Change.decode(bytes, row.getText(1)) } catch (_: IllegalArgumentException) { null }
+                // A damaged change says nothing reliable about its project. When in doubt the document is protected: its present
+                // project, or the name anywhere in what is left of the change, is enough. One damaged note must not keep a project from being private.
+                if (change != null) { if (includes(change.data.project)) matched.add(doc) }
+                else if (db.strings("SELECT project FROM library WHERE doc=?", doc).any(::includes) ||
+                    Normalizer.normalize(bytes.decodeToString().lowercase(), Normalizer.Form.NFC).let { left -> added.any { "\"$it\"" in left } }) matched.add(doc)
             }
         }
         matched.forEach(::includeDocument)

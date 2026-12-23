@@ -34,7 +34,8 @@ fun before(paper: Doc, docs: List<Doc>, came: Long, history: (String) -> List<Re
 
 /**
  * One more column in a table of passages, named by the person. Each cell holds the words of that paper which speak of it, with the place they
- * stand in, or “Not stated”. Nothing is put together or guessed, and the table as it was stays an earlier version.
+ * stand in, or “Not stated”. Nothing is put together or guessed, and the table as it was stays an earlier version. The rest of
+ * a table AI wrote is still what AI wrote, so it keeps that mark.
  */
 fun Answer.column(section: String, name: String, docs: List<Doc>, at: Long): Answer {
     val s = this[section] ?: return this; val n = s.now.blocks.indexOfFirst { it.part == Part.TABLE }; if (n < 0 || name.isBlank()) return this; val table = s.now.blocks[n]; val words = Studio.words(name).map(::root).distinct().ifEmpty { listOf(root(name.trim().lowercase())) }; val by = docs.withoutHeld().associateBy { it.id }; val more = sources.toMutableList()
@@ -44,5 +45,5 @@ fun Answer.column(section: String, name: String, docs: List<Doc>, at: Long): Ans
         if (x == null) "Not stated" else if (near != null) "${cut(near)} [${x.alias}]" else { val far = d?.pageText?.withIndex()?.firstNotNullOfOrNull { (p, t) -> paragraphs(t.lines()).flatMap(::sentences).firstOrNull(::speaks)?.let { p to it } }
             if (far == null) "Not stated" else { val alias = more.firstOrNull { it.doc == d.id && it.page == far.first && it.text == far.second }?.alias ?: "E${(more.mapNotNull { it.alias.drop(1).toIntOrNull() }.maxOrNull() ?: 0) + 1}".also { more += Source(it, far.second, "${citeLabel(d)}, p. ${far.first + 1}", d.id, x.head, page = far.first) }; "${cut(far.second)} [$alias]" } } }
     val next = table.copy(rows = listOf(table.rows[0] + Reader.clean(name).take(40)) + table.rows.drop(1).mapIndexed { i, r -> r + cells[i] }); val blocks = s.now.blocks.toMutableList().also { it[n] = next }
-    return copy(sources = more, sections = sections.map { if (it.id == section) it.copy(versions = it.versions + Version(blocks, By.FOLIO, "With ${Reader.clean(name).take(40)}", at), shown = it.versions.size) else it })
+    return copy(sources = more, sections = sections.map { if (it.id == section) it.copy(versions = it.versions + Version(blocks, if (it.now.by == By.MODEL) By.MODEL else By.FOLIO, "With ${Reader.clean(name).take(40)}", at, if (it.now.by == By.MODEL) it.now.route else ""), shown = it.versions.size) else it })
 }

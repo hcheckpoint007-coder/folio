@@ -172,6 +172,8 @@ fun portableMarkdown(draft: Doc, docs: List<Doc>, isPrivate: (Doc) -> Boolean = 
     val unresolved = issues.count { it.problem.unresolved }
     val markdown = buildString {
         append(body.trimEnd('\n', ' ', '\t'))
+        // Code that was never closed would swallow the references.
+        if (references.isNotEmpty() || unresolved > 0) openFence(body)?.let { append('\n').append(it) }
         if (references.isNotEmpty() || unresolved > 0) {
             append("\n\n## References\n\n")
             for (r in references) append(r.number).append(". ").append(r.entry).append('\n')
@@ -267,6 +269,9 @@ fun baseKey(source: Doc): String {
     return (ascii(surname).lowercase(Locale.ROOT) + year + word.lowercase(Locale.ROOT)).ifEmpty { "source" }
 }
 
+/** a to z, then aa, ab and on. */
+private fun letters(n: Int): String = (if (n >= 26) letters(n / 26 - 1) else "") + ('a' + n % 26)
+
 /**
  * BibTeX for the given sources in order. Keys are stable for the same input and unique within
  * the file. With no known publication type every record is `@misc`.
@@ -280,11 +285,11 @@ fun bibtex(sources: List<Doc>): BibTeX {
         if (!adequate(source)) { skipped += source; continue }
         val base = baseKey(source)
         var key = base
-        var suffix = 'a'
-        while (!used.add(key.lowercase(Locale.ROOT))) key = base + suffix++
+        var nth = 0
+        while (!used.add(key.lowercase(Locale.ROOT))) key = base + letters(nth++)
         keys[source.id] = key
         val fields = mutableListOf("title" to bibValue(source.title))
-        if (source.source.author.isNotBlank()) fields += "author" to bibValue(source.source.author)
+        if (source.source.author.isNotBlank()) fields += "author" to bibValue(source.source.author.split(';').map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" and "))
         val date = source.source.date.trim()
         val year = Regex("""^(\d{4})""").find(date)?.value
         if (year != null) fields += "year" to year

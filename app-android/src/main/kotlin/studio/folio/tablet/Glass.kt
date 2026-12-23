@@ -143,8 +143,8 @@ internal fun MainActivity.sharePage() {
             type="text/plain";putExtra(Intent.EXTRA_TEXT,source.text)
         },"Share text"))
     })
-    options.add("Save a copy" to { exports() })
-    choices("Share",options)
+    // What another app is given leaves Folio, so a private note is asked about first. Save a copy asks for itself.
+    choices("Share",options.map { (name,go)->name to { leaving(source,go) } }+("Save a copy" to { exports() }))
 }
 /** What lies behind the header: the paper of a note, or the desk around a paper. */
 internal fun MainActivity.ground()=if(doc.kind==Kind.PDF) colors.desk else settings.paperColor(doc.kind)

@@ -50,6 +50,11 @@ class HelperTest {
     }
     private fun <T> library(profile: File = folder(), use: (Client) -> T): T = Client(profile).use(use)
 
+    /** What is only due some seconds after opening once held every closing library, and with it the quitting app, until then. */
+    @Test fun closingDoesNotWaitForWhatIsDueLater() {
+        val c = Client(folder()); c.call("library"); val from = System.nanoTime(); c.close(); val took = (System.nanoTime() - from) / 1_000_000; assertTrue(took < 3_000, "closing took $took ms")
+    }
+
     @Test fun editsSurviveClosingThePipeAndReopening() {
         val profile = folder()
         val id = library(profile) { c ->
@@ -452,6 +457,24 @@ class HelperTest {
         assertTrue(c.call("import") { put("path", file.path) }["existing"]!!.jsonPrimitive.boolean, "The same paper is not added twice")
     }
 
+    @Test fun aHighlightTakenAwayComesBackWithTheIdItsCitationsUse() = library { c ->
+        val file = File(folder(), "paper.pdf"); paper(file, "Attention is a limited resource", "that memory has to share", "and this line was not chosen")
+        val d = c.call("import") { put("path", file.path) }.s("id")
+        fun at(vararg lines: Int) = c.call("anchor") { put("id", d); put("page", 0); putJsonArray("rects") { lines.forEach { box(it) } } }
+        fun passages() = c.call("open") { put("id", d) }["passages"]!!.jsonArray.map { it.jsonObject }
+        val made = c.call("excerpt") { put("id", d); at(0).forEach { (k, v) -> put(k, v) }; put("style", "Highlight"); put("claim", "Capacity") }; val id = made.s("excerpt"); val before = passages().single()
+        // Moved to another line, then put back where it was.
+        val moved = c.call("excerpt") { put("id", d); put("excerpt", id); at(2).forEach { (k, v) -> put(k, v) } }; assertContains(passages().single().s("quote"), "not chosen")
+        val back = c.call("excerpt") { put("id", d); put("excerpt", id); put("asIn", moved.s("was")) }; assertEquals(before, passages().single())
+        c.call("excerpt") { put("id", d); put("excerpt", id); put("asIn", back.s("was")) }; assertContains(passages().single().s("quote"), "not chosen")
+        // Taken away and brought back, with another highlight made in between, which stays.
+        val gone = c.call("excerpt") { put("id", d); put("excerpt", id); put("remove", true) }; assertTrue(passages().isEmpty())
+        val other = c.call("excerpt") { put("id", d); at(1).forEach { (k, v) -> put(k, v) }; put("style", "Highlight") }.s("excerpt")
+        c.call("excerpt") { put("id", d); put("excerpt", id); put("asIn", gone.s("was")) }; assertEquals(listOf(id, other), passages().map { it.s("id") }); assertEquals("Capacity", passages().first().s("claim"))
+        val draft = c.create("Draft"); assertContains(c.call("citation") { put("excerpt", id); put("into", draft.s("id")) }.s("text"), "folio://excerpt/$id")
+        assertEquals("refused", c.refused("excerpt") { put("id", d); put("excerpt", id); put("asIn", "never") }); assertEquals(2, passages().size)
+    }
+
     @Test fun privateWritingCannotBeQuotedOrLinkedIntoASyncedNote() = library { c ->
         val file = File(folder(), "private.pdf"); paper(file, "Keep this on one machine")
         val d = c.call("import") { put("path", file.path) }
@@ -481,6 +504,21 @@ class HelperTest {
         assertEquals("Because A, B.", c.call("open") { put("id", n.s("id")) }.s("text"))
     }
 
+    /** A note is kept on this Mac until somebody says otherwise. Going back to its words of an earlier day is not saying so. */
+    @Test fun goingBackToAnEarlierVersionKeepsANotePrivate() = library { c ->
+        val n = c.create("Diary", "first words"); c.edit(c.call("open") { put("id", n.s("id")) }) { put("text", "second words") }; c.edit(c.call("open") { put("id", n.s("id")) }) { put("localOnly", true) }
+        val old = c.call("history") { put("id", n.s("id")) }["versions"]!!.jsonArray.map { it.jsonObject }.last(); c.call("restore") { put("id", n.s("id")); put("revision", old.s("revision")) }
+        c.call("open") { put("id", n.s("id")) }.let { d -> assertEquals("first words", d.s("text")); assertEquals("true", d["localOnly"].toString()) }
+        // Turned off in words, it stays off.
+        c.edit(c.call("open") { put("id", n.s("id")) }) { put("localOnly", false) }; assertEquals("false", c.call("open") { put("id", n.s("id")) }["localOnly"].toString())
+    }
+    /** Before a file is made, the app can say what private words would be in it. */
+    @Test fun aDraftSaysWhichPrivateNotesItWouldTakeAlong() = library { c ->
+        c.call("study"); fun held(id: String, kind: String) = c.call("exportHolds") { put("id", id); put("kind", kind) }.let { it["own"].toString() to it["sources"]!!.jsonArray.map { t -> t.jsonPrimitive.content } }
+        assertEquals("false" to emptyList(), held("study-draft", "draft")); val paper = c.call("open") { put("id", "study-paper-a") }; c.edit(paper) { put("localOnly", true) }
+        assertEquals("false" to listOf(paper.s("title")), held("study-draft", "draft")); assertEquals("false" to emptyList(), held("study-draft", "markdown")); assertEquals("true", held("study-paper-a", "annotated").first)
+    }
+
     @Test fun anArchiveRoundTripKeepsEverythingAndFailedExportsLeaveNothing() {
         val place = folder(); val archive = File(place, "all.folio"); val first = folder()
         library(first) { c ->
@@ -492,6 +530,25 @@ class HelperTest {
         val second = folder(); library(second) { c -> c.call("import") { put("path", archive.path) } }
         val a = Store(first).use { s -> s.list(true).sortedBy { it.id } }; val b = Store(second).use { s -> s.list(true).sortedBy { it.id } }
         assertTrue(a.isNotEmpty()); assertEquals(a, b)
+    }
+
+    /** A daily backup keeps its PDFs in the folder beside it. Choosing its file in Import brings them too, and names what is not whole. */
+    @Test fun importingABackupBringsItsPdfsAndNamesItsGaps() {
+        val first = folder(); val copies = folder(); library(first) { c -> c.call("study") }
+        val (copy, papers) = Store(first).use { s -> folio.Backups.write(s, copies) to s.list(true).filter { it.pdfHash != null } }; assertTrue(papers.isNotEmpty())
+        val second = folder(); library(second) { c ->
+            val r = c.call("import") { put("path", copy.path) }; assertTrue(r.s("records").toInt() > 0); assertNull(r["told"])
+            for (p in papers) assertTrue(File(c.call("open") { put("id", p.id) }.s("pdf")).isFile, p.id)
+        }
+        val lost = papers.first(); assertTrue(File(copies, "blobs/${lost.pdfHash}").delete())
+        library(folder()) { c -> val told = c.call("import") { put("path", copy.path) }.s("told"); for (p in papers.filter { it.pdfHash == lost.pdfHash }.take(3)) assertTrue(p.title.take(20) in told, told) }
+    }
+
+    @Test fun aNoteThatWasPrivateOnceSaysThatItStillDoesNotSync() = library(folder()) { c ->
+        val a = c.create("Was private", "Words", local = true); assertNull(a["staysHere"])
+        c.edit(a) { put("localOnly", false) }
+        val now = c.call("open") { put("id", a.s("id")) }; assertEquals("false", now["localOnly"].toString()); assertEquals("true", now["staysHere"].toString())
+        val copy = c.call("duplicate") { put("id", a.s("id")) }; assertEquals("false", copy["localOnly"].toString()); assertNull(copy["staysHere"])
     }
 
     private fun JsonObject.state() = s("state")
@@ -742,6 +799,11 @@ class HelperTest {
             val outline = c.call("template") { put("template", "DRAFT_OUTLINE"); put("project", "Writing") }
             assertEquals("DRAFT", outline.s("kind")); assertEquals("Writing", outline.s("project")); assertTrue(outline.s("text").contains("## Objection"))
             assertEquals("request", c.refused("template") { put("template", "SCRIPT") })
+            // The review of a private paper names it, so it stays here too.
+            val pdf = File(folder(), "secret.pdf").also { paper(it, "A private paper.") }
+            val shut = c.call("import") { put("path", pdf.path); put("project", "Writing") }.let { d -> c.edit(d) { put("localOnly", true) } }
+            val review = c.call("template") { put("template", "PAPER_REVIEW"); put("project", "Writing"); put("paper", shut.s("id")) }
+            assertEquals("true", review.s("localOnly")); assertEquals("false", c.call("template") { put("template", "PAPER_REVIEW"); put("project", "Writing") }.s("localOnly"))
             c.call("create") { put("title", "Qs"); put("project", "Writing"); put("text", "- [ ] Recount March\nIs winter different?\n") }
             val items = c.call("reviewQueue") { put("project", "Writing") }["items"]!!.jsonArray.map { it.jsonObject }
             assertEquals(setOf("Recount March", "Is winter different?"), items.filter { it.s("kind") == "QUESTION" }.map { it.s("text") }.toSet())
@@ -807,6 +869,34 @@ class HelperTest {
         Store(File(home, "restored")).use { s -> assertEquals(listOf("తెలుగు గమనిక"), s.list().map { it.title }) }
     }
 
+    @Test fun aRestoreNamesThePapersItHadToLeaveOut() {
+        val home = folder(); val profile = File(home, "library"); val file = File(home, "paper.pdf"); paper(file, "A line in a synthetic paper")
+        library(profile) { c ->
+            c.create("Kept note", "Words"); c.call("import") { put("path", file.path) }; val name = c.call("backup")["items"]!!.jsonArray.single().jsonObject.s("name")
+            val blob = File(home, "library Backups/blobs").listFiles()!!.single(); blob.writeBytes(blob.readBytes().also { it[it.size / 2] = (it[it.size / 2] + 1).toByte() })
+            val r = c.call("restoreBackup") { put("name", name); put("into", File(home, "restored").path) }; assertEquals(listOf("paper"), r["left"]!!.jsonArray.map { it.jsonPrimitive.content })
+        }
+        Store(File(home, "restored")).use { s -> assertEquals(listOf("Kept note"), s.list().map { it.title }) }
+    }
+
+    @Test fun aLibraryWithADamagedNoteOpensAndSaysWhichPartIsLost() {
+        val profile = File(folder(), "library"); val words = "XyTornWordsZz"
+        val (whole, torn) = library(profile) { c -> c.create("Whole", "Kept words").s("id") to c.create("Torn", words).s("id") }
+        // Other letters where the note's words stand on the disk, as a failing disk would leave them.
+        val hurt = profile.walkTopDown().filter { it.isFile }.count { f ->
+            val b = f.readBytes(); val t = String(b, Charsets.ISO_8859_1); if (words !in t) return@count false
+            f.writeBytes(t.replace(words, words.reversed()).toByteArray(Charsets.ISO_8859_1)); true }
+        assertTrue(hurt > 0, "the words stand somewhere")
+        Client(profile, backupDelay = 0).use { c ->
+            assertEquals("Kept words", c.call("open") { put("id", whole) }.s("text")); c.fails("open") { put("id", torn) }
+            c.edit(c.call("open") { put("id", whole) }) { put("text", "Kept words and more") }; assertEquals("Another", c.create("Another", "x").s("title"))
+            val until = System.nanoTime() + 60_000_000_000L; fun said() = c.events.any { "damaged in this library" in it.toString() }
+            while (!said() && System.nanoTime() < until) { c.call("backups"); Thread.sleep(50) }
+            assertTrue(said(), c.events.toString())
+        }
+        library(profile) { c -> assertEquals("Kept words and more", c.call("open") { put("id", whole) }.s("text")) }
+    }
+
     @Test fun anAutomaticBackupIsWrittenWhenOneIsDue() {
         val home = folder(); val profile = File(home, "library")
         Client(profile, backupDelay = 0).use { c ->
@@ -830,6 +920,64 @@ class HelperTest {
             val second = start(); assertEquals("locked", read(second).s("code")); assertTrue(second.waitFor(20, TimeUnit.SECONDS)); assertEquals(3, second.exitValue())
             first.outputStream.close(); assertTrue(first.waitFor(30, TimeUnit.SECONDS)); assertEquals(0, first.exitValue())
         } finally { first.destroyForcibly() }
+    }
+
+    @Test fun aNoteForAnIPadIsExportedAndMergedWhenItComesBack(): Unit = library { c ->
+        val n = c.create("Trip", "hotel\nflights\nfood").s("id"); val f = java.io.File(folder(), "Trip.folio.json")
+        c.call("export") { put("kind", "note"); put("id", n); put("path", f.path) }
+        val there = kotlinx.serialization.json.Json.parseToJsonElement(f.readText()).jsonObject; f.writeText(JsonObject(there + ("text" to JsonPrimitive("hotel\nflights\nfood and water"))).toString())
+        assertEquals(n, c.call("import") { put("path", f.path) }.s("id")); assertEquals("hotel\nflights\nfood and water", c.call("open") { put("id", n) }.s("text"))
+        f.writeText("{\"name\": \"not a note\"}"); assertFails { c.call("import") { put("path", f.path) } }; Unit
+    }
+
+    @Test fun aPrivateNoteIsNeverNamedInOneThatSyncsAndANoteIsNeverOverwrittenAsADeck() = library { c ->
+        val words = "Tomato seedlings need potting compost and shade in April"
+        val open = c.create("Garden plan", words).s("id"); val mine = c.create("Secret garden diary", "$words before the hospital visit", local = true).s("id")
+        fun text(id: String) = c.call("open") { put("id", id) }.s("text")
+        fun flow(name: String, id: String, vararg input: Pair<String, String>) = c.call("flow") { put("name", name); put("id", id); putJsonObject("input") { input.forEach { put(it.first, it.second) } } }
+        assertContains(flow("connect", mine).toString(), "Link From This Note"); assertFalse("Secret" in flow("connect", open).toString())
+        val before = text(open); flow("connect", mine, "link" to open, "step" to "link"); assertContains(text(mine), "folio://doc/$open"); assertEquals(before, text(open))
+        assertContains(flow("connect", open, "link" to mine, "step" to "link").toString(), "is private and this note is not"); assertEquals(before, text(open))
+        // Lines between rules are a person's own way of writing, not slides Folio made.
+        val ruled = c.call("create") { put("kind", "DRAFT"); put("title", "Minutes"); put("project", "Inbox"); put("text", "# Monday\nWe met.\n---\n# Tuesday\nWe met again, and I will write to Ana.") }.s("id"); val was = text(ruled)
+        val deck = flow("slides", ruled, "step" to "keep").s("open"); assertEquals(was, text(ruled)); assertTrue(deck != ruled)
+        flow("slides", deck, "step" to "keep", "t.0" to "A new title"); assertContains(text(deck), "A new title")
+    }
+
+    @Test fun whatWasSentForAnswersIsCountedAndClearingKeepsTheMonth() {
+        val profile = File(folder(), "library").apply { mkdirs() }; val now = System.currentTimeMillis()
+        folio.answer.Purse(File(profile, "answers.purse")).apply { setLimits(1_000_000_000, 5_000_000_000); reserve("one", "Claude key", "a-model", 20_000_000); done("one", 10_000_000, 1200, 340, 900); again("Claude key", "a-model") }
+        File(profile, "usage.tsv").writeText("${now + 60_000}\tCLAUDE\tother\t10\t20\n")
+        library(profile) { c ->
+            val rows = c.call("usage")["rows"]!!.jsonArray.map { it.jsonPrimitive.content.split("\t") }; assertEquals(listOf(listOf("other", "10", "20"), listOf("a-model", "1200", "340")), rows.map { it.drop(2) })
+            c.call("usageClear"); assertTrue(c.call("usage")["rows"]!!.jsonArray.isEmpty())
+        }
+        assertEquals(10_000_000, folio.answer.Purse(File(profile, "answers.purse")).spent())
+    }
+
+    @Test fun everyWorkflowRunsHereAndACorrectionIsOneStep() = library { c ->
+        fun JsonObject.rows() = this["rows"]!!.jsonArray.map { it.jsonObject }
+        fun JsonObject.said() = rows().mapNotNull { (it["text"] ?: it["label"])?.jsonPrimitive?.content }
+        val n = c.create("Print job", "# Printing\nPrint 15 copies at ₹8 each\nRoom 15\nThe feeder receives three visits per minute.\n# Costs\n2x + 3 = 11\n2x = 14").s("id")
+        fun flow(name: String, vararg input: Pair<String, String>) = c.call("flow") { put("name", name); put("id", n); putJsonObject("input") { input.forEach { put(it.first, it.second) } } }
+        fun text() = c.call("open") { put("id", n) }.s("text")
+        c.call("left") { put("id", n); put("page", 0) }
+        flow("total"); assertContains(text(), "15 × ₹8 = ₹120")
+        flow("checklist", "step" to "keep"); assertContains(text(), "- [ ] Print 15 copies"); assertContains(flow("checklist", "step" to "keep").said().toString(), "nothing new to keep")
+        val deck = flow("slides", "step" to "keep").s("open"); assertContains(c.call("open") { put("id", deck) }.s("text"), "Print 15 copies")
+        val pick = flow("correct").rows().first { it["label"]?.jsonPrimitive?.content?.startsWith("15  ·  “Print 15") == true }; assertContains(pick.s("label"), "4 linked")
+        val set = pick["set"]!!.jsonObject.map { it.key to it.value.jsonPrimitive.content }.toTypedArray()
+        assertContains(flow("correct", *set, "to" to "12", "step" to "whatif").said().toString(), "only a what-if"); assertContains(text(), "₹120")
+        val kept = flow("correct", *set, "to" to "12", "step" to "keep"); assertContains(kept.said().toString(), "left flagged for review")
+        assertContains(text(), "12 × ₹8 = ₹96"); assertContains(text(), "- [ ] Print 12 copies"); assertContains(text(), "Room 15")
+        assertContains(flow("catch").said().toString(), "still need review: Slide"); assertFalse("Two amounts differ" in flow("catch").said().toString())
+        flow("undoCorrection"); assertContains(text(), "15 × ₹8 = ₹120"); assertFalse("still need" in flow("catch").said().toString())
+        assertContains(flow("check").said().toString(), "?  2x = 14")
+        for (f in Flows.NAMES.map { it.first } - setOf("total", "cards")) assertTrue(flow(f).rows().isNotEmpty(), f)
+        assertContains(flow("teach", "step" to "try", "say" to "wrong").said().toString(), "It starts with"); assertContains(flow("find", "q" to "feeder visits").said().toString(), "three visits per minute")
+        assertContains(flow("map").toString(), "Costs"); assertContains(c.call("open") { put("id", flow("exam", "step" to "keep", "minutes" to "60").s("open")) }.s("text"), "Exam plan")
+        // The links are on the notes, so they are in an archive and reach the other devices.
+        assertTrue(c.call("open") { put("id", n) }.toString().contains("folio-use:"))
     }
 }
 private fun JsonObject.s(key: String) = this[key]!!.jsonPrimitive.content

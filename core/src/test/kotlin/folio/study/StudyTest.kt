@@ -69,4 +69,12 @@ class StudyTest {
         val darwin = TestMe.make("In 1859, Darwin published his book about natural selection.", "d", "t", Level.HARD).single()
         assertTrue(darwin.hints.none { "1859" in it }, "${darwin.hints}")
     }
+
+    @Test fun aStepFolioCannotCheckIsSaidAndNotMarkedWrong() {
+        val q = TestMe.make("x + 1 = 3", "d", "t", Level.HARD).single()
+        val open = assertIs<TestMe.Mark.Open>(TestMe.mark(q, "x^3 = 8\nx = 2")); assertTrue("Folio cannot tell whether line 1 follows" in open.why, open.why)
+        assertEquals(3, assertIs<TestMe.Mark.Step>(TestMe.mark(q, "x^3 = 8\n2x = 4\nx = 3")).line, "a wrong step is still found")
+        // An open step before a last line of several roots stays open, whatever those roots are.
+        val roots = TestMe.make("x^2 = 1", "d", "t", Level.HARD).single(); assertIs<TestMe.Mark.Open>(TestMe.mark(roots, "x^3 = 8\nx = -1 or x = 1"))
+    }
 }

@@ -113,4 +113,11 @@ class FitInsertionTest {
         kotlin.test.assertEquals("> A line.\n\n$cite\n", put("", 0, quote))
         kotlin.test.assertEquals("Intro.\n\n> A line.\n\n$cite\n\nNext", put("Intro.\n\nNext", 8, quote))
     }
+
+    @kotlin.test.Test fun loneMarksOfCodeFarApartHideNoLink() {
+        val text = "A stray ` here.\n\nRecall was 72% [Lee](folio://excerpt/x1).\n\nAnother ` there."
+        kotlin.test.assertEquals(listOf("x1"), folioLinks(text).map { it.id })
+        kotlin.test.assertEquals(emptyList(), folioLinks("Code `[Lee](folio://excerpt/x1)` stays code.").map { it.id })
+        kotlin.test.assertEquals(emptyList(), folioLinks("Code `over a line\n[Lee](folio://excerpt/x1)` too.").map { it.id })
+    }
 }

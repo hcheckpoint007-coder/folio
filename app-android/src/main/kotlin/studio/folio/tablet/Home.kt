@@ -74,11 +74,11 @@ internal fun MainActivity.homeData(): HomeData {
     for (e in all.entries.sortedByDescending { it.stamp }) {
         if (recent.size == 11) break
         if (e.id == blank) continue
-        val d = store.get(e.id) ?: continue
+        val d = store.getWhole(e.id) ?: continue
         if (d.strokes.isEmpty() && d.text.isBlank() && d.pdfHash == null) continue
         recent += HomeItem(d, e.stamp)
     }
-    val drafts = store.gallery(GalleryFilter(kind = Kind.DRAFT)).entries.sortedByDescending { it.stamp }.take(40).mapNotNull { store.get(it.id) }
+    val drafts = store.gallery(GalleryFilter(kind = Kind.DRAFT)).entries.sortedByDescending { it.stamp }.take(40).mapNotNull { store.getWhole(it.id) }
     return HomeData(recent, all.projects.take(12).map { it to store.gallery(GalleryFilter(project = it)).entries.size }, dueCards().size,
         drafts.sumOf { d -> d.text.lineSequence().count { it.trimStart().startsWith("- [ ] ") } }, store.gallery(GalleryFilter(scope = GalleryScope.READING)).entries.size)
 }

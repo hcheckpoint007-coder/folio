@@ -81,4 +81,42 @@ class BackupTreeTest {
             scenario.onActivity { it.services.stopCopying(); assertNull(it.services.folderState()) }
         }
     }
+
+    private fun press(what: String, match: (String) -> Boolean) {
+        val found = node(match) ?: throw AssertionError("Not on the screen: $what")
+        assertTrue(what, generateSequence(found) { it.parent }.first { it.isClickable }.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+    }
+
+    /** The daily copies on the tablet and those in a folder can both be brought back, with their PDFs, and nothing newer is replaced. */
+    @Test fun aBackupComesBackFromTheTabletAndFromAFolder() {
+        folder(give = true)
+        val own = File(context.noBackupFilesDir, "backups").apply { deleteRecursively() }
+        ActivityScenario.launch<DeskFixtureActivity>(Intent(context, DeskFixtureActivity::class.java).putExtra("fixture", uid())
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use { scenario ->
+            waitFor(scenario, "the page") { it.pageReady }
+            lateinit var pdf: File; lateinit var second: TreePlace; val named = "Folio Backups bring back"
+            scenario.onActivity { a ->
+                val hash = a.store.putBlob(ByteArray(200_000) { (it * 7).toByte() }.inputStream()); pdf = a.store.blob(hash)
+                a.store.save(Doc(id = "lost-paper", title = "Lost paper", kind = Kind.PDF, pdfHash = hash))
+                val then = a.store.save(Doc(id = "since", title = "Since", text = "Then")).doc
+                Backups.write(a.store, own)
+                a.store.save(then.copy(text = "Written since"), then)
+                second = TreePlace(a.contentResolver, tree, named); Backups.mirror(own, second)
+            }
+            try {
+                for (from in listOf("On this tablet", named)) {
+                    assertTrue(pdf.delete())
+                    scenario.onActivity { a -> assertEquals(listOf("lost-paper"), a.store.missingFiles()); if (from == named) a.findBackups(tree) else a.chooseBackup() }
+                    press("the backup: $from") { from in it }
+                    assertNotNull("it says what will happen first", node { "Nothing you wrote since is replaced" in it }); assertTrue("nothing before a yes", !pdf.exists())
+                    press("Bring back") { it.equals("Bring back", true) }
+                    assertNotNull("it says that it is back", node { "1 PDF was brought back" in it })
+                    scenario.onActivity { a ->
+                        assertEquals(200_000L, pdf.length()); assertEquals(emptyList<String>(), a.store.missingFiles()); assertEquals("Written since", a.store.get("since")!!.text)
+                    }
+                    press("Open Library") { it.equals("Open Library", true) }
+                }
+            } finally { for (dir in listOf("blobs", "")) second.list(dir).keys.forEach { second.delete(dir, it) }; folder(give = false) }
+        }
+    }
 }

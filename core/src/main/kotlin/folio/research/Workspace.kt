@@ -1,6 +1,7 @@
 package folio.research
 
 import folio.Doc
+import folio.Excerpt
 import folio.Kind
 
 /**
@@ -34,11 +35,15 @@ enum class ResearchTemplate(val title: String, val kind: Kind) {
                 // A shared comparison never quotes a private paper.
                 val passages = projectDocs.filter { it.kind == Kind.PDF && !it.deleted && (local || !it.localOnly) }
                     .flatMap { d -> d.excerpts.filter { claim.isBlank() || it.claim.equals(claim.trim(), ignoreCase = true) }.map { d to it } }
-                val (against, supporting) = passages.partition { (_, e) -> e.role.equals("Conflict", true) || e.role.equals("Contradicts", true) }
+                val (against, others) = passages.partition { (_, e) -> e.role.equals("Conflict", true) || e.role.equals("Contradicts", true) }
+                // A passage that only raises a question supports nothing.
+                val (asking, supporting) = others.partition { (_, e) -> e.role.equals("Question", true) }
+                fun listed(l: List<Pair<Doc, Excerpt>>) = l.joinToString("\n") { (d, e) -> e.quote.ifBlank { "(no quotation)" }.lines().joinToString("\n") { "> $it".trimEnd() } + "\n\n${citation(d, e)}\n" }
                 append("## Supporting\n\n")
-                append(if (supporting.isEmpty()) "No passage marked as support yet.\n" else supporting.joinToString("\n") { (d, e) -> "> ${e.quote.ifBlank { "(no quotation)" }}\n\n${citation(d, e)}\n" })
+                append(if (supporting.isEmpty()) "No passage marked as support yet.\n" else listed(supporting))
                 append("\n## Conflicting\n\n")
-                append(if (against.isEmpty()) "No passage marked as conflicting yet.\n" else against.joinToString("\n") { (d, e) -> "> ${e.quote.ifBlank { "(no quotation)" }}\n\n${citation(d, e)}\n" })
+                append(if (against.isEmpty()) "No passage marked as conflicting yet.\n" else listed(against))
+                if (asking.isNotEmpty()) append("\n## Raising a question\n\n").append(listed(asking))
                 append("\n## What decides it\n\n")
             }
             DRAFT_OUTLINE -> "# Outline\n\n## Claim\n\nOne sentence the draft argues.\n\n## Evidence\n\nThe passages that support it.\n\n" +

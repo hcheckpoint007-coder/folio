@@ -71,6 +71,24 @@ private class TabletVault(private val file: File) {
     }
 }
 
+/** Said before a question is offered to the Mac: only the Mac's answer shows whether it takes questions at all. */
+internal const val MAC_MAY_NOT_ANSWER = "They are sent only if Folio on that Mac answers questions."
+
+/**
+ * Why a question got no answer. A Mac that does not answer questions and one that no longer knows this tablet refuse in the same way, before anything is sent,
+ * so neither is claimed.
+ */
+internal fun questionFailed(error: Exception, cloud: Boolean, useMac: Boolean) = when {
+    error is AccessDenied -> "The Mac did not take this question, so it was not sent. Folio on that Mac may not answer questions from a tablet. " +
+        "Pairing and sync were not changed. To ask from this tablet, connect an account in AI connections."
+    error is java.net.SocketException || error is java.net.SocketTimeoutException ->
+        "The Mac is offline or took too long. Check Wi-Fi and try again."
+    error is IllegalArgumentException -> "Check the model name and try a smaller selection."
+    cloud -> "Check the API key, model and rate limits on the Mac. Try again later."
+    useMac -> "Check that Ollama is running and the model is installed on your Mac."
+    else -> "Could not generate a response. Try a smaller selection."
+}
+
 internal class Services(private val activity: MainActivity, private val store: Store,
                         private val connectedProfile: Boolean, private val refresh: () -> Unit) {
     private val io = Executors.newSingleThreadScheduledExecutor()
@@ -116,7 +134,7 @@ internal class Services(private val activity: MainActivity, private val store: S
     private var network: ConnectivityManager.NetworkCallback? = null
     private val statusWatchers = LinkedHashSet<() -> Unit>()
     private val nearby by lazy { Nearby(activity) { allCoordinators().forEach { it.wake(true) } } }
-    private val backupFolder by lazy { File(activity.noBackupFilesDir, "backups") }
+    internal val backupFolder by lazy { File(activity.noBackupFilesDir, "backups") }
     private val paused get() = activity.prefs.getBoolean("sync.paused", false)
     /** True once a Mac is paired and its saved address was read. */
     val paired get() = coordinator != null || others.isNotEmpty()
@@ -277,17 +295,14 @@ internal class Services(private val activity: MainActivity, private val store: S
         val newest = runCatching { Backups.list(backupFolder).firstOrNull() }.getOrNull() ?: return report("No backup yet. Back up first.")
         report("Checking the newest backup\u2026")
         val scratch = File(activity.cacheDir, "backup-check-" + folio.uid())
-        activity.work({ Backups.check(newest, scratch, store) }, failure = { report("The check did not finish. The library was not changed.") }) { r ->
+        activity.work({ Backups.check(newest, scratch, store) }, failure = { report("The check did not finish. The library was not changed.") }, long = true) { r ->
             activity.dialog(if (r.ok) "Backup is whole" else "Backup needs attention", activity.label(r.summary))
         }
     }
 
     /** Names the documents whose PDF has gone missing, which backups and sync leave out, or null. */
     private fun missingNote(): String? {
-        val titles = store.missingFiles().map { store.get(it)?.title?.ifBlank { null } ?: "Untitled" }
-        if (titles.isEmpty()) return null
-        val names = titles.take(3).joinToString(", ") { "\u201c$it\u201d" } + if (titles.size > 3) " and ${titles.size - 3} more" else ""
-        return "Backed up, except $names: the PDF file is missing. Import the PDF again to include it."
+        return store.leftOut(Backups.left(backupFolder).left)
     }
 
     private fun backupIfDue() = background {
@@ -366,23 +381,29 @@ internal class Services(private val activity: MainActivity, private val store: S
         }
     }
 
-    /** Writes a dated copy of the library on the database thread, behind any pending saves. Main thread. */
+    /** Writes a dated copy of the library, after the saves that are waiting now and on a thread of its own: writing never waits for a backup. Main thread. */
+    private var toldOfBackup = false
     private fun backUp(quiet: Boolean) {
         if (backingUp || closed) return
         backingUp = true
         if (!quiet) report("Backing up…")
         val folder = backupFolder
-        activity.work({ Backups.write(store, folder); missingNote() }, failure = { e ->
+        val failed = { e: Exception ->
             backingUp = false
-            if (!quiet) report(if (e is java.io.IOException) "Backup failed. Check free space and try again."
-                else "Backup failed: ${e.message ?: "unexpected error"}")
-        }) { missing ->
+            if (!closed) {
+                val why = if (e is java.io.IOException) "Check free space and try again." else e.message ?: "Unexpected error."
+                report("Backup failed. $why")
+                // A daily copy that cannot be made is said where it is seen, once while the app is open. Settings keeps saying it.
+                if (quiet && !toldOfBackup) { toldOfBackup = true; activity.notice("The daily backup could not be made. $why See Settings, Backups.") }
+            }
+        }
+        activity.work({ }, failure = failed) { activity.work({ Backups.write(store, folder); missingNote() }, failure = failed, long = true) { missing ->
             backingUp = false
             background { readBackups() }
             copyToFolder()
             // A lost PDF is left out rather than failing the backup; say so even for the quiet daily copy.
             if (missing != null) report(missing) else if (!quiet) report("Backed up")
-        }
+        } }
     }
 
     private fun LinearLayout.detail(value: String, shade: Int = colors.soft, size: Int = 14) =
@@ -475,6 +496,7 @@ internal class Services(private val activity: MainActivity, private val store: S
         }
         body.button("Back up now") { backUp(quiet = false) }
         body.button("Check newest backup") { checkNewestBackup() }
+        body.button("Bring back a backup\u2026") { activity.chooseBackup() }
         folderState()?.let { body.detail(it) }
         if (chosenFolder() == null) body.button("Copy backups to a folder\u2026") { pickBackupFolder() }
         else body.button("Stop copying to your folder") { stopCopying() }
@@ -651,8 +673,8 @@ internal class Services(private val activity: MainActivity, private val store: S
                     provider.text = activity.getString(R.string.assistant_provider, title)
                     model.visibility = if (target == Provider.MOCK) View.GONE else View.VISIBLE
                     route.text = when {
-                        target.cloud -> "Your question and selection go to the paired Mac for approval before reaching $title. API charges apply."
-                        target == Provider.OLLAMA -> "Your question and selection go to Ollama on the paired Mac."
+                        target.cloud -> "Your question and selection go to the paired Mac for approval before reaching $title. API charges apply. $MAC_MAY_NOT_ANSWER"
+                        target == Provider.OLLAMA -> "Your question and selection go to Ollama on the paired Mac. $MAC_MAY_NOT_ANSWER"
                         else -> "Offline demo · Nothing leaves this tablet."
                     }
                 }
@@ -861,13 +883,7 @@ internal class Services(private val activity: MainActivity, private val store: S
                         result.text = ""
                         status.text = when {
                             stopped -> activity.getString(R.string.stopped)
-                            error is AccessDenied -> "The Mac declined the request. Check pairing and sharing."
-                            error is java.net.SocketException || error is java.net.SocketTimeoutException ->
-                                "The Mac is offline or took too long. Check Wi-Fi and try again."
-                            error is IllegalArgumentException -> "Check the model name and try a smaller selection."
-                            chosen.cloud -> "Check the API key, model and rate limits on the Mac. Try again later."
-                            useMac -> "Check that Ollama is running and the model is installed on your Mac."
-                            else -> "Could not generate a response. Try a smaller selection."
+                            else -> questionFailed(error, chosen.cloud, useMac)
                         }
                     }
                 } finally {

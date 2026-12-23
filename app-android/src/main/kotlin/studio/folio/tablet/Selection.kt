@@ -136,7 +136,7 @@ internal fun MainActivity.selection(items: List<Stroke>) {
     /** What this is: as the person said, or from the words already read and where it lies. */
     val kind = kindSaid(ids) ?: folio.answer.Selected.of(written.joinToString("\n"), ink = true, paper = doc.kind == Kind.PDF)
     fun act(a: folio.answer.Act) = when (a) {
-        folio.answer.Act.SOLVE, folio.answer.Act.GRAPH, folio.answer.Act.CHECK_WORK -> workLocally(a, written.flatMap { it.lines() })
+        folio.answer.Act.SOLVE, folio.answer.Act.GRAPH, folio.answer.Act.CHECK_WORK -> workLocally(a, written.flatMap { it.lines() }, doc)
         folio.answer.Act.TO_TEXT -> transcript()
         folio.answer.Act.EVIDENCE -> explore(current())
         folio.answer.Act.TEST_ME -> testMe(written.joinToString("\n"), doc)
@@ -177,8 +177,8 @@ internal fun MainActivity.selection(items: List<Stroke>) {
             actions.add("Open linked notes" to { inkLinks(current()) })
             actions.add("Remove links" to { change { it.copy(link = null) } })
         }
-        actions.add("Export as PNG" to { exportInk(current(), false) })
-        actions.add("Export as SVG" to { exportInk(current(), true) })
+        actions.add("Export as PNG" to { leaving(doc) { exportInk(current(), false) } })
+        actions.add("Export as SVG" to { leaving(doc) { exportInk(current(), true) } })
         actions.add("Delete selected ink" to {
             edit(doc.copy(strokes = doc.strokes.filterNot { it.id in ids }))
             clearSelection()
@@ -273,11 +273,11 @@ internal fun MainActivity.frames() {
                 "Go to frame" to { sheet.focus(rect) },
                 "Export frame as SVG" to {
                     val strokes = doc.strokes.filter { it.page == page }
-                    export("image/svg+xml", "Frame.svg") { it.write(strokes.frameSvg(rect).toByteArray()) }
+                    leaving(doc) { export("image/svg+xml", "Frame.svg") { it.write(strokes.frameSvg(rect).toByteArray()) } }
                 },
                 "Export frame as PNG" to {
                     val strokes = doc.strokes.filter { it.page == page }
-                    export("image/png", "Frame.png") { check(strokes.raster(rect).compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                    leaving(doc) { export("image/png", "Frame.png") { check(strokes.raster(rect).compress(Bitmap.CompressFormat.PNG, 100, it)) } }
                 },
                 "Remove frame" to { edit(doc.copy(frames = doc.frames - frame)) }
             ))

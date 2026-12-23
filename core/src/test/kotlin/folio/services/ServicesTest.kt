@@ -99,6 +99,8 @@ class ServicesTest {
                 assertTrue(refused.get())
                 host.cloudApproval = null
                 assertFailsWith<AccessDenied> { transfer.ask(Request("x","test",Provider.CLAUDE,"mock")) {} }
+                // A refused question says nothing about the pairing: the same credential still exchanges.
+                assertEquals(0,transfer.sync(tablet))
             }
             val paper = tablet.get("sample-paper")!!
             val excerpt = paper.excerpts.first { it.page == 1 }

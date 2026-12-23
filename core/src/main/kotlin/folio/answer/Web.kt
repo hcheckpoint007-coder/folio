@@ -9,13 +9,15 @@ import java.net.URI
 data class Page(val url: String, val title: String, /** The part of the page the service handed over. */ val text: String = "", val date: String = "")
 
 object Web {
-    private val link = Regex("""\[([^\]\n]{0,300})]\(\s*<?(https?://[^)\s>]{1,600})>?(?:\s+"[^"\n]*")?\s*\)"""); private val bare = Regex("""(?<![\w(/])https?://[^\s)\]>"”]{4,600}""")
+    private val link = Regex("""\[([^\]\n]{0,300})]\(\s*<?(https?://(?:[^()\s>]|\([^()\s>]*\)){1,600})>?(?:\s+"[^"\n]*")?\s*\)"""); private val bare = Regex("""(?<![\w(/])https?://(?:\([^\s()\]>"”]*\)|[^\s)\]>"”]){4,600}""")
     /** The same page whatever its scheme, "www.", closing slash, anchor or tracking words. */
-    fun same(url: String): String = runCatching { val u = URI(url.trim()); val q = u.rawQuery.orEmpty().split('&').filter { it.isNotEmpty() && !it.startsWith("utm_") && !it.startsWith("ref=") }.sorted().joinToString("&")
+    fun same(url: String): String = runCatching { val u = URI(plain(url.trim())); val q = u.rawQuery.orEmpty().split('&').filter { it.isNotEmpty() && !it.startsWith("utm_") && !it.startsWith("ref=") }.sorted().joinToString("&")
         (u.host ?: return url.lowercase()).lowercase().removePrefix("www.") + u.rawPath.orEmpty().trimEnd('/') + if (q.isEmpty()) "" else "?$q" }.getOrDefault(url.lowercase())
+    /** Brackets written the way that cannot end a link in a note early. The page is the same. */
+    private fun plain(url: String) = url.replace("(", "%28").replace(")", "%29").replace("[", "%5B").replace("]", "%5D").replace("%5b", "%5B").replace("%5d", "%5D")
     fun host(url: String): String = runCatching { URI(url).host.orEmpty().removePrefix("www.") }.getOrDefault("")
     /** Only an ordinary https address without a name or password in it may be kept in a note. */
-    fun safe(url: String): String? = runCatching { val u = URI(url.trim()); if (u.scheme.equals("https", true) && u.userInfo == null && !u.host.isNullOrBlank() && url.length <= 600 && url.none { it in " <>\"()[]\n" }) url.trim() else null }.getOrNull()
+    fun safe(url: String): String? = runCatching { val said = plain(url.trim()); val u = URI(said); if (u.scheme.equals("https", true) && u.userInfo == null && !u.host.isNullOrBlank() && said.length <= 600 && said.none { it in " <>\"()[]\n" }) said else null }.getOrNull()
 
     /** Duplicates go, the first stays. [from] is the number of the first alias. */
     fun sources(pages: List<Page>, from: Int, at: String): List<Source> = pages.mapNotNull { p -> safe(p.url)?.let { p.copy(url = it) } }.distinctBy { same(it.url) }.take(10).mapIndexed { i, p ->

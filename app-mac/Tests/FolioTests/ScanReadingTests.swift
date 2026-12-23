@@ -148,6 +148,36 @@ import PDFKit
         // Written 150 of 1754 from one edge and 200 of 1240 from the other.
         XCTAssertEqual(place.left, 150.0 / 1754, accuracy: 0.02); XCTAssertTrue(place.top > 0.78 && place.bottom < 0.87, "\(place)")
     }
+    /// A poster is drawn no larger than it needs to be, and a place on it is still the same place, whichever way the file turns it.
+    func testAVeryLargePageIsDrawnWithinTheLimitAndPlacesStayWhereTheyAre() throws {
+        let word = CGRect(x: 400, y: 3000, width: 800, height: 400)
+        for turn in [0, 90, 180, 270] {
+            let url = folder.appending(path: "poster\(turn).pdf"); var sheet = CGRect(x: 0, y: 0, width: 6000, height: 4000)
+            let pdf = try XCTUnwrap(CGContext(url as CFURL, mediaBox: &sheet, nil)); pdf.beginPDFPage(nil); pdf.setFillColor(CGColor(gray: 0, alpha: 1)); pdf.fill(word); pdf.endPDFPage(); pdf.closePDF()
+            if turn != 0 { let doc = try XCTUnwrap(PDFDocument(url: url)); doc.page(at: 0)?.rotation = turn; XCTAssertTrue(doc.write(to: url)) }
+            let picture = try ScanReader.picture(pdf: url, page: 0), image = picture.image
+            XCTAssertEqual(picture.rotation, turn); XCTAssertLessThanOrEqual(CGFloat(max(image.width, image.height)), ScanReader.longSide)
+            // Looked at small, on white: where the dark part is, as fractions from the top left of the page as shown.
+            let w = 300, h = Int((300 * Double(image.height) / Double(image.width)).rounded())
+            let c = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            c.setFillColor(gray: 1, alpha: 1); c.fill(CGRect(x: 0, y: 0, width: w, height: h)); c.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            let bytes = try XCTUnwrap(c.data).assumingMemoryBound(to: UInt8.self)
+            var xs: [Int] = [], ys: [Int] = []
+            for y in 0..<h { for x in 0..<w where bytes[y * w + x] < 128 { xs.append(x); ys.append(y) } }
+            let page = try XCTUnwrap(PDFDocument(url: url)?.page(at: 0)), there = PageMap(page).fraction(word)
+            XCTAssertEqual(Double(try XCTUnwrap(xs.min())) / Double(w), there.left, accuracy: 0.02, "\(turn)"); XCTAssertEqual(Double(try XCTUnwrap(xs.max()) + 1) / Double(w), there.right, accuracy: 0.02, "\(turn)")
+            XCTAssertEqual(Double(try XCTUnwrap(ys.min())) / Double(h), there.top, accuracy: 0.02, "\(turn)"); XCTAssertEqual(Double(try XCTUnwrap(ys.max()) + 1) / Double(h), there.bottom, accuracy: 0.02, "\(turn)")
+        }
+    }
+    func testAPageIsDrawnAwayFromTheMainThread() async throws {
+        final class Seen: @unchecked Sendable { private let lock = NSLock(); private var threads: [Bool] = []
+            func note(_ main: Bool) { lock.withLock { threads.append(main) } }
+            var all: [Bool] { lock.withLock { threads } } }
+        struct Stop: Error {}
+        let seen = Seen()
+        do { _ = try await ScanReader.place(pdf: folder.appending(path: "any.pdf"), page: 0) { _, _ in seen.note(Thread.isMainThread); throw Stop() }; XCTFail("It was not drawn with this") } catch is Stop {}
+        XCTAssertEqual(seen.all, [false])
+    }
     private final class Pages: NSObject, PDFDocumentDelegate { func classForPage() -> AnyClass { MarkedPage.self } }
 
     func testATwoColumnPageIsReadOneColumnAtATime() async throws {

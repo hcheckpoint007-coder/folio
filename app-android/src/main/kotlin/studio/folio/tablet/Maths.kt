@@ -11,6 +11,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.widget.doAfterTextChanged
+import folio.Doc
 import folio.answer.Act
 import folio.compute.Algebra
 import folio.compute.Exact
@@ -22,23 +23,32 @@ import folio.compute.Written
  * Solve, Graph and Check my work, done on this device with exact fractions and no model. What the handwriting was read as stands beside it and can be
  * corrected or typed by hand; nothing is sent anywhere. An expression is simplified, never solved; an equation is solved; y = … is studied and drawn.
  */
-internal fun MainActivity.workLocally(act: Act, lines: List<String>, then: (String) -> Unit = {}) {
+internal fun MainActivity.workLocally(act: Act, lines: List<String>, into: Doc? = null, then: (String) -> Unit = {}) {
     val box = column()
+    // The note as it is now: a result goes only into this one, and only while it still reads the same.
+    var opened = into?.let { flush(); if (doc.id == it.id) doc else it }
+    /** What would be kept: nothing while a line cannot be read. */
+    var block: String? = null; var asRead = emptyList<String>()
     val read = field(if (act == Act.CHECK_WORK) "Each line of working on its own line" else "What you wrote, for example y = x² + 2x + 1", lines.joinToString("\n"), multi = true).apply {
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS; contentDescription = "What Folio read. Correct it here"
     }
     box.mount(label(if (lines.any { it.isNotBlank() }) "Read as, correct it if needed" else "Type what you wrote; Folio has not read this handwriting", 13, colors.soft), FILL)
     box.mount(read, FILL)
     val out: TextView = label("", 15).apply { setTextIsSelectable(true); ViewCompat.setAccessibilityLiveRegion(this, ViewCompat.ACCESSIBILITY_LIVE_REGION_POLITE) }
-    val graph = Graph(this).apply { told = { out.text = it } }
+    val graph = Graph(this).apply { told = { out.text = it; if (block != null) block = workedBlock(act, asRead, "With the dials moved: $it") } }
     val dials = column()
     box.mount(out, FILL); box.mount(graph, FILL, dp(240)); box.mount(dials, FILL)
+    val keep = button("Keep in note") { val from = opened; val b = block; if (from != null && b != null) keepWorked(from, b)?.let { opened = it } }
+    if (opened != null) box.mount(keep, FILL)
     fun show() {
         val text = read.text.toString(); val all = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
-        val worked = runCatching { work(act, all, graph, dials) }
+        var unread = false
+        val worked = runCatching { work(act, all, graph, dials) { unread = true } }
         val said = worked.getOrElse { e -> graph.visibility = View.GONE; dials.removeAllViews(); (e as? Refused)?.why ?: "This could not be read. Write one line such as y = x² + 2x + 1." }
         // A lesson counts this as done only when there was a result, not when the line could not be read.
         if (worked.isSuccess) practiceSaw("work:${act.name}")
+        asRead = all; block = if (worked.isSuccess && !unread) workedBlock(act, all, said) else null
+        keep.visibility = if (block == null) View.GONE else View.VISIBLE
         out.text = said; then(said)
     }
     read.doAfterTextChanged { show() }
@@ -46,19 +56,41 @@ internal fun MainActivity.workLocally(act: Act, lines: List<String>, then: (Stri
     dialog(act.label, box, null) {}
 }
 
-/** The words for [act] on these lines, and the curve and its dials where there is one. */
-private fun MainActivity.work(act: Act, lines: List<String>, graph: Graph, dials: LinearLayout): String {
+/** A result as it stands in a note: what was asked, the lines as they were read, and what came of them. */
+internal fun workedBlock(act: Act, lines: List<String>, said: String) = "${act.label} · worked out on this tablet\n${lines.joinToString("\n")}\n$said"
+
+/**
+ * Puts [block] at the end of the typed text of the note, as one step for Undo. Gives the note as it then is, or null when nothing was added: the note is gone
+ * or another one is open, it changed since [from], or the same block is in it already.
+ */
+private fun MainActivity.keepWorked(from: Doc, block: String): Doc? {
+    flush()
+    if (doc.id != from.id || store.get(from.id)?.deleted != false) { notice("That note is no longer here. Nothing was added."); return null }
+    if ("\n$block\n" in "\n${doc.text}\n") { notice("This is in the note already."); return null }
+    if (doc != from) { notice("The note changed since this was opened. Nothing was added. Open it again from the note."); return null }
+    edit(doc.copy(text = (if (doc.text.isBlank()) "" else doc.text.trimEnd() + "\n\n") + block + "\n"))
+    notice("Added to your note. Undo takes it out.")
+    return doc
+}
+
+/** The words for [act] on these lines, and the curve and its dials where there is one. [unread] is told when one line of several could not be read. */
+private fun MainActivity.work(act: Act, lines: List<String>, graph: Graph, dials: LinearLayout, unread: () -> Unit = {}): String {
     if (lines.isEmpty()) throw Refused("Type a line to work with.")
     graph.visibility = View.GONE; dials.removeAllViews()
     if (act == Act.CHECK_WORK) {
         if (lines.size < 2) throw Refused("Check my work compares each line with the one before. Write at least two lines.")
         val read = lines.map(Algebra::read)
-        for (i in 1 until read.size) Algebra.check(read[i - 1], read[i])?.let { return "Line ${i + 1} does not follow from line $i. $it" }
-        return "Each line follows from the one before."
+        var unsure: String? = null
+        for (i in 1 until read.size) when (val s = Algebra.step(read[i - 1], read[i])) {
+            Algebra.Step.Follows -> {}
+            is Algebra.Step.Wrong -> return "Line ${i + 1} does not follow from line $i. ${s.why}"
+            is Algebra.Step.Unsure -> if (unsure == null) unsure = "Folio cannot tell whether line ${i + 1} follows from line $i. ${s.why}"
+        }
+        return unsure ?: "Each line follows from the one before."
     }
     // Several lines, each its own: every one is worked and named, and only the first is drawn.
     if (lines.size > 1) {
-        val each = lines.mapIndexed { n, l -> "Line ${n + 1}, $l: " + runCatching { work(act, listOf(l), graph, dials) }.getOrElse { e -> (e as? Refused)?.why ?: "not read." } }
+        val each = lines.mapIndexed { n, l -> "Line ${n + 1}, $l: " + runCatching { work(act, listOf(l), graph, dials) }.getOrElse { e -> unread(); (e as? Refused)?.why ?: "not read." } }
         // What is drawn, and its dials, belong to the first line.
         runCatching { work(act, listOf(lines.first()), graph, dials) }
         return each.joinToString("\n\n")

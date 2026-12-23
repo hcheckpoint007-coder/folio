@@ -171,6 +171,15 @@ final class Helper: @unchecked Sendable {
         for _ in 0..<1500 where process.isRunning { try? await Task.sleep(for: .milliseconds(20)) }
         if process.isRunning { process.terminate() }
     }
-    /// Test hook for an abrupt end.
+    /// Ends a process whose library could not be opened in time. No writing was accepted from the app yet, so nothing is waited for.
+    func stop() async {
+        lock.withLock { closed = true }
+        writing.async { [input] in try? input.fileHandleForWriting.close() }
+        if process.isRunning { process.terminate() }
+        for _ in 0..<250 where process.isRunning { try? await Task.sleep(for: .milliseconds(20)) }
+        if process.isRunning { kill() }
+        for _ in 0..<250 where process.isRunning { try? await Task.sleep(for: .milliseconds(20)) }
+    }
+    /// Test hook for an abrupt end, and the last resort of `stop`.
     func kill() { Darwin.kill(process.processIdentifier, SIGKILL) }
 }

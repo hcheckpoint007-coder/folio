@@ -300,4 +300,90 @@ class EvidenceTest {
             }
         } finally { root.deleteRecursively() }
     }
+
+    private fun flags(text: String, vararg papers: Doc) = Evidence(papers.toList() + draft(text)).statements.flatMap { it.flags }
+
+    @Test fun aLinkTakesOnlyItsOwnBrackets() {
+        val (older, newer) = linkVersions(one, paper("fixed", corrected, year = "2027"))
+        for (before in listOf("[but see ", "On the interval [0, 14) recall was ")) {
+            val d = draft("${before}72% [one 2026, p. 1](folio://excerpt/x1)."); val all = listOf(older, newer, d); val c = corrections(newer, all).single()
+            val next = accept(c, c.touches, all, emptyList(), "3").first { it.first.id == "draft" }.first.text
+            assertEquals("${before}62% [fixed 2027, p. 3]", next.substringBefore("(folio"))
+        }
+        assertEquals(emptyList(), flags("[aside 72% [one](folio://excerpt/x1)", one).map { it.phrase })
+        assertEquals("73%", flags("[aside 73% [one](folio://excerpt/x1)", one).single().phrase, "a number behind a bracket is looked at too")
+    }
+
+    @Test fun aShortenedWordEndsNoSentence() {
+        val moved = e1.replace("72%", "62%").replace("58%", "55%")
+        val (older, newer) = linkVersions(one, paper("fixed", moved, year = "2027"))
+        for (joined in listOf("vs.", "approx.", "i.e.")) {
+            val all = listOf(older, newer, draft("Recall was 72% $joined 58% [one](folio://excerpt/x1).")); val c = corrections(newer, all).single()
+            assertEquals(listOf("72%" to "62%", "58%" to "55%"), c.edits(c.touches.single()).map { it.before to it.after }, joined)
+        }
+        assertEquals(2, blocks("Lee et al. found 72% [a](folio://excerpt/x1). Then 14% [b](folio://excerpt/x2).").size)
+        assertEquals("See Fig. 3 for 72% [a](folio://excerpt/x1).", "First. See Fig. 3 for 72% [a](folio://excerpt/x1).".let { t -> blocks(t).single().let { t.substring(it.first) } })
+        assertEquals(2, blocks("No. It was 72% [a](folio://excerpt/x1). No. It was 58% [b](folio://excerpt/x2).").size, "a short answer is a sentence")
+    }
+
+    @Test fun wordsKeptWithoutASourceStayKept() {
+        val d = draft("It holds [Lee 2020, p. 3](folio://excerpt/gone)."); val asked = Evidence(listOf(one, d)).statements.single().open.single()
+        assertEquals("The linked passage is no longer in this library.", asked.why)
+        assertTrue(Evidence(listOf(one, d.keep(asked.evidence!!, asked.phrase, "2026-12-22"))).statements.single().open.isEmpty())
+    }
+
+    @Test fun aSourceInTheTrashIsSaid() {
+        val d = draft("Recall was 72% [one 2026, p. 1](folio://excerpt/x1).")
+        assertEquals("The linked passage is in the Trash.", Evidence(listOf(one.copy(deleted = true), d)).statements.single().flags.single().why)
+        val held = one.copy(localOnly = true); assertTrue(Evidence(listOf(held, d)).statements.none { s -> s.flags.any { it.check == Check.SOURCE } }, "a private paper is there, only not shown")
+        // An edition that took this one's place and was then thrown away does not stand in the way of the next.
+        val (older, newer) = linkVersions(one, paper("fixed", corrected, year = "2027")); val all = listOf(older, newer, d); val c = corrections(newer, all).single()
+        val done = accept(c, emptyList(), all, emptyList()).single().first
+        assertTrue(accept(c, c.touches, listOf(older, newer, done.copy(id = "binned", deleted = true), d), emptyList()).isNotEmpty())
+    }
+
+    @Test fun numbersThatAreNoResultOrStandInAnotherSourceAreNotCalledWrong() {
+        val kim = paper("kim", "Kim found 80% of words after a day.").let { it.copy(excerpts = listOf(Excerpt("k1", it.id, it.pdfHash!!, 0, "1", emptyList(), "Kim found 80% of words after a day."))) }
+        for (t in listOf("Recall was 72% (95% CI 65 to 79)", "Recall was 72%, with a 95% confidence interval of 65 to 79", "Recall was 72% (confidence level 95%)", "Recall was 72% on a 7-point scale", "It was 72% on a 5-point Likert scale"))
+            assertEquals(emptyList(), flags("$t [one](folio://excerpt/x1).", one).map { it.phrase }, t)
+        for (t in listOf("Recall reached 40% in large-scale trials", "It was 40% of small-scale farms", "It was 40% on the scale", "There was 40% confidence in vaccines", "Recall was 40% on a 5-point Likert scale"))
+            assertEquals(listOf("40%"), flags("$t [one](folio://excerpt/x1).", one).map { it.phrase }, t)
+        assertEquals(emptyList(), flags("Lee found 72% [one](folio://excerpt/x1), Kim found 80% [kim](folio://excerpt/k1).", one, kim).map { it.phrase })
+        assertEquals(listOf("80%"), flags("Lee found 72% and 80% [one](folio://excerpt/x1).", one, kim).map { it.phrase }, "a source that is not cited does not speak for it")
+        val (older, newer) = linkVersions(one, paper("fixed", corrected, year = "2027")); val same = kim.copy(excerpts = kim.excerpts.map { it.copy(quote = "Kim found 72% of words.") })
+        val all = listOf(older, newer, same, draft("Both Lee [one](folio://excerpt/x1) and Kim [kim](folio://excerpt/k1) report 72%.")); val c = corrections(newer, all).single()
+        assertTrue(c.edits(c.touches.single()).isEmpty(), "it may be Kim's number")
+    }
+
+    @Test fun oneValueWrittenTwoWaysIsOneAnswer() {
+        val table = corrected + " In the table, 58.0% with rereading and 62.0% with retrieval practice after 24 hours."
+        val (older, newer) = linkVersions(one, paper("fixed", table, year = "2027")); val d = draft("Recall was 72% [one](folio://excerpt/x1).")
+        assertEquals(listOf("62%"), corrections(newer, listOf(older, newer, d)).single().let { c -> c.edits(c.touches.single()).map { it.after } })
+        val said = paper("again", e1.replace("72%", "72.0%")); val shown = said.confirm("g1")
+        assertTrue(Evidence(listOf(shown)).candidates("Memory", like = shown.excerpts[0].finding()).isEmpty())
+        val trimmed = shown.copy(excerpts = shown.excerpts.map { e -> e.finding()!!.let { f -> e.with(f.copy(first = f.first.copy(value = n("72"))), "") } })
+        assertTrue(Evidence(listOf(trimmed)).candidates("Memory", like = trimmed.excerpts[0].finding()).isEmpty(), "it was confirmed already")
+    }
+
+    @Test fun twoEqualValuesThatPartAreLeftToTheWriter() {
+        val even = paper("even", e1.replace("72%", "60%").replace("58%", "60%")).confirm("v1")
+        val (older, newer) = linkVersions(even, paper("fixed", e1.replace("72%", "65%").replace("58%", "60%"), year = "2027"))
+        val c = corrections(newer, listOf(older, newer, draft("Both groups recalled 60% [even](folio://excerpt/v1)."))).single()
+        assertTrue(c.edits(c.touches.single()).isEmpty())
+    }
+
+    @Test fun aMonthIsLongerThanTwoWeeks() {
+        fun after(id: String, time: String) = paper(id, e1.replace("After 24 hours", "After $time")).confirm("$id-x")
+        val month = after("month", "one month"); val week = after("week", "one week"); val year = after("year", "one year")
+        val view = Evidence(listOf(year, month, week)); assertEquals(listOf("week", "month", "year"), view.thread(view["month-x"]!!).map { it.source.id })
+        assertTrue(flags("It lasts more than two weeks [month](folio://excerpt/month-x).", month).none { "Nothing longer" in it.why })
+        assertTrue(flags("It lasts more than two months [month](folio://excerpt/month-x).", month).any { "Nothing longer" in it.why })
+        assertFalse(Window.of("30 days")!!.same(Window.of("one month")), "close is not the same")
+    }
+
+    @Test fun numbersThatMatchDoNotVouchForTheirGroups() {
+        fun note(t: String) = Evidence(listOf(one, draft("$t [one](folio://excerpt/x1)."))).statements.single().note
+        assertEquals("Both numbers stand in what is linked. Check which group each one belongs to.", note("Rereading gave 72% and practice 58%"))
+        assertEquals("Nothing here disagrees with what is linked.", note("Practice gave 72%"))
+    }
 }

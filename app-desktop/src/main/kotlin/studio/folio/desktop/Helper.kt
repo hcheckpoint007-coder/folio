@@ -140,18 +140,30 @@ internal class Helper(
         if (changes > 0) runCatching { writer.execute { reload(); wire.send(buildJsonObject { put("event", "changed"); put("library", library()) }); publishSync() } }
         else publishSync()
     }
+    /** Why the last automatic backup failed. Empty when it did not. */
+    @Volatile private var backupTrouble = ""
+    private val told: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /** Says once what a person would otherwise only find in Settings. */
+    private fun tell(what: String?) { if (what != null && told.add(what)) { runCatching { wire.send(buildJsonObject { put("event", "backup"); put("message", what) }) } } }
     /** Automatic and requested backups, one at a time and never on the library's own queue. */
-    private val backups = Executors.newSingleThreadScheduledExecutor { Thread(it, "Folio backup").apply { isDaemon = true } }
+    private val backups = java.util.concurrent.ScheduledThreadPoolExecutor(1) { Thread(it, "Folio backup").apply { isDaemon = true } }
+        // What is only due later is not waited for when the library closes.
+        .apply { executeExistingDelayedTasksAfterShutdownPolicy = false }
     /** Dated copies live beside the library folder, never inside it, so losing that folder does not lose them. */
     internal val backupFolder: File = profile.absoluteFile.let { File(it.parentFile, it.name + " Backups") }
 
     init {
         reload()
+        // A damaged note is not in the list. Said once the window is there, so that nobody has to notice it by themselves.
+        backups.schedule({ runCatching { tell(store.unreadable().takeIf { it.isNotEmpty() }?.let { gone -> gone.take(3).joinToString(", ") { "\u201c${store.called(it)}\u201d" } + (if (gone.size > 3) " and ${gone.size - 3} more" else "") +
+            (if (gone.size == 1) " is" else " are") + " damaged in this library and cannot be opened. Your other notes are fine. A backup made before that can still have ${if (gone.size == 1) "it" else "them"}: import its file, or restore it into a new folder." }) } }, minOf(backupDelay, 5_000L), TimeUnit.MILLISECONDS)
         // Changes waiting for the tablet move without any other event, so their count is looked at now and then.
         // Only a status that differs from the last one sent becomes an event.
         link.every(2) { if (link.paired) publishSync() }
-        backups.scheduleWithFixedDelay({ runCatching { if (Backups.due(backupFolder)) Backups.write(store, backupFolder) }
-            .onFailure { System.err.println("Folio helper: automatic backup failed (${it.javaClass.simpleName}).") }
+        backups.scheduleWithFixedDelay({ runCatching { if (Backups.due(backupFolder)) { Backups.write(store, backupFolder); tell(store.leftOut(Backups.left(backupFolder).left)) } }
+            .onFailure { System.err.println("Folio helper: automatic backup failed (${it.javaClass.simpleName}).")
+                backupTrouble = if (it is java.io.IOException) "Check free space on this Mac." else it.message ?: "Unexpected error."; tell("The daily backup could not be made. $backupTrouble") }
+            .onSuccess { backupTrouble = "" }
             // Also when no new copy was due: a drive that was away last time gets the newest one now.
             copyToPlace() },
             backupDelay, 60 * 60 * 1000L, TimeUnit.MILLISECONDS)
@@ -220,7 +232,7 @@ internal class Helper(
                 System.err.println("Folio helper: $op failed (${e.javaClass.simpleName}).")
                 fail(id, "failed", when (op) {
                     "edit", "bulk", "create" -> "Not saved. Keep this window open, free some space and try again."
-                    "import" -> "That file could not be read. The original was not changed."
+                    "import" -> if (e.message == "Missing attachment") "This backup keeps its PDFs in the folder it lies in, and they could not be read from there. Nothing was added." else "That file could not be read. The original was not changed."
                     else -> e.message?.takeIf { e is IllegalStateException && it.length < 200 } ?: "That did not finish. Your library was not changed."
                 })
             }
@@ -248,7 +260,7 @@ internal class Helper(
 
     // These run beside the library queue so a long one never delays a save.
     private val independent = setOf("ask", "look", "asked", "live", "past", "routerSignIn", "routerModels", "planSignIn", "planFresh", "planModels", "planEnd", "models", "import", "anchor", "locate", "recognizable", "math", "export", "pdfinfo",
-        "backup", "backups", "restoreBackup")
+        "backup", "backups", "restoreBackup", "checkBackup", "backupPlacePlan", "backupPlaceSet", "backupPlaceOff")
 
     private fun handle(op: String, p: JsonObject, cancel: Cancel, part: (JsonObject) -> Unit): JsonObject = when (op) {
         "hello" -> {
@@ -335,7 +347,9 @@ internal class Helper(
             val t = folio.research.ResearchTemplate.entries.firstOrNull { it.name == p.need("template") } ?: throw Refused("Unknown template.", "request")
             val project = p.text("project")?.trim()?.ifBlank { null } ?: "Inbox"
             val inProject = docs.values.toList().withoutHeld().filter { it.project == project }
-            commit(t.create(project, store.isProtected(project), paper = p.text("paper")?.let { docs[it] }?.takeIf { it.kind == Kind.PDF },
+            val paper = p.text("paper")?.let { docs[it] }?.takeIf { it.kind == Kind.PDF }
+            // The review of a private paper carries its title and link, so it starts private too.
+            commit(t.create(project, store.isProtected(project) || paper?.localOnly == true, paper = paper,
                 claim = p.text("claim").orEmpty(), projectDocs = inProject), null)
         }
         "reviewQueue" -> buildJsonObject { putJsonArray("items") {
@@ -370,13 +384,17 @@ internal class Helper(
         "changeWords" -> changeWords(current(p.need("id")), p.number("start") ?: -1, p.need("phrase"), p.need("to"))
         "keepWords" -> current(p.need("id")).let { d -> step(listOf(d.keep(p.need("evidence"), p.need("phrase"), java.time.LocalDate.now().toString()) to d)) }
         "takeBack" -> takeBack(p.need("step"))
+        "flow" -> flows.run(p.need("name"), p.need("id"), (p["input"] as? JsonObject)?.mapValues { (it.value as? JsonPrimitive)?.content.orEmpty() }.orEmpty())
+        "flows" -> buildJsonObject { putJsonArray("items") { Flows.NAMES.forEach { (n, t) -> obj { put("name", n); put("title", t) } } } }
+        "left" -> { flows.left(p.need("id"), p.number("page") ?: 0, p.number("offset")); buildJsonObject { } }
         "readingsClear" -> { pageReadings().clear(); buildJsonObject { put("count", 0) } }
         "readingsCount" -> buildJsonObject { put("count", pageReadings().count()) }
         "history" -> history(p.need("id"))
         "restore" -> {
             val id = p.need("id"); val now = current(id)
             val old = store.history(id).firstOrNull { it.id == p.need("revision") }?.doc ?: throw Refused("That version is no longer available.")
-            commit(old.copy(deleted = false), now)
+            // What is kept on this Mac now stays kept here, also when it was not yet at the time of that version.
+            commit(old.copy(deleted = false, localOnly = old.localOnly || now.localOnly), now)
         }
         "conflicts" -> buildJsonObject { putJsonArray("items") { store.conflicts().groupBy { it.doc.id }.forEach { (id, heads) -> obj {
             put("id", id); put("title", heads.first().doc.title)
@@ -390,6 +408,8 @@ internal class Helper(
         }
         "import" -> import(p, cancel)
         "export" -> export(p)
+        // What is private in a file about to be made: the note itself, or notes a draft takes along with it.
+        "exportHolds" -> current(p.need("id")).let { d -> buildJsonObject { put("own", d.localOnly); putJsonArray("sources") { if (p.need("kind") == "draft") referenced(d.text, docs.values.toList()).filter { it.localOnly && it.id != d.id }.forEach { add(it.title) } } } }
         // With a revision, the page as it was then.
         "ink" -> ink(p.text("revision")?.let { v -> store.history(p.need("id")).firstOrNull { it.id == v }?.doc ?: throw Refused("This version is no longer here.", "missing") } ?: current(p.need("id")), p.number("page") ?: 0, p.number("frame"))
         "figure" -> figure(p.need("stroke"))
@@ -460,8 +480,10 @@ internal class Helper(
         // An answer as a document: the same sections, checks and limits as on the tablet.
         "look" -> answers.look(p); "asked" -> answers.ask(p, cancel, part); "answerDo" -> answers.change(p); "answersOf" -> answers.earlier(p); "answerOpen" -> answers.open(p); "answerKeep" -> answers.keep(p)
         "sends" -> answers.sends(p); "live" -> answers.figures(p); "reword" -> answers.reword(p); "reasoning" -> answers.export(p); "holdable" -> answers.holdable(p); "inquire" -> places.inquire(p); "writeDown" -> places.write(p); "around" -> places.around(p); "board" -> boards.look(p); "exercises" -> practising.start(p); "exerciseJudge" -> practising.judge(p); "exerciseFresh" -> practising.fresh(p); "exerciseRecord" -> practising.record(p); "boardDo" -> boards.change(p); "boardGather" -> boards.gather(p); "boards" -> boards.list(p); "expect" -> answers.expect(p); "expected" -> answers.expected(p); "drawing" -> answers.drawing(p); "aiLimits" -> answers.limits(p)
-        "usage" -> buildJsonObject { putJsonArray("rows") { File(profile, "usage.tsv").takeIf { it.isFile }?.readLines().orEmpty().takeLast(100).reversed().forEach { add(it) } } }
-        "usageClear" -> { File(profile, "usage.tsv").delete(); buildJsonObject { } }
+        // Questions asked beside a note are in the one list, answers written into one are in the other.
+        "usage" -> buildJsonObject { putJsonArray("rows") { (File(profile, "usage.tsv").takeIf { it.isFile }?.readLines().orEmpty() + answers.used())
+            .sortedByDescending { it.substringBefore('\t').toLongOrNull() ?: 0 }.take(100).forEach { add(it) } } }
+        "usageClear" -> { File(profile, "usage.tsv").delete(); answers.limits(buildJsonObject { put("clear", "record") }); buildJsonObject { } }
         "sync" -> linkStatus()
         "invite" -> { link.invite(p.need("address")); publishSync() }
         "revoke" -> { link.revoke(); publishSync() }
@@ -472,7 +494,7 @@ internal class Helper(
         "nudge" -> { link.nudge(); publishSync() }
         "backups" -> backupList()
         "backup" -> {
-            try { backups.submit(Callable { Backups.write(store, backupFolder); copyToPlace() }).get() } catch (e: ExecutionException) { throw e.cause ?: e }
+            try { backups.submit(Callable { Backups.write(store, backupFolder); backupTrouble = ""; copyToPlace() }).get() } catch (e: ExecutionException) { throw e.cause ?: e }
             backupList()
         }
         "backupPlacePlan" -> placePlan(File(p.need("into")))
@@ -749,6 +771,11 @@ internal class Helper(
 
     // Steps that can be taken back once, while nothing they touched has changed since.
     private val steps = LinkedHashMap<String, List<Pair<Doc, Doc>>>()
+    /** The offline workflows. Changed notes go in one step that can be taken back; a new note is made and opened. */
+    private val flows by lazy { Flows(store.root, { docs[it] }, { docs.values.toList() }, { store.linked() }, store::headId, store::history) { changes, made ->
+        if (made != null) { store.save(made); docs[made.id] = store.get(made.id)!!; stamps[made.id] = store.lastModified(made.id) }
+        val done = changes.map { it to current(it.id) }.filter { (a, b) -> a != b }; val s = if (done.isEmpty()) buildJsonObject { put("library", library()) } else step(done)
+        if (made == null) s else JsonObject(s + ("open" to JsonPrimitive(made.id))) } }
     private fun step(changes: List<Pair<Doc, Doc>>): JsonObject {
         val written = try { store.save(changes) } catch (stale: IllegalStateException) { throw Refused("Something changed while this was open. Look at it again.", "stale") }
         for (r in written) { docs[r.doc.id] = store.get(r.doc.id) ?: r.doc; stamps[r.doc.id] = store.lastModified(r.doc.id) }
@@ -847,7 +874,7 @@ internal class Helper(
         putJsonArray("protected") { docs.values.map { it.project }.distinct().filter(store::isProtected).forEach { add(it) } }
     }
     private fun view(d: Doc, token: String = remember(d)) = buildJsonObject {
-        summary(d); put("token", token); put("text", d.text); put("protected", store.isProtected(d.project))
+        summary(d); put("token", token); put("text", d.text); put("protected", store.isProtected(d.project)); if (!d.localOnly && store.staysHere(d.id)) put("staysHere", true)
         d.pdfHash?.let { put("pdf", store.blob(it).absolutePath) }
         put("source", json.encodeToJsonElement(Source.serializer(), d.source))
         put("bookmarks", JsonArray(d.bookmarks.map(::JsonPrimitive)))
@@ -964,7 +991,12 @@ internal class Helper(
     private fun import(p: JsonObject, cancel: Cancel): JsonObject {
         val file = File(p.need("path")); val project = p.text("project")?.ifBlank { null } ?: "Inbox"
         return when (file.extension.lowercase()) {
-            "folio" -> onLibrary { val n = file.inputStream().buffered().use { store.importArchive(it) }; reload(); buildJsonObject { put("records", n) } }
+            "folio" -> onLibrary {
+                // A backup has its PDFs in the folder it lies in, so it is brought in from there.
+                val place = FolderPlace(file.absoluteFile.parentFile); val back = if (file.name in Backups.copies(place)) Backups.bringBack(store, place, file.name) else null
+                val n = back?.records ?: file.inputStream().buffered().use { store.importArchive(it) }
+                reload(); buildJsonObject { put("records", n); if (back?.complete == false) put("told", back.summary) }
+            }
             "pdf" -> {
                 val hash = file.inputStream().buffered().use { store.putBlob(it) }
                 cancel.check()
@@ -980,17 +1012,20 @@ internal class Helper(
                 require(file.length() <= 16L * 1024 * 1024) { "Text files can be up to 16 MB." }
                 onLibrary { commit(Doc(title = file.nameWithoutExtension, kind = Kind.DRAFT, text = file.readText(), project = project), null) }
             }
-            else -> throw Refused("Choose a PDF, Markdown, text or .folio file.")
+            // One note from an iPad or iPhone, merged from the revision it was made from.
+            "json" -> onLibrary { val d = try { file.inputStream().use { folio.store.Handoff(store).read(it) } } catch (e: folio.correct.Said) { throw Refused(e.message!!) }; reload(); buildJsonObject { put("id", d.id) } }
+            else -> throw Refused("Choose a PDF, Markdown, text, .folio or Folio note file.")
         }
     }
     private fun export(p: JsonObject): JsonObject {
         val target = File(p.need("path")).absoluteFile; val kind = p.need("kind")
         val (d, all) = onLibrary { p.text("id")?.let(::current) to docs.values.toList() }
-        val temp = File.createTempFile(".folio-", ".part", target.parentFile)
+        val temp = File.createTempFile(".folio-", ".part", target.parentFile); var left: String? = null
         try {
             temp.outputStream().buffered().use { out ->
                 when (kind) {
-                    "archive" -> store.exportArchive(out)
+                    "archive" -> left = store.leftOut(store.exportArchive(out), "Exported")
+                    "note" -> out.write(try { folio.store.Handoff(store).write(d!!.id) } catch (e: folio.correct.Said) { throw Refused(e.message!!) })
                     "markdown" -> out.write(d!!.text.toByteArray())
                     "draft" -> draftBundle(d!!, all, store::blob, out)
                     "annotated" -> annotated(d!!, store.blob(d.pdfHash ?: throw Refused("This note has no PDF.")), out)
@@ -1005,7 +1040,7 @@ internal class Helper(
             }
             Files.move(temp.toPath(), target.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
         } finally { temp.delete() }
-        return buildJsonObject { put("bytes", target.length()) }
+        return buildJsonObject { put("bytes", target.length()); left?.let { put("left", it) } }
     }
 
     // Ink -------------------------------------------------------------------------------
@@ -1082,7 +1117,17 @@ internal class Helper(
     /** Adds, changes, reattaches or removes one passage of a PDF. */
     private fun excerpt(p: JsonObject): JsonObject {
         val d = current(p.need("id")); val id = p.text("excerpt"); val old = d.excerpts.firstOrNull { it.id == id }
-        if (p.flag("remove") == true) return commit(d.copy(excerpts = d.excerpts.filter { it.id != id }), d)
+        // Named with every change, so that undo can put this passage back as it was, with its own id, and leave the rest of the note alone.
+        val was = store.headId(d.id)?.let { mapOf("was" to JsonPrimitive(it)) }.orEmpty()
+        p.text("asIn")?.let { r ->
+            val then = store.history(d.id).firstOrNull { it.id == r }?.doc ?: throw Refused("That version is no longer available. Nothing was changed.")
+            val given = then.excerpts.firstOrNull { it.id == id }
+            if (given != null && given.hash != d.pdfHash) throw Refused("The paper was replaced since. Nothing was changed.")
+            val list = when { given == null -> d.excerpts.filter { it.id != id }; old != null -> d.excerpts.map { if (it.id == id) given else it }
+                else -> d.excerpts.toMutableList().apply { add(then.excerpts.indexOf(given).coerceAtMost(size), given) } }
+            return JsonObject(commit(d.copy(excerpts = list), d) + was)
+        }
+        if (p.flag("remove") == true) return JsonObject(commit(d.copy(excerpts = d.excerpts.filter { it.id != id }), d) + was)
         val base = old ?: Excerpt(sourceId = d.id, hash = d.pdfHash ?: throw Refused("This note has no PDF."), page = p.number("page") ?: 0,
             label = p.text("label") ?: "${(p.number("page") ?: 0) + 1}", rects = emptyList())
         val placed = if (p["rects"] == null) base else base.copy(sourceId = d.id, hash = d.pdfHash!!, page = p.number("page") ?: base.page,
@@ -1091,7 +1136,7 @@ internal class Helper(
         val next = placed.copy(comment = p.text("comment") ?: placed.comment, role = p.text("role") ?: placed.role,
             claim = p.text("claim") ?: placed.claim, style = p.text("style") ?: placed.style)
         val list = if (old == null) d.excerpts + next else d.excerpts.map { if (it.id == old.id) next else it }
-        return JsonObject(commit(d.copy(excerpts = list), d) + ("excerpt" to JsonPrimitive(next.id)))
+        return JsonObject(commit(d.copy(excerpts = list), d) + was + ("excerpt" to JsonPrimitive(next.id)))
     }
     private fun locateAll(p: JsonObject, cancel: Cancel): JsonObject {
         val d = onLibrary { current(p.need("id")) }; val q = folded(p.need("q")).lowercase()
@@ -1224,7 +1269,7 @@ internal class Helper(
         val devices = link.devices()
         val s = hostStatus(store, link.peers(), link.watchers, paused)
         val other = devices.singleOrNull()?.name?.takeIf { it != "Tablet" } ?: if (devices.size > 1) "your devices" else "your tablet"
-        put("state", s.link.name); put("label", s.label(other, ::clock))
+        put("state", s.link.name); put("label", s.label(other, ::clock)); if (s.problem.isNotEmpty()) put("problem", s.problem)
         // One row per paired device: its own name, receipt and backlog. Nothing secret.
         putJsonArray("devices") {
             for (d in devices) add(buildJsonObject {
@@ -1257,7 +1302,9 @@ internal class Helper(
         choice()?.takeIf { it.on }?.let { c -> put("place", buildJsonObject { put("folder", c.folder.path); put("last", c.last); put("error", c.error) }) }
         putJsonArray("items") { all.forEach { f -> obj { put("name", f.name); put("time", f.lastModified()); put("size", f.length()) } } }
         // Documents whose PDF file is missing: backups and sync leave them out until it is imported again.
-        putJsonArray("missing") { store.missingFiles().forEach { add(store.get(it)?.title?.ifBlank { null } ?: "Untitled") } }
+        putJsonArray("missing") { store.missingFiles().forEach { add(store.called(it)) } }
+        putJsonArray("damaged") { Backups.left(backupFolder).damaged.values.forEach { add(it) } }
+        put("trouble", backupTrouble)
     }
     /** The folder the person chose for a second set of copies. Kept in this profile only, outside the library itself. */
     private data class Choice(val parent: String, val name: String, val on: Boolean, val last: Long = 0, val error: String = "") {
@@ -1304,7 +1351,7 @@ internal class Helper(
         return buildJsonObject {
             put("bytes", plan.bytes); put("files", plan.files); put("keeps", plan.keeps)
             putJsonArray("removes") { plan.removes.forEach { add(it) } }
-            put("documents", docs.size); put("private", docs.values.count { it.localOnly || store.isProtected(it.project) })
+            onLibrary { put("documents", docs.size); put("private", docs.values.count { it.localOnly || store.isProtected(it.project) }) }
             put("free", parent.usableSpace)
         }
     }
@@ -1319,8 +1366,8 @@ internal class Helper(
         if (target.startsWith(backupFolder.absoluteFile.canonicalFile)) throw Refused("Choose a folder outside the backups folder.")
         if (target.exists() && (!target.isDirectory || !target.list().isNullOrEmpty())) throw Refused("Choose a new, empty folder. Nothing was restored.")
         if (target.parentFile?.isDirectory != true) throw Refused("That folder cannot be created.")
-        val records = Backups.restore(backup, target)
-        return buildJsonObject { put("records", records); put("folder", target.path) }
+        val r = Backups.restoreWhatIsWhole(backup, target)
+        return buildJsonObject { put("records", r.records); put("folder", target.path); putJsonArray("left") { r.left.values.forEach { add(it.ifBlank { "Untitled" }) } }; putJsonArray("damaged") { r.damaged.values.forEach { add(it) } } }
     }
 
     override fun close() {

@@ -5,9 +5,8 @@ import UniformTypeIdentifiers
 
 /// Everything a menu, shortcut or context menu can do to the library.
 extension WorkspaceController {
-    private var undoer: UndoManager { App.shared.undo }
-    struct Imported: Decodable { let id: String?; let title: String?; let existing, trashed: Bool?; let records: Int? }
-    private struct Bytes: Decodable { let bytes: Int }
+    struct Imported: Decodable { let id: String?; let title: String?; let existing, trashed: Bool?; let records: Int?; let told: String? }
+    private struct Bytes: Decodable { let bytes: Int; var left: String? = nil }
 
     // Make -----------------------------------------------------------------------------------
 
@@ -55,21 +54,28 @@ extension WorkspaceController {
         guard !before.isEmpty else { return }
         perform { [self] in
             try await library.change(ids, patch, add: add, remove: remove)
-            registerReverse(before, name)
+            Self.registerReverse(library, Notes(before), name, Set(patch.keys), Set(add + remove))
         }
     }
-    private func registerReverse(_ before: [NoteItem], _ name: String) {
-        undoer.registerUndo(withTarget: App.shared) { app in
+    private final class Notes { var items: [NoteItem]; init(_ n: [NoteItem]) { items = n } }
+    /// Puts back only what the step changed: a note moved, renamed or pinned since keeps that. It outlives the window it was made in.
+    private static func registerReverse(_ library: Library, _ held: Notes, _ name: String, _ fields: Set<String>, _ tags: Set<String>) {
+        let undo = App.shared.undo
+        undo.registerUndo(withTarget: App.shared) { _ in
             MainActor.assumeIsolated {
-                let library = app.library, now = before.compactMap { library[$0.id] }
-                Task {
-                    for n in before { try? await library.change([n.id], ["project": .string(n.project), "pinned": .bool(n.pinned), "deleted": .bool(n.deleted)],
-                        add: n.tags.filter(Tag.reserved.contains), remove: Tag.reserved.filter { !n.tags.contains($0) }) }
+                // Registered at once, so this becomes Redo. What it goes back to is read when its turn comes.
+                registerReverse(library, held, name, fields, tags)
+                StepQueue.add {
+                    let before = held.items; held.items = before.compactMap { library[$0.id] }; var failed: Error?
+                    for n in before {
+                        let all: [String: JSON] = ["project": .string(n.project), "pinned": .bool(n.pinned), "deleted": .bool(n.deleted)]
+                        do { try await library.change([n.id], all.filter { fields.contains($0.key) }, add: tags.filter(n.tags.contains), remove: tags.filter { !n.tags.contains($0) }) } catch { failed = failed ?? error }
+                    }
+                    if let failed { throw failed }
                 }
-                app.front?.registerReverse(now, name)
             }
         }
-        undoer.setActionName(name)
+        undo.setActionName(name)
     }
     @objc func moveToTrash(_ sender: Any?) { trash(selection) }
     func trash(_ ids: [String]) {
@@ -109,29 +115,30 @@ extension WorkspaceController {
     @objc func showLinks(_ sender: Any?) { showInspector(.research) }
     @objc func showEvidence(_ sender: Any?) { showInspector(.evidence) }
     @objc func showSentenceHistory(_ sender: Any?) {
-        guard let e = area.activeEditor else { return }; let at = e.text.selectedRange().location
+        guard let e = area.activeEditor else { return }; let s = e.session
+        // The panel is about the main note: a place in the note beside it would be looked up in the wrong words.
+        guard inspector.session === s else { area.flash("Open this note on its own to see how a sentence in it changed."); return }
         showInspector(.evidence); let m = inspector.evidence
-        Task { if let id = inspector.session?.id { await m.load(id); m.sums.tell(start: at) } }
+        // Read after the pause for the report: the caret and the words before it may have moved.
+        Task { await m.load(s.id); if m.note == s.id { m.sums.tell(start: e.text.selectedRange().location) } }
     }
     @objc func showContents(_ sender: Any?) { showInspector(.contents) }
     @objc func reopenLibrary(_ sender: Any?) { perform { [self] in await library.open() } }
 
     // Files ----------------------------------------------------------------------------------
 
-    static let importTypes: [UTType] = [.pdf, .plainText, UTType(filenameExtension: "md") ?? .plainText, UTType(filenameExtension: "folio") ?? .data, .png, .jpeg, .heic, .webP, .gif, .tiff]
+    static let importTypes: [UTType] = [.pdf, .json, .plainText, UTType(filenameExtension: "md") ?? .plainText, UTType(filenameExtension: "folio") ?? .data, .png, .jpeg, .heic, .webP, .gif, .tiff]
     @objc func importDocuments(_ sender: Any?) {
         guard let window = view.window else { return }
-        let panel = NSOpenPanel(); panel.allowsMultipleSelection = true; panel.allowedContentTypes = Self.importTypes; panel.prompt = "Import"; panel.message = "Choose PDF, image, Markdown or text files, or a Folio archive."
+        let panel = NSOpenPanel(); panel.allowsMultipleSelection = true; panel.allowedContentTypes = Self.importTypes; panel.prompt = "Import"; panel.message = "Choose PDF, image, Markdown or text files, a note from an iPad, or a Folio archive."
         panel.beginSheetModal(for: window) { [self] in if $0 == .OK { _ = importFiles(panel.urls) } }
     }
     @discardableResult func importFiles(_ files: [URL], into target: Scope? = nil) -> Bool {
-        let known = files.filter { ["pdf", "md", "markdown", "txt", "folio"].contains($0.pathExtension.lowercased()) }
+        let known = files.filter { ["pdf", "md", "markdown", "txt", "folio", "json"].contains($0.pathExtension.lowercased()) }
         let place = target ?? scope
         let pictures = files.filter { ImagePaper.extensions.contains($0.pathExtension.lowercased()) }
         if !pictures.isEmpty {
-            // A picture too large to take is named, not read into memory first.
-            let read = pictures.map { f in (f.deletingPathExtension().lastPathComponent, ((try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) > ImagePaper.maxBytes ? Data(count: ImagePaper.maxBytes + 1) : (try? Data(contentsOf: f)) ?? Data()) }
-            importPictures(read, into: place.project ?? "Inbox")
+            importPictures(pictures.map { f in (f.deletingPathExtension().lastPathComponent, { try ImagePaper.data(f) }) }, into: place.project ?? "Inbox")
         }
         guard !known.isEmpty else { return !pictures.isEmpty }
         perform { [self] in
@@ -143,10 +150,13 @@ extension WorkspaceController {
                     let r: Imported = try await Boxed.lend(file) { try await library.call("import", ["path": .string($0.path), "project": .string(place.project ?? "Inbox")], timeout: 600) }
                     if r.existing == true { kept.append(file.lastPathComponent); if r.trashed == true, let id = r.id { try await library.change([id], ["deleted": false]) } }
                     if let n = r.records { inspector.flash(n == 0 ? "Already up to date" : "Imported \(n) change\(n == 1 ? "" : "s")") }
+                    // A backup that has gaps says which.
+                    if let told = r.told { Prompt.tell("The backup is back, with gaps", told, in: view.window) }
                     last = r.id ?? last
                 } catch { failed.append("\(file.lastPathComponent): \((error as? HelperError)?.message ?? error.localizedDescription)") }
             }
-            library.adopt(try await library.call("library") as LibrarySnapshot)
+            // An open note may be one of those that came: it is shown as it is now, and what was being typed stays.
+            await library.reload(try await library.call("library"))
             if let last { open(last) }
             if !failed.isEmpty { Prompt.tell(failed.count == 1 ? "One file was not imported" : "\(failed.count) files were not imported", failed.joined(separator: "\n"), in: view.window) }
             else if !kept.isEmpty, known.count == 1 { inspector.flash("Already in your library") }
@@ -158,17 +168,40 @@ extension WorkspaceController {
         let panel = NSSavePanel(); panel.allowedContentTypes = [type]; panel.nameFieldStringValue = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-"); panel.canCreateDirectories = true
         panel.beginSheetModal(for: window) { [self] in if $0 == .OK, let url = panel.url { perform { try await Boxed.fetch(url) { try await write($0) }; self.inspector.flash("Exported") } } }
     }
+    /// Asked before private words leave in a file. [sources] are private notes a draft would take along.
+    static func leaving(own: Bool, sources: [String]) -> (title: String, words: String)? {
+        if own { return ("This note is private", "It stays on this Mac and is never synced. The file can be read by anyone who has it. Choose a secure location.") }
+        guard let first = sources.first else { return nil }
+        let names = sources.count == 1 ? "\u{201c}\(first)\u{201d} is" : "\u{201c}\(first)\u{201d} and \(sources.count - 1) more are"
+        return ("This draft cites private notes", "\(names) kept on this Mac and never synced. The file would hold what it cites and can be read by anyone who has it.")
+    }
+    private func agreed(_ title: String, _ words: String, yes: String = "Choose Location\u{2026}") async -> Bool {
+        guard let window = view.window else { return false }
+        let alert = NSAlert(); alert.messageText = title; alert.informativeText = words; alert.addButton(withTitle: yes); alert.addButton(withTitle: "Cancel")
+        return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
+    }
+    /// Ink, an area or a printout of a private note leaves only after a yes, as every other copy of it does.
+    private func leaving(_ s: NoteSession, printing: Bool = false, _ go: @escaping @MainActor () -> Void) {
+        guard let ask = Self.leaving(own: s.document.localOnly, sources: []) else { go(); return }
+        perform { [self] in
+            if await agreed(ask.title, printing ? "It stays on this Mac and is never synced. What is printed, or saved as a PDF from the print window, can be read by anyone who has it." : ask.words, yes: printing ? "Print\u{2026}" : "Choose Location\u{2026}") { go() }
+        }
+    }
+    struct Held: Decodable { let own: Bool; let sources: [String] }
     private func export(_ kind: String, _ suffix: String, _ type: UTType) {
         guard let s = session else { return }
         perform { [self] in
             guard await s.flush() else { return }
+            let held: Held = try await library.call("exportHolds", ["id": .string(s.id), "kind": .string(kind)])
+            if let ask = Self.leaving(own: held.own, sources: held.sources), !(await agreed(ask.title, ask.words)) { return }
             save(s.title + suffix, type) { [self] url in let _: Bytes = try await library.call("export", ["id": .string(s.id), "kind": .string(kind), "path": .string(url.path)], timeout: 600) }
         }
     }
     @objc func exportArchive(_ sender: Any?) {
         perform { [self] in
             guard await library.flushAll() else { throw HelperError(code: "failed", message: "Some changes are not saved yet. Save them before exporting.") }
-            save("Folio Library " + Date().formatted(.iso8601.year().month().day()), UTType(filenameExtension: "folio") ?? .data) { [self] url in let _: Bytes = try await library.call("export", ["kind": "archive", "path": .string(url.path)], timeout: 900) }
+            guard await agreed("Export the whole library?", "The archive holds every note in readable form, also private notes, earlier versions, Trash and the original files. Choose a secure location.") else { return }
+            save("Folio Library " + Date().formatted(.iso8601.year().month().day()), UTType(filenameExtension: "folio") ?? .data) { [self] url in let b: Bytes = try await library.call("export", ["kind": "archive", "path": .string(url.path)], timeout: 900); if let left = b.left { Prompt.tell("Exported, but not everything", left, in: view.window) } }
         }
     }
     @objc func exportMarkdown(_ sender: Any?) { export("markdown", "", UTType(filenameExtension: "md") ?? .plainText) }
@@ -176,11 +209,16 @@ extension WorkspaceController {
     @objc func exportAnnotated(_ sender: Any?) { export("annotated", " annotated", .pdf) }
     @objc func exportPages(_ sender: Any?) { export("pages", " pages", .pdf) }
     @objc func exportBibTeX(_ sender: Any?) { export("bibtex", "", UTType(filenameExtension: "bib") ?? .plainText) }
+    @objc func exportNote(_ sender: Any?) { export("note", ".folio", .json) }
     @objc func exportCSL(_ sender: Any?) { export("csl", "", .json) }
 
     @objc func printDocument(_ sender: Any?) {
         guard let s = session, let window = view.window else { return }
-        if area.activeEditor == nil || area.mode == .pages {
+        let e = area.mode == .pages ? nil : area.activeEditor
+        leaving(e?.session ?? s, printing: true) { [self] in printOut(s, e, in: window) }
+    }
+    private func printOut(_ s: NoteSession, _ editor: EditorController?, in window: NSWindow) {
+        guard let e = editor else {
             perform { [self] in
                 guard await s.flush() else { return }
                 let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
@@ -193,13 +231,13 @@ extension WorkspaceController {
         }
         let info = NSPrintInfo.shared.copy() as! NSPrintInfo
         info.horizontalPagination = .fit; info.verticalPagination = .automatic; info.isVerticallyCentered = false; info.topMargin = 60; info.bottomMargin = 60; info.leftMargin = 60; info.rightMargin = 60
-        let op = NSPrintOperation(view: PrintView.make(title: s.title, editor: area.activeEditor!, width: info.paperSize.width - 120), printInfo: info)
-        op.jobTitle = s.title; op.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+        let op = NSPrintOperation(view: PrintView.make(title: e.session.title, editor: e, width: info.paperSize.width - 120), printInfo: info)
+        op.jobTitle = e.session.title; op.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
     }
 
     // Passages -------------------------------------------------------------------------------
 
-    private struct Added: Decodable { let excerpt: String }
+    private struct Was: Decodable { let was: String? }
     private func addPassage(_ style: String) async throws -> (NoteSession, String)? {
         guard let p = area.activePages, let lines = p.selectedLines else { return nil }
         let s = p.session
@@ -210,15 +248,35 @@ extension WorkspaceController {
             "rects": .array(a.rects.map(\.json)), "quote": .string(a.quote), "context": .string(a.context)]
         if let id = p.reattaching { q["excerpt"] = .string(id) }
         let before = Set(s.document.passages.map(\.id))
-        let saved: NoteDocument = try await library.call("excerpt", .object(q))
+        let (saved, was) = try await passage(q)
         s.take(saved)
         let id = p.reattaching ?? saved.passages.first { !before.contains($0.id) }?.id ?? ""
         p.cancelReattach(); p.paper.clearSelection(); p.paper.area = nil; p.mark()
-        if !before.contains(id) {
-            undoer.registerUndo(withTarget: App.shared) { _ in MainActor.assumeIsolated { self.removePassage(id, in: s, undoable: false) } }
-            undoer.setActionName(style)
-        }
+        reversible(before.contains(id) ? "Reattach Passage" : style, id, in: s, was)
         return (s, id)
+    }
+    /// Writes one passage. Also gives the version of the note before it, which is what undo goes back to.
+    private func passage(_ q: [String: JSON]) async throws -> (NoteDocument, String?) { try await Self.passage(library, q) }
+    private static func passage(_ library: Library, _ q: [String: JSON]) async throws -> (NoteDocument, String?) {
+        let r: Both<NoteDocument, Was> = try await library.call("excerpt", .object(q)); return (r.a, r.b.was)
+    }
+    private struct Both<A: Decodable, B: Decodable>: Decodable { let a: A, b: B; init(from d: Decoder) throws { a = try A(from: d); b = try B(from: d) } }
+    private final class Version { var id: String; init(_ s: String) { id = s } }
+    /// Command-Z puts this passage back as it was in that version, with the id that citations use. The rest of the note stays as it is.
+    private func reversible(_ name: String, _ id: String, in s: NoteSession, _ was: String?) { if let was { Self.reverse(library, name, id, note: s.id, Version(was)) } }
+    private static func reverse(_ library: Library, _ name: String, _ id: String, note: String, _ held: Version) {
+        let undo = App.shared.undo
+        undo.registerUndo(withTarget: App.shared) { _ in MainActor.assumeIsolated {
+            // Registered at once, so this becomes Redo.
+            reverse(library, name, id, note: note, held)
+            StepQueue.add {
+                let s = try await library.session(note); defer { library.release(s) }
+                guard await s.flush() else { return }
+                let (now, was) = try await passage(library, ["id": .string(note), "excerpt": .string(id), "asIn": .string(held.id)])
+                s.take(now); if let was { held.id = was }
+            }
+        } }
+        undo.setActionName(name)
     }
     /// Marks the selected passage. With nothing selected it switches the highlighter on or off instead, and while it
     /// is on each passage is marked as soon as it is selected.
@@ -229,28 +287,26 @@ extension WorkspaceController {
     @objc func underlineSelection(_ sender: Any?) { perform { [self] in _ = try await addPassage("Underline") } }
     @objc func finishReattach(_ sender: Any?) { perform { [self] in if let (_, id) = try await addPassage("Highlight") { area.activePages?.chosen = id } } }
     @objc func quoteSelection(_ sender: Any?) { perform { [self] in if let (_, id) = try await addPassage("Highlight") { quote(id) } } }
-    func removePassage(_ id: String, in s: NoteSession, undoable: Bool = true) {
+    func removePassage(_ id: String, in s: NoteSession) {
         perform { [self] in
             guard await s.flush() else { return }
-            let old = s.document.passages.first { $0.id == id }
-            s.take(try await library.call("excerpt", ["id": .string(s.id), "excerpt": .string(id), "remove": true]))
-            if undoable, let old {
-                undoer.registerUndo(withTarget: App.shared) { _ in MainActor.assumeIsolated { self.perform { [self] in
-                    s.take(try await library.call("excerpt", ["id": .string(s.id), "page": .int(old.page), "label": .string(old.label), "rects": .array(old.rects.map(\.json)), "quote": .string(old.quote), "comment": .string(old.comment), "role": .string(old.role), "claim": .string(old.claim), "style": .string(old.style)]))
-                } } }
-                undoer.setActionName("Remove Highlight")
-            }
+            let (now, was) = try await passage(["id": .string(s.id), "excerpt": .string(id), "remove": true]); s.take(now)
+            reversible("Remove Highlight", id, in: s, was)
         }
     }
     func changePassage(_ id: String, in s: NoteSession, _ fields: [String: JSON]) {
-        perform { [self] in guard await s.flush() else { return }; s.take(try await library.call("excerpt", .object(fields.merging(["id": .string(s.id), "excerpt": .string(id)]) { $1 }))) }
+        perform { [self] in
+            guard await s.flush() else { return }
+            let (now, was) = try await passage(fields.merging(["id": .string(s.id), "excerpt": .string(id)]) { $1 }); s.take(now)
+            reversible("Change Highlight", id, in: s, was)
+        }
     }
     /// Puts a quotation with its link in the open draft, or asks which note to use.
     func quote(_ excerpt: String, includeQuote: Bool = true) {
         if let e = area.textEditor, e.text.isEditable { insertCitation(excerpt, quote: includeQuote, in: e); return }
         pickNote("Quote in", "Quote", drafts: true) { [self] id in
             perform { [self] in
-                area.showBeside(try await library.session(id), at: nil)
+                area.showBeside(try await library.session(id), at: nil, writing: true)
                 if let e = area.besideEditor { insertCitation(excerpt, quote: includeQuote, in: e) }
             }
         }
@@ -325,16 +381,16 @@ extension WorkspaceController {
         let words = selectedInk.compactMap(\.transcript).joined(separator: " "), link = "[\(words.isEmpty ? "Handwriting from \(source.title.replacingOccurrences(of: "]", with: ")"))" : words)](folio://stroke/\(first.id))"
         func insert(_ e: EditorController) { if source.document.localOnly && !e.session.document.localOnly { present(HelperError(code: "private", message: "This handwriting stays on this Mac. Use a note that is also kept on this Mac.")) } else { e.text.insertBlock(link) } }
         if let e = area.textEditor, e.session !== source || area.mode == .both { insert(e); return }
-        pickNote("Insert drawing in", "Insert", drafts: true) { [self] id in perform { [self] in area.showBeside(try await library.session(id), at: nil); if let e = area.besideEditor { insert(e) } } }
+        pickNote("Insert drawing in", "Insert", drafts: true) { [self] id in perform { [self] in area.showBeside(try await library.session(id), at: nil, writing: true); if let e = area.besideEditor { insert(e) } } }
     }
     private func selectedArea() -> ([InkShape], CGRect)? {
         guard let c = area.activeInk?.canvas, let s = c.selection else { return nil }
         return (c.selectedShapes, c.world(s.rect, in: c.sheets[s.sheet]))
     }
-    @objc func exportSelectionSVG(_ sender: Any?) { if let (shapes, box) = selectedArea() { save("Drawing", .svg) { try InkExport.svg(shapes, box).write(to: $0, atomically: true, encoding: .utf8) } } }
+    @objc func exportSelectionSVG(_ sender: Any?) { if let (shapes, box) = selectedArea(), let s = area.activeInk?.session { leaving(s) { [self] in save("Drawing", .svg) { try InkExport.svg(shapes, box).write(to: $0, atomically: true, encoding: .utf8) } } } }
     @objc func exportSelectionPNG(_ sender: Any?) {
-        let data = selectedArea().flatMap { InkExport.png($0.0, $0.1) } ?? area.activePages?.areaImage()
-        if let data { save("Selection", .png) { try data.write(to: $0, options: .atomic) } }
+        let ink = selectedArea().flatMap { InkExport.png($0.0, $0.1) }
+        if let data = ink ?? area.activePages?.areaImage(), let s = ink != nil ? area.activeInk?.session : area.activePages?.session { leaving(s) { [self] in save("Selection", .png) { try data.write(to: $0, options: .atomic) } } }
     }
     @objc func saveFrame(_ sender: Any?) {
         guard let s = inkSession, let (_, box) = selectedArea() else { return }
@@ -369,8 +425,10 @@ extension WorkspaceController {
     @objc func showEvidenceBoard(_ sender: Any?) { showEvidence(project: scope.project ?? session?.document.project ?? "Inbox") }
     func showEvidence(project: String) { sheet(EvidenceBoard(library: library, project: project) { [self] uri in dismissSheet(); if let uri { follow(uri, beside: false) } }, NSSize(width: 900, height: 560)) }
     @objc func rememberInProject(_ sender: Any?) {
-        guard let s = session else { return }
+        guard let open = session else { return }
+        // The words, their project, their link and their privacy come from one note: the one they are selected in, which may be the one beside.
         let picked = area.activeEditor?.selection ?? "", text = picked.isEmpty ? (area.activePages?.selectedText ?? "") : picked
+        let s = (picked.isEmpty ? area.activePages?.session : area.activeEditor?.session) ?? open
         guard !text.isEmpty else { Prompt.tell("Select something to remember", "Choose a sentence or two. It\u{2019}s kept in \u{201c}\(s.document.project)\u{201d} and can be added to a question later.", in: view.window); return }
         perform { [self] in
             let d = try await library.create(title: String(text.prefix(60)), text: text + "\n\n[Source](folio://doc/\(s.id))", in: .project(s.document.project), tags: [Tag.memory], localOnly: s.document.localOnly)
@@ -400,7 +458,7 @@ extension WorkspaceController {
         }
     }
     @objc func showRecovered(_ sender: Any?) {
-        let found = UnsavedDraft.all(in: library.profile).filter { d in library.openSession(d.id).map { $0.save == .saved } ?? true }
+        let found = library.recoverable
         guard !found.isEmpty else { Prompt.tell("Nothing to recover", "All of your writing is saved.", in: view.window); return }
         sheet(RecoverySheet(drafts: found) { [self] draft, keep in
             if let draft {
@@ -422,7 +480,7 @@ extension WorkspaceController {
     }
     private func pickNote(_ title: String, _ action: String, drafts: Bool = false, _ then: @escaping (String) -> Void) {
         let current = session?.id
-        sheet(NotePicker(title: title, action: action, notes: library.items.filter { !$0.deleted && $0.id != current && (!drafts || $0.kind == .note || $0.kind == .draft) }.sorted { $0.stamp > $1.stamp }, offersNew: drafts) { [self] choice in
+        sheet(NotePicker(title: title, action: action, notes: library.items.filter { !$0.deleted && $0.id != current && (!drafts || ($0.kind == .note || $0.kind == .draft) && !$0.tags.contains("folio-space")) }.sorted { $0.stamp > $1.stamp }, offersNew: drafts) { [self] choice in
             dismissSheet()
             switch choice {
             case .note(let id): then(id)

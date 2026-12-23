@@ -138,6 +138,7 @@ internal class DryCache {
     private var vertices = 0
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
+    val held get() = blocks.size
 
     fun clear() {
         for (block in blocks) block.discardDisplayList()

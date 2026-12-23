@@ -48,4 +48,8 @@ class FollowUpTest {
         assertIs<FollowUp.Unclear>(FollowUp.plan(deck, "make it nicer"))
         assertIs<FollowUp.Unclear>(FollowUp.plan(deck, "change just the ninth answer, shorter"))
     }
+
+    @Test fun aMinusSignIsNotADash() {
+        assertEquals("What is the difference 20 - 5 in degrees?", FollowUp.short("What is the difference 20 - 5 in degrees?", keepFormula = false))
+    }
 }

@@ -3,6 +3,8 @@ import SwiftUI
 
 /// An answer as the library process hands it over: sections ready to draw, with what Folio could check about each.
 struct AnswerDoc: Decodable, Equatable {
+    /// The answer without the names of its sources, for a follow-up: those never leave this Mac.
+    let unsourced: String
     struct Source: Decodable, Equatable, Identifiable { let alias, place, text, link: String; let own, changed: Bool; let `private`: Bool; var id: String { alias } }
     struct Remark: Decodable, Equatable, Hashable { let kind, text: String
         var sign: String { kind == "FOUND" ? "checkmark" : kind == "OPEN" ? "questionmark" : "exclamationmark.triangle" }
@@ -19,7 +21,7 @@ struct AnswerBlock: Decodable, Equatable {
     struct Item: Decodable, Equatable { let depth: Int; let runs: [AnswerRun] }
     struct Chart: Decodable, Equatable { struct Series: Decodable, Equatable { let name: String; let values: [Double] }; let line: Bool; let unit: String; let names: [String]; let series: [Series] }
     struct Diagram: Decodable, Equatable { struct Arrow: Decodable, Equatable { let from, to: Int; let says: String }; let names: [String]; let rows: [[Int]]; let arrows: [Arrow] }
-    let part, text, plain: String; let level, more: Int; let runs: [AnswerRun]?; let items: [Item]?; let rows: [[[AnswerRun]]]?; let math: MathTree?; let chart: Chart?; let diagram: Diagram?; var live: LiveFigure?
+    let part, text, plain: String; let level, more: Int; let runs: [AnswerRun]?; let items: [Item]?; let rows: [[[AnswerRun]]]?; let math: MathTree?; let chart: Chart?; let diagram: Diagram?; var live: LiveFigure?; var label: String? = nil
 }
 /// The tree of a formula, as the library process read it. This side only lays it out.
 final class MathTree: Decodable, Equatable {
@@ -182,7 +184,7 @@ struct AnswerBlockView: View {
         case "QUOTE": HStack(alignment: .top, spacing: 10) { Rectangle().fill(Color.folioAccent).frame(width: 2); Text(AnswerBlocks.words(b.runs ?? [], serif: true)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }.fixedSize(horizontal: false, vertical: true)
         case "CODE": ScrollView(.horizontal) { Text(b.text).font(.system(.callout, design: .monospaced)).textSelection(.enabled).padding(8) }.background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
         case "CALCULATION": line(b.runs ?? []).monospacedDigit().padding(.horizontal, 10).padding(.vertical, 6).frame(maxWidth: .infinity, alignment: .leading).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
-        case "EXAMPLE", "DETAIL", "QUESTION", "CAUTION": VStack(alignment: .leading, spacing: 2) { Text(b.part == "EXAMPLE" ? "Example" : b.part == "DETAIL" ? "More detail" : b.part == "QUESTION" ? "A question for you" : "Not settled").font(.caption).foregroundStyle(b.part == "CAUTION" ? Color.orange : .secondary); line(b.runs ?? []) }
+        case "EXAMPLE", "DETAIL", "QUESTION", "CAUTION": VStack(alignment: .leading, spacing: 2) { Text(b.part == "EXAMPLE" ? "Example" : b.part == "DETAIL" ? "More detail" : b.part == "QUESTION" ? "A question for you" : b.label ?? "Not settled").font(.caption).foregroundStyle(b.part == "CAUTION" ? Color.orange : .secondary); line(b.runs ?? []) }
         default: line(b.runs ?? [])
         }
     }

@@ -85,4 +85,13 @@ class PolynomialTest {
         assertFailsWith<Refused> { Algebra.read("x = = 2") }
         assertFailsWith<Refused> { Algebra.solve(Poly.of(0, 0, 0, 1), Poly.ZERO) }
     }
+
+    /** The same roots as Java's own, which Android has only from version 13. */
+    @Test fun squareRootsAreExactAndNeedNothingNewerThanAndroidTen() {
+        val r = java.util.Random(7); val near = (0L..300L).map(java.math.BigInteger::valueOf) + List(400) { java.math.BigInteger(1 + r.nextInt(500), r) }.flatMap { listOf(it, it * it, it * it + java.math.BigInteger.ONE, (it * it - java.math.BigInteger.ONE).max(java.math.BigInteger.ZERO)) }
+        for (n in near) assertEquals(n.sqrt(), Roots.floor(n), "$n")
+        for (t in listOf("0", "2", "9", "0.25", "1E+7", "1E-9", "123456789.123456789", "3E+40")) { val v = java.math.BigDecimal(t); val root = Roots.of(v)
+            assertTrue((v.sqrt(java.math.MathContext(38)) - root).abs() <= v.sqrt(java.math.MathContext(5)).movePointLeft(36), "$t: $root") }
+        assertEquals("x = −3 or x = 3", assertIs<Algebra.Solution.Values>(Algebra.solve(Poly.of(-9, 0, 1), Poly.ZERO)).x.sorted().joinToString(" or ") { "x = $it" })
+    }
 }

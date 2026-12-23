@@ -147,7 +147,9 @@ class RecoveryTest {
             store.sample()
             val source = store.get("sample-paper")!!
             store.blob(source.pdfHash!!).writeText("Damaged")
-            assertFails { store.bundle() }
+            // Damaged bytes never leave as if they were good: the paper is held back and named, and the rest goes.
+            val out = java.io.ByteArrayOutputStream(); assertEquals(setOf(source.id), store.exportArchive(out).papers)
+            Store(File(root, "elsewhere")).use { it.importArchive(out.toByteArray().inputStream()); kotlin.test.assertNull(it.get(source.id)); assertTrue(it.get("sample-notes") != null) }
             source
         }
         database(root).use { it.runSql("UPDATE journal SET payload=x'00' WHERE doc=?", paper.id) }

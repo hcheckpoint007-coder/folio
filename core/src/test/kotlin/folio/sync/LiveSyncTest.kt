@@ -79,7 +79,9 @@ class LiveSyncTest {
                 assertEquals(100, a.strokes.size)
                 assertEquals(100, a.text.lines().count { it.isNotEmpty() })
                 assertTrue(pair.mac.conflicts().isEmpty() && pair.tab.conflicts().isEmpty())
-                assertTrue(statuses.any { it.link == Link.SYNCING } && statuses.last().link == Link.SYNCED)
+                assertTrue(statuses.any { it.link == Link.SYNCING })
+                // The Mac has the receipt a moment before the tablet has finished that exchange and says so.
+                until(what = { "the tablet to say that all is synced: ${statuses.takeLast(3)}" }) { statuses.last().link == Link.SYNCED }
                 println("LIVE SYNC tablet to Mac ms: median ${up.percentile(0.5)}, p95 ${up.percentile(0.95)}, max ${up.max()}")
                 println("LIVE SYNC Mac to tablet ms: median ${down.percentile(0.5)}, p95 ${down.percentile(0.95)}, max ${down.max()}")
                 seenOnTab.clear()

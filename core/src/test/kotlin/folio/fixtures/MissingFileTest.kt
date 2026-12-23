@@ -33,7 +33,7 @@ class MissingFileTest {
             val folder = File(home, "backups")
             val copy = Backups.write(store, folder)
             val restored = File(home, "restored")
-            Backups.restore(copy, restored)
+            assertEquals(setOf(F.MISSING), Backups.restoreWhatIsWhole(copy, restored).left.keys, "and the restore says what it lacks")
             Store(restored).use { back -> for (id in shared) assertNotNull(back.get(id), "$id restored") }
         }
     }

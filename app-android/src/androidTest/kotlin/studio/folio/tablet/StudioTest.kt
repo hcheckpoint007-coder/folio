@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -17,7 +18,9 @@ import java.util.concurrent.TimeUnit
 /** Real window input on a throwaway database. No pairing, user library or providers. */
 class StudioTest {
     private val ins = InstrumentationRegistry.getInstrumentation()
-    private class Session(val run:ActivityScenario<DeskFixtureActivity>) {
+    /** How long the last pen touch lasted. A touch of the long-press time is a hold and not a tap, however short it was meant. */
+    private var touch=0L
+    private inner class Session(val run:ActivityScenario<DeskFixtureActivity>) {
         fun act(fn: DeskFixtureActivity.()->Unit) { run.onActivity { it.fn() } }
         fun settle(ms:Long=180) {
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
@@ -30,7 +33,9 @@ class StudioTest {
                 if (ready) return
                 settle(60)
             }
-            fail("Timed out waiting for editor state")
+            var seen=""
+            act { seen="quick strip ${quickInks?.open}, slot ${quickInks?.slot}, settings ${inspector?.isShowing}, strokes ${doc.strokes.size}, ${status?.contentDescription}" }
+            fail("Timed out waiting for editor state. Last pen touch: $touch ms, a hold from ${ViewConfiguration.getLongPressTimeout()} ms. $seen")
         }
     }
     private fun launch(id:String=uid(), body: Session.()->Unit) {
@@ -57,6 +62,7 @@ class StudioTest {
             try { assertTrue(ins.uiAutomation.injectInputEvent(event,true)) } finally { event.recycle() }
             SystemClock.sleep(12)
         }
+        touch=SystemClock.uptimeMillis()-start
     }
     private fun center(v:View):Pair<Float,Float> {
         val a=IntArray(2)

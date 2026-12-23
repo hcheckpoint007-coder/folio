@@ -37,7 +37,8 @@ class Exact private constructor(val over: BigInteger, val under: BigInteger) : C
         if (size > 15 || size < -5) return near.stripTrailingZeros().let { v -> "${v.unscaledValue().toBigDecimal().movePointLeft(v.precision() - 1).toPlainString()} × 10^${size - 1}" } to false
         return group(near.setScale(maxOf(0, near.scale())).let { if (it.scale() > 0) it.stripTrailingZeros().let { s -> if (s.scale() < 0) s.setScale(0) else s } else it }) to false
     }
-    override fun toString() = written().first
+    /** Exact: 0.25, and 1/3 where a decimal would have to be rounded. */
+    override fun toString() = when { whole() != null -> written().first; under == BigInteger.ONE -> over.toString().replace('-', '−'); else -> "$over/$under".replace('-', '−') }
 
     companion object {
         /** Past this many digits a result says nothing to a person and only costs time. */

@@ -398,6 +398,8 @@ final class WritingView: NSTextView, NSTextContentStorageDelegate, NSTextLayoutM
         return Inline.spans(s.substring(with: line)).filter { $0.content.location <= at && NSMaxRange($0.content) >= at }.map(\.kind)
     }
 
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool { validatesUndo(item) ?? super.validateUserInterfaceItem(item) }
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool { validatesUndo(item) ?? super.validateMenuItem(item) }
     override func insertNewline(_ sender: Any?) {
         let s = string as NSString, at = selectedRange(), line = s.lineRange(for: NSRange(location: at.location, length: 0))
         let text = s.substring(with: line).trimmingCharacters(in: .newlines)
@@ -443,7 +445,8 @@ final class WritingView: NSTextView, NSTextContentStorageDelegate, NSTextLayoutM
         let first = NSRange(location: heads[a].offset, length: heads[b].offset - heads[a].offset), second = NSRange(location: heads[b].offset, length: end(b) - heads[b].offset)
         var one = s.substring(with: first), two = s.substring(with: second)
         if !two.hasSuffix("\n") { two += "\n\n"; while one.hasSuffix("\n") { one.removeLast() } }
-        let caret = at - heads[here].offset + (step < 0 ? heads[a].offset : heads[a].offset + (two as NSString).length)
+        // The caret may have stood in the empty lines that were taken off the end.
+        let caret = min(at - heads[here].offset + (step < 0 ? heads[a].offset : heads[a].offset + (two as NSString).length), heads[a].offset + ((two + one) as NSString).length)
         breakUndoCoalescing()
         replace(NSUnionRange(first, second), with: two + one, select: NSRange(location: caret, length: 0))
         scrollRangeToVisible(selectedRange())

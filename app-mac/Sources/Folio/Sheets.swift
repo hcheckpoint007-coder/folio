@@ -250,17 +250,18 @@ struct ConflictSheet: View {
 struct RecoverySheet: View {
     let drafts: [UnsavedDraft]
     let done: (UnsavedDraft?, Bool) -> Void
+    // By file: one note can have left more than one text.
     @State private var chosen: String?
     @State private var asks = false
     var body: some View {
-        let d = drafts.first { $0.id == chosen }
+        let d = drafts.first { $0.place == chosen }
         Sheet(title: "Recovered text", note: "Folio closed before this was saved. Keep it as a new draft, or delete it.") {
             HSplitView {
-                List(drafts, selection: $chosen) { d in VStack(alignment: .leading) { Text(d.title).lineLimit(1); Text(d.date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary) }.tag(d.id) }.listStyle(.inset).frame(minWidth: 180, idealWidth: 210, maxWidth: 280)
+                List(drafts, id: \.place, selection: $chosen) { d in VStack(alignment: .leading) { Text(d.title).lineLimit(1); Text(d.date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary) }.tag(d.place) }.listStyle(.inset).frame(minWidth: 180, idealWidth: 210, maxWidth: 280)
                 ScrollView { Text(d?.text ?? "").textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(16) }.background(Color(nsColor: .textBackgroundColor)).frame(minWidth: 260, maxWidth: .infinity)
             }
         } buttons: { Button("Delete\u{2026}", role: .destructive) { asks = true }.disabled(d == nil); Spacer(); Button("Later", role: .cancel) { done(nil, false) }.keyboardShortcut(.cancelAction); Button("Keep as Draft") { done(d, true) }.keyboardShortcut(.defaultAction).disabled(d == nil) }
-        .onAppear { chosen = drafts.first?.id }
+        .onAppear { chosen = drafts.first?.place }
         .alert("Delete this recovered text?", isPresented: $asks) { Button("Delete", role: .destructive) { done(d, false) }; Button("Cancel", role: .cancel) {} } message: { Text("You can\u{2019}t undo this.") }
     }
 }
